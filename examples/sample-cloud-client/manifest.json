@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 2,
+  "id": "sample-cloud-client",
+  "name": "示例网盘",
+  "description": "用于验证无签名安装、worker RPC 和宿主凭据代理的第三方网盘客户端。",
+  "version": "1.0.0",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "required": false,
+  "canDisable": true,
+  "categories": ["cloud-client"],
+  "permissions": {
+    "network": ["https://api.example.com"],
+    "storage": "kv",
+    "secrets": true,
+    "scheduler": false,
+    "notifications": ["plugin.run_finished"],
+    "metadataSources": [],
+    "subscriptions": false,
+    "http": false,
+    "cloudClient": true
+  },
+  "cloudClient": {
+    "available": true,
+    "loginMethods": ["cookie"],
+    "credentialTypes": ["cookie"],
+    "shareHosts": ["example.com"],
+    "capabilities": {
+      "shareLink": true,
+      "magnet": false,
+      "ed2k": false,
+      "subtitleOffline": false,
+      "strm": false
+    },
+    "mark": "示",
+    "accent": "#7c5cff"
+  },
+  "entry": "dist/index.mjs"
+}

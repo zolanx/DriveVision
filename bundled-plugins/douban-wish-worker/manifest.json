@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 2,
+  "id": "douban-wish",
+  "name": "豆瓣想看",
+  "description": "豆瓣想看 worker 版本，用于验证任务插件运行时；与内置版本共用配置、同步记录和订阅。",
+  "version": "2.0.0-worker.1",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "required": false,
+  "canDisable": true,
+  "categories": ["task"],
+  "permissions": {
+    "network": ["https://www.douban.com"],
+    "storage": "kv",
+    "secrets": true,
+    "scheduler": false,
+    "notifications": ["plugin.run_finished"],
+    "metadataSources": ["douban", "tmdb"],
+    "subscriptions": true,
+    "http": true,
+    "cloudClient": false
+  },
+  "entry": "dist/index.mjs"
+}

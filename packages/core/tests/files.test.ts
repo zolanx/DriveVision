@@ -1,0 +1,171 @@
+import { describe, expect, it } from "vitest";
+import {
+  candidateTitleMatches,
+  detectSubtitleLanguage,
+  episodeRangeMatches,
+  isMultiEpisodeRange,
+  matchSubtitlesForVideo,
+  matchVideoFilesToEpisodes,
+  parseEpisodeFromFileName,
+  parseSeasonFromPath,
+  pickLargestVideo,
+  replaceTemplate,
+  selectShareFilesForTransfer,
+  sourcePreferenceMatches,
+  subtitleLanguageAllowed,
+  uniqueFileName
+} from "../src/files";
+
+describe("file matching", () => {
+  it("parses common episode naming patterns", () => {
+    expect(parseEpisodeFromFileName("Show.S01E03.1080p.mkv")).toEqual({
+      seasonNumber: 1,
+      episodeNumber: 3
+    });
+    expect(parseEpisodeFromFileName("剧名 第04集.mkv")).toEqual({
+      seasonNumber: null,
+      episodeNumber: 4
+    });
+    expect(parseEpisodeFromFileName("Show - 07.mkv")).toEqual({
+      seasonNumber: null,
+      episodeNumber: 7
+    });
+    expect(parseEpisodeFromFileName("Show.1080p.mkv")).toBeNull();
+  });
+
+  it("selects the largest video for each missing episode", () => {
+    const files = [
+      { fid: "1", name: "Show.S02E01.720p.mkv", size: 100 },
+      { fid: "2", name: "Show.S02E01.1080p.mkv", size: 200 },
+      { fid: "3", name: "Show.S02E02.mkv", size: 200 },
+      { fid: "4", name: "Show.S01E01.mkv", size: 200 }
+    ];
+    const selected = matchVideoFilesToEpisodes(files, [1, 2], 2);
+    expect(selected.get(1)?.fid).toBe("2");
+    expect(selected.get(2)?.fid).toBe("3");
+    expect(selected.size).toBe(2);
+  });
+
+  it("matches subtitles by stem or episode marker", () => {
+    const video = { fid: "1", name: "Show.S01E03.1080p.mkv", size: 100 };
+    expect(
+      matchSubtitlesForVideo(
+        [
+          { fid: "2", name: "Show.S01E03.zh.ass", size: 1 },
+          { fid: "3", name: "Show.S01E04.zh.srt", size: 1 }
+        ],
+        video
+      ).map((file) => file.fid)
+    ).toEqual(["2"]);
+  });
+
+  it("uses folder context for season packs and filters subtitle languages", () => {
+    const files = [
+      {
+        fid: "1",
+        name: "01.mkv",
+        size: 100,
+        path: "Show Season 2/01.mkv"
+      },
+      {
+        fid: "2",
+        name: "01.mkv",
+        size: 100,
+        path: "Show Season 3/01.mkv"
+      }
+    ];
+    expect(parseSeasonFromPath("Show/Season 02/01.mkv")).toBe(2);
+    expect(parseSeasonFromPath("动画/第二季/01.mkv")).toBe(2);
+    expect(matchVideoFilesToEpisodes(files, [1], 2).get(1)?.fid).toBe("1");
+    expect(detectSubtitleLanguage("Show.S01E03.chs.ass")).toBe("zh-CN");
+    expect(subtitleLanguageAllowed("Show.S01E03.chs.ass", ["zh-CN"])).toBe(true);
+    expect(subtitleLanguageAllowed("Show.S01E03.eng.srt", ["zh-CN"])).toBe(false);
+    expect(subtitleLanguageAllowed("Show.S01E03.srt", ["zh-CN"])).toBe(true);
+    expect(detectSubtitleLanguage("Show.S01E03.fr.srt")).toBe("fr");
+    expect(detectSubtitleLanguage("Show.S01E03.german.srt")).toBe("de");
+    expect(detectSubtitleLanguage("Show.S01E03.日本语.srt")).toBe("ja");
+    expect(subtitleLanguageAllowed("Show.S01E03.fr.srt", ["fr"])).toBe(true);
+    expect(subtitleLanguageAllowed("Show.S01E03.de.srt", ["fr"])).toBe(false);
+    expect(subtitleLanguageAllowed("Show.S01E03.fr.srt", [])).toBe(true);
+  });
+
+  it("chooses the largest movie and handles title/range filters", () => {
+    expect(
+      pickLargestVideo([
+        { fid: "1", name: "movie-sample.mkv", size: 10 },
+        { fid: "2", name: "movie.mkv", size: 100 }
+      ])?.fid
+    ).toBe("2");
+    expect(candidateTitleMatches("某剧 S01 全12集", ["某剧"])).toBe(true);
+    expect(candidateTitleMatches("另一部作品", ["某剧"])).toBe(false);
+    expect(episodeRangeMatches("S1E3", [2, 3])).toBe(true);
+    expect(episodeRangeMatches("4-8", [1, 2])).toBe(false);
+    expect(isMultiEpisodeRange("4-8")).toBe(true);
+    expect(isMultiEpisodeRange("S1E3")).toBe(false);
+    expect(replaceTemplate("{title} - S{season}E{episode}", {
+      title: "X",
+      season: "01",
+      episode: 2
+    })).toBe("X - S01E2");
+    expect(sourcePreferenceMatches("Show 2024 1080p WEB-DL", ["WEB-DL"])).toBe(true);
+    expect(sourcePreferenceMatches("Show 2024 1080p WEB-DL", ["BluRay"])).toBe(false);
+    expect(uniqueFileName("Show.mkv", ["show.mkv", "Show (2).mkv"])).toBe("Show (3).mkv");
+  });
+
+  it("keeps only target episodes from a flat collection share", () => {
+    const files = [
+      { name: "Show.S02E01.1080p.mkv", isDirectory: false },
+      { name: "Show.S02E02.1080p.mkv", isDirectory: false },
+      { name: "Show.S02E03.1080p.mkv", isDirectory: false },
+      { name: "Show.S02E03.zh.ass", isDirectory: false },
+      { name: "Show.S02E03.en.srt", isDirectory: false },
+      { name: "Show.S02E04.zh.ass", isDirectory: false },
+      { name: "Show.S02", isDirectory: true }
+    ];
+    expect(
+      selectShareFilesForTransfer(files, {
+        episodeNumbers: [3],
+        seasonNumber: 2,
+        isMovie: false,
+        subtitleLanguages: ["zh-CN"]
+      }).map((file) => file.name)
+    ).toEqual([
+      "Show.S02E03.1080p.mkv",
+      "Show.S02E03.zh.ass",
+      "Show.S02"
+    ]);
+  });
+
+  it("keeps movie files and unparseable TV files for later matching", () => {
+    const files = [
+      { name: "Movie.2024.1080p.mkv", isDirectory: false },
+      { name: "Show.S02E01.mkv", isDirectory: false },
+      { name: "Show.S02E02.mkv", isDirectory: false },
+      { name: "Show.S02E03.mkv", isDirectory: false },
+      { name: "Show.S02E04.mkv", isDirectory: false },
+      { name: "Show.S02E05.mkv", isDirectory: false }
+    ];
+    expect(
+      selectShareFilesForTransfer(files, {
+        episodeNumbers: [1],
+        seasonNumber: 2,
+        isMovie: true,
+        subtitleLanguages: []
+      })
+    ).toHaveLength(6);
+    expect(
+      selectShareFilesForTransfer(
+        [
+          { name: "Show.S02.Complete.mkv", isDirectory: false },
+          { name: "Show.S02E01.mkv", isDirectory: false }
+        ],
+        {
+          episodeNumbers: [1],
+          seasonNumber: 2,
+          isMovie: false,
+          subtitleLanguages: []
+        }
+      ).map((file) => file.name)
+    ).toEqual(["Show.S02.Complete.mkv", "Show.S02E01.mkv"]);
+  });
+});

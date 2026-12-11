@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "id": "pan115",
+  "name": "115",
+  "description": "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。",
+  "version": "1.0.0",
+  "author": "DriveVision",
+  "icon": "assets/icon.svg",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "activation": "toggle",
+  "defaultEnabled": true,
+  "entry": "dist/index.mjs",
+  "dataView": true,
+  "ui": {
+    "dataView": "ui/data.html"
+  },
+  "permissions": {
+    "network": [],
+    "storage": "none",
+    "secrets": false,
+    "scheduler": false,
+    "notifications": [],
+    "metadataSources": [],
+    "subscriptions": false,
+    "http": false,
+    "cloudClient": true,
+    "metadataProvider": false,
+    "notificationChannel": false,
+    "services": false,
+    "dataActions": false
+  }
+}

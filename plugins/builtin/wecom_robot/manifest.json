@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 2,
+  "id": "wecom_robot",
+  "name": "企业微信",
+  "description": "通过企业微信群机器人发送通知，并保留最近的外部投递记录。",
+  "version": "1.0.0",
+  "author": "DriveVision",
+  "icon": "assets/icon.svg",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "activation": "always-on",
+  "defaultEnabled": true,
+  "entry": "dist/index.mjs",
+  "dataView": true,
+  "ui": {
+    "dataView": "ui/data.html"
+  },
+  "configFields": [
+    {
+      "key": "notificationRetentionDays",
+      "label": "通知数据保留天数",
+      "type": "number",
+      "required": true,
+      "defaultValue": 30,
+      "help": "范围 1–365。"
+    }
+  ],
+  "permissions": {
+    "network": ["https://qyapi.weixin.qq.com"],
+    "storage": "none",
+    "secrets": true,
+    "scheduler": false,
+    "notifications": [],
+    "metadataSources": [],
+    "subscriptions": false,
+    "http": true,
+    "cloudClient": false,
+    "metadataProvider": false,
+    "notificationChannel": true,
+    "services": false,
+    "dataActions": true
+  }
+}

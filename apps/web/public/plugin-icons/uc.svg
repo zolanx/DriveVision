@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="UC 网盘">
+  <rect width="64" height="64" rx="14" fill="#301608"/>
+  <path d="M17 21h9v16c0 3.3 1.7 5 5 5s5-1.7 5-5V21h9v17c0 8-5.1 13-14 13S17 46 17 38V21Z" fill="#ff8a2a"/>
+  <path d="M49 20.5a13 13 0 0 0-12.4 8.8" fill="none" stroke="#ffc28f" stroke-width="4" stroke-linecap="round"/>
+</svg>

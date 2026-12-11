@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+        background: #101217;
+        color: #e8ecf3;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 16px; }
+      h1 { margin: 0 0 4px; font-size: 18px; }
+      .meta { color: #8b95a7; font-size: 12px; }
+      .summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+      .chip {
+        border: 1px solid #273041;
+        background: #161b24;
+        border-radius: 999px;
+        padding: 5px 10px;
+        font-size: 12px;
+      }
+      section { margin-top: 16px; }
+      h2 { margin: 0 0 4px; font-size: 14px; }
+      p { margin: 0 0 8px; color: #8b95a7; font-size: 12px; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      th, td {
+        border-bottom: 1px solid #222936;
+        padding: 8px 6px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th { color: #9aa6ba; font-weight: 600; }
+      .empty { color: #6b7587; padding: 12px 0; }
+      .error {
+        border: 1px solid #5b2630;
+        background: #271319;
+        color: #ffb4c0;
+        border-radius: 8px;
+        padding: 10px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="title">插件数据</h1>
+    <div class="meta" id="meta"></div>
+    <div class="summary" id="summary"></div>
+    <div id="sections"></div>
+    <script>
+      (function () {
+        const root = document.getElementById("sections");
+        const summary = document.getElementById("summary");
+        let data;
+        try {
+          data = window.__DRIVEVISION_DATA__ || {};
+        } catch (error) {
+          data = {};
+        }
+        document.getElementById("title").textContent = data.title || "插件数据";
+        if (data.generatedAt) {
+          document.getElementById("meta").textContent =
+            "生成于 " + new Date(data.generatedAt).toLocaleString("zh-CN");
+        }
+        for (const item of data.summary || []) {
+          const chip = document.createElement("span");
+          chip.className = "chip";
+          chip.textContent = item.label + "：" + item.value;
+          summary.appendChild(chip);
+        }
+        if (summary.childElementCount === 0) {
+          summary.remove();
+        }
+        const sections = Array.isArray(data.sections) ? data.sections : [];
+        if (sections.length === 0) {
+          const empty = document.createElement("div");
+          empty.className = "empty";
+          empty.textContent = data.emptyText || "暂无数据。";
+          root.appendChild(empty);
+          return;
+        }
+        for (const section of sections) {
+          const node = document.createElement("section");
+          const heading = document.createElement("h2");
+          heading.textContent = section.title || "";
+          node.appendChild(heading);
+          if (section.description) {
+            const description = document.createElement("p");
+            description.textContent = section.description;
+            node.appendChild(description);
+          }
+          const rows = Array.isArray(section.rows) ? section.rows : [];
+          if (rows.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "empty";
+            empty.textContent = section.emptyText || "暂无数据。";
+            node.appendChild(empty);
+          } else {
+            const table = document.createElement("table");
+            const head = document.createElement("thead");
+            const headRow = document.createElement("tr");
+            for (const column of section.columns || []) {
+              const cell = document.createElement("th");
+              cell.textContent = column.label || column.key;
+              headRow.appendChild(cell);
+            }
+            head.appendChild(headRow);
+            table.appendChild(head);
+            const body = document.createElement("tbody");
+            for (const row of rows) {
+              const tr = document.createElement("tr");
+              for (const column of section.columns || []) {
+                const cell = document.createElement("td");
+                const value = row[column.key];
+                cell.textContent =
+                  value === null || value === undefined ? "—" : String(value);
+                tr.appendChild(cell);
+              }
+              body.appendChild(tr);
+            }
+            table.appendChild(body);
+            node.appendChild(table);
+          }
+          root.appendChild(node);
+        }
+      })();
+    </script>
+  </body>
+</html>

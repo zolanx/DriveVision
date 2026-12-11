@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 2,
+  "id": "tmdb",
+  "name": "TMDB",
+  "description": "The Movie Database，内置必需元数据源，负责发现、搜索、详情和季集。",
+  "version": "1.0.0",
+  "author": "DriveVision",
+  "icon": "assets/icon.svg",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "activation": "required",
+  "defaultEnabled": true,
+  "entry": "dist/index.mjs",
+  "configFields": [
+    {
+      "key": "apiKey",
+      "label": "API Key",
+      "type": "password",
+      "secret": true,
+      "required": true,
+      "help": "TMDB v3 API Key。"
+    },
+    {
+      "key": "apiServer",
+      "label": "API 地址",
+      "type": "select",
+      "defaultValue": "https://api.themoviedb.org",
+      "options": [
+        { "value": "https://api.themoviedb.org", "label": "api.themoviedb.org" },
+        { "value": "https://api.tmdb.org", "label": "api.tmdb.org" }
+      ]
+    },
+    {
+      "key": "imageBaseUrl",
+      "label": "图片服务地址",
+      "type": "url",
+      "defaultValue": "https://image.tmdb.org"
+    },
+    {
+      "key": "language",
+      "label": "语言",
+      "type": "text",
+      "defaultValue": "zh-CN"
+    },
+    {
+      "key": "cacheTtlHours",
+      "label": "缓存时长（小时）",
+      "type": "number",
+      "defaultValue": 24,
+      "help": "范围 0–168，0 表示不缓存。"
+    }
+  ],
+  "permissions": {
+    "network": ["https://*.tmdb.org"],
+    "storage": "none",
+    "secrets": true,
+    "scheduler": false,
+    "notifications": [],
+    "metadataSources": [],
+    "subscriptions": false,
+    "http": true,
+    "cloudClient": false,
+    "metadataProvider": true,
+    "notificationChannel": false,
+    "services": false,
+    "dataActions": false
+  }
+}

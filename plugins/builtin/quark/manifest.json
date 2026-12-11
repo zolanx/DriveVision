@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 2,
+  "id": "quark",
+  "name": "夸克",
+  "description": "夸克网盘客户端，提供扫码或 Cookie 登录、分享解析、转存和 STRM。",
+  "version": "1.0.0",
+  "author": "DriveVision",
+  "icon": "assets/icon.svg",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "activation": "toggle",
+  "defaultEnabled": true,
+  "entry": "dist/index.mjs",
+  "dataView": true,
+  "ui": {
+    "dataView": "ui/data.html"
+  },
+  "permissions": {
+    "network": [],
+    "storage": "none",
+    "secrets": false,
+    "scheduler": false,
+    "notifications": [],
+    "metadataSources": [],
+    "subscriptions": false,
+    "http": false,
+    "cloudClient": true,
+    "metadataProvider": false,
+    "notificationChannel": false,
+    "services": false,
+    "dataActions": false
+  }
+}

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="title">
+  <title id="title">盘影 DriveVision 横向标志（浅色背景）</title>
+  <defs>
+    <linearGradient id="dv-logo-ink-ring" x1="148" y1="116" x2="364" y2="388" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F2C78C"/>
+      <stop offset=".52" stop-color="#D9A05B"/>
+      <stop offset="1" stop-color="#B87434"/>
+    </linearGradient>
+    <linearGradient id="dv-logo-ink-tile" x1="72" y1="56" x2="442" y2="470" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#26221F"/>
+      <stop offset="1" stop-color="#141311"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(76 64) scale(.45)">
+    <rect x="2" y="2" width="508" height="508" rx="112" fill="#161412"/>
+    <rect x="2" y="2" width="508" height="508" rx="112" fill="url(#dv-logo-ink-tile)" fill-opacity=".9"/>
+    <rect x="10" y="10" width="492" height="492" rx="104" fill="none" stroke="#4B4238" stroke-width="4"/>
+    <g transform="translate(38.4 38.4) scale(1.7)">
+      <circle cx="128" cy="128" r="80" fill="none" stroke="url(#dv-logo-ink-ring)" stroke-width="11.5" stroke-linecap="round" stroke-dasharray="394 109" transform="rotate(47 128 128)"/>
+      <circle cx="128" cy="128" r="55" fill="none" stroke="#8D7B66" stroke-opacity=".55" stroke-width="3" stroke-dasharray="290 55" transform="rotate(-32 128 128)"/>
+      <path d="M144.5 93.8c0-5.3 5.7-8.5 10.2-5.9l53.4 32.2c4.4 2.7 4.4 9.1 0 11.8l-53.4 32.2c-4.5 2.6-10.2-.6-10.2-5.9V93.8Z" fill="#F5F0E7"/>
+      <circle cx="209.5" cy="78.5" r="7" fill="#F0C284"/>
+    </g>
+  </g>
+  <text x="352" y="184" font-family="Noto Sans SC, Segoe UI, sans-serif" font-size="104" font-weight="600" letter-spacing="8" fill="#24211D">盘影</text>
+  <text x="359" y="237" font-family="Segoe UI, Noto Sans SC, sans-serif" font-size="24" font-weight="500" letter-spacing="10" fill="#6B6359">DRIVEVISION</text>
+</svg>

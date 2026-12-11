@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+restore_generated_types() {
+  git restore --worktree -- apps/web/next-env.d.ts 2>/dev/null || true
+}
+
+trap restore_generated_types EXIT
+
+echo "Local CI: running npm run check..."
+npm run check

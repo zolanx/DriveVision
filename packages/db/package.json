@@ -1,0 +1,9 @@
+{
+  "name": "@drivevision/db",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "migrate": "node --env-file-if-exists=../../.env migrate.mjs"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 2,
+  "id": "douban",
+  "name": "豆瓣元数据",
+  "description": "提供豆瓣电影与剧集的热门发现、搜索和详情，不提供季集订阅。",
+  "version": "1.0.0",
+  "author": "DriveVision",
+  "icon": "assets/icon.svg",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "activation": "always-on",
+  "defaultEnabled": true,
+  "entry": "dist/index.mjs",
+  "permissions": {
+    "network": ["https://*.douban.com", "https://*.doubanio.com"],
+    "storage": "none",
+    "secrets": false,
+    "scheduler": false,
+    "notifications": [],
+    "metadataSources": [],
+    "subscriptions": false,
+    "http": true,
+    "cloudClient": false,
+    "metadataProvider": true,
+    "notificationChannel": false,
+    "services": false,
+    "dataActions": false
+  }
+}

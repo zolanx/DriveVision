@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 2,
+  "id": "douban-wish",
+  "name": "豆瓣想看",
+  "description": "定时同步豆瓣用户的想看列表；电影按豆瓣身份订阅，剧集自动匹配 TMDB 季后订阅。",
+  "version": "2.0.0",
+  "author": "DriveVision",
+  "icon": "assets/icon.svg",
+  "apiVersion": "2.0",
+  "runtime": "worker",
+  "activation": "toggle",
+  "defaultEnabled": false,
+  "entry": "dist/index.mjs",
+  "dataView": true,
+  "ui": {
+    "dataView": "ui/data.html"
+  },
+  "configFields": [
+    {
+      "key": "scheduleEnabled",
+      "label": "启用定时同步",
+      "type": "boolean",
+      "defaultValue": true
+    },
+    {
+      "key": "cron",
+      "label": "执行周期",
+      "type": "text",
+      "required": true,
+      "defaultValue": "*/30 * * * *",
+      "help": "5 位 cron 表达式。"
+    },
+    {
+      "key": "days",
+      "label": "同步天数",
+      "type": "number",
+      "required": true,
+      "defaultValue": 7,
+      "help": "只同步最近多少天的想看记录，范围 1–365。"
+    },
+    {
+      "key": "users",
+      "label": "豆瓣用户",
+      "type": "textarea",
+      "placeholder": "每行一个豆瓣 ID 或主页链接",
+      "help": "最多 50 个用户。"
+    },
+    {
+      "key": "notify",
+      "label": "完成后发送通知",
+      "type": "boolean",
+      "defaultValue": false
+    }
+  ],
+  "permissions": {
+    "network": ["https://www.douban.com"],
+    "storage": "kv",
+    "secrets": false,
+    "scheduler": true,
+    "notifications": ["plugin.run_finished"],
+    "metadataSources": ["douban", "tmdb"],
+    "subscriptions": true,
+    "http": true,
+    "cloudClient": false,
+    "metadataProvider": false,
+    "notificationChannel": false,
+    "services": false,
+    "dataActions": true
+  }
+}
