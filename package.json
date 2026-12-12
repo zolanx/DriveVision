@@ -17,7 +17,7 @@
     "check:dockerfile": "node scripts/check-docker-workspace-manifests.mjs",
     "check": "npm run check:local-ci && npm run check:dockerfile && npm test && npm run build",
     "hooks:install": "node scripts/install-hooks.mjs",
-    "db:migrate": "node --env-file-if-exists=.env packages/db/migrate.mjs"
+    "db:migrate": "node packages/db/migrate.mjs"
   },
   "engines": {
     "node": ">=24.0.0"

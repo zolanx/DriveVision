@@ -37,7 +37,7 @@ DriveVision ( 盘影 ) 是基于 AI Agent 的自托管网盘影音自动化工�
 
 需要 Docker 和 Docker Compose。
 
-1. 创建 
+1. 创建 `compose.yaml`，并替换管理员密码和加密密钥。无需 `.env` 文件，也可以直接通过同名环境变量注入配置。
 
 ```yaml
 services:

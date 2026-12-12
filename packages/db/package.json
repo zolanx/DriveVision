@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "migrate": "node --env-file-if-exists=../../.env migrate.mjs"
+    "migrate": "node migrate.mjs"
   }
 }
