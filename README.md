@@ -1,24 +1,121 @@
 # 盘影 DriveVision
 
-自托管的影视发现、订阅、巡检与多品牌网盘入库工具。
-
-> 本仓库在 GitHub 上是只读镜像。代码开发在私有 Gitea 仓库进行；这里只接收 issues，不接收 PR。详见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+DriveVision ( 盘影 ) 是基于 AI Agent 的自托管网盘影音自动化工具。
 
 ## 功能
 
-- TMDB 热门发现、搜索、作品/季详情和订阅。
-- 115、夸克、UC 网盘账号接入；同一品牌支持多个账号。
-- PanSou、聚影资源搜索，跨品牌候选归一化、去重和死链记录。
-- 巡检五阶段：元数据准备、缺集判定、搜索与账号规划、转存与入库验证、覆盖核对与整理。
-- 媒体库、媒体整理、任务停止、日志和手动重新核对。
-- 元数据缓存、重试调度、超前集、字幕语言和片源偏好。
-- STRM 生成、播放地址和夸克转码兼容模式。
-- 站内通知、企业微信群机器人和通知投递记录。
-- 插件平台：内置/第三方 worker 插件、能力注册、私有数据、只读数据视图和审计。
-- 豆瓣想看插件、豆瓣元数据源和按季自动订阅。
-- 设置页覆盖巡检、媒体库、STRM、模型、资源、通知、元数据和系统。
+- 发现：TMDB、豆瓣热门内容与作品详情。
+- 搜索：通过元数据源搜索影视信息。
+- 订阅：电影、剧集订阅。
+- 巡检：定时执行资源搜索、转存、整理、STRM、通知。
+- STRM：STRM 生成与播放代理。
+- 通知：自定义通知渠道。
+- 元数据：自定义元数据源。
+- 模型：内置 Kilo 免费模型；可自定义模型API。
 
-当前 115、夸克、UC 适配器可用；光鸭、天翼、123 显示“待接入”。115 扫码、磁力、ED2K 和字幕外链尚未接入。
+## 网盘
+
+- 115：支持
+- 夸克：支持
+- UC：支持
+- 光鸭：暂未支持
+- 天翼：暂未支持
+- 123：暂未支持
+
+## 通知渠道
+
+系统通知：支持
+
+企业微信：支持消息推送机器人
+
+## 元数据源
+
+- TMDB：支持搜索和订阅
+- 豆瓣：支持搜索，暂不支持订阅。
+
+## 快速开始（Docker Hub）
+
+需要 Docker 和 Docker Compose。
+
+1. 新建 `compose.yaml`，写入以下内容（不需要 `.env` 文件）
+
+```yaml
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: drivevision
+      POSTGRES_USER: drivevision
+      POSTGRES_PASSWORD: "REPLACE_WITH_DATABASE_PASSWORD"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drivevision -d drivevision"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    image: zolanx/drivevision:latest
+    restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      DATABASE_URL: "postgresql://drivevision:REPLACE_WITH_DATABASE_PASSWORD@postgres:5432/drivevision"
+      NODE_ENV: production
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: "REPLACE_WITH_LONG_RANDOM_ADMIN_PASSWORD"
+      SESSION_COOKIE_SECURE: "false"
+      CREDENTIAL_ENCRYPTION_KEY: "REPLACE_WITH_64_HEX_CREDENTIAL_ENCRYPTION_KEY"
+    volumes:
+      - ./logs:/app/logs
+      - ./plugins/third-party:/app/plugins/third-party
+    ports:
+      - "3000:3000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+```
+
+2. 将 `REPLACE_WITH_DATABASE_PASSWORD`、`REPLACE_WITH_LONG_RANDOM_ADMIN_PASSWORD` 和 `REPLACE_WITH_64_HEX_CREDENTIAL_ENCRYPTION_KEY` 替换为实际值。数据库密码在配置中出现两次，需要同时替换。
+3. 拉取镜像
+
+```bash
+docker compose -f compose.yaml pull
+```
+
+4. 启动
+
+```bash
+docker compose -f compose.yaml up -d
+```
+
+5. 打开 `http://localhost:3000`
+
+`CREDENTIAL_ENCRYPTION_KEY` 必须是 64 位十六进制字符串，可用以下命令生成：
+
+```bash
+docker run --rm node:24-alpine node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+数据库密码会拼进 `DATABASE_URL`，建议只使用字母和数字。`compose.yaml` 包含明文密码，不要提交到 Git。
+
+数据库迁移会在应用容器启动时自动执行。日志写入 `./logs`；默认保留 10 份，每份 5 MB。
 
 ## 技术栈
 
@@ -28,108 +125,10 @@
 - Vitest 4
 - Docker Compose
 
-## 快速开始（Docker Hub）
+## 参考项目
 
-需要 Docker 和 Docker Compose。
-
-1. 复制 `.env.example` 为 `.env`
-2. 修改 `ADMIN_PASSWORD` 和 `CREDENTIAL_ENCRYPTION_KEY`
-3. 拉取镜像
-
-```bash
-docker compose -f docker-compose.release.yml pull
-```
-
-4. 启动
-
-```bash
-docker compose -f docker-compose.release.yml up -d
-```
-
-5. 打开 `http://localhost:3000`
-
-数据库迁移会在应用容器启动时自动执行。日志写入 `./logs`；默认保留 10 份，每份 5 MB。
-
-### 镜像标签
-
-| 标签 | 用途 |
-| --- | --- |
-| `0.3.0` | 当前精确版本 |
-| `0.3` | 当前次版本的最新补丁 |
-| `latest` | 最新稳定版 |
-
-镜像支持 `linux/amd64` 和 `linux/arm64`。
-
-## 本地开发
-
-需要 Node.js 24+ 和 PostgreSQL 16+。
-
-1. 复制 `.env.example` 为 `.env`
-2. 填写 `ADMIN_PASSWORD`、`CREDENTIAL_ENCRYPTION_KEY`，并让 `DATABASE_URL` 指向本机 PostgreSQL
-3. 安装依赖
-
-```bash
-npm ci
-```
-
-4. 执行迁移
-
-```bash
-npm run db:migrate
-```
-
-5. 启动开发服务器
-
-```bash
-npm run dev
-```
-
-6. 打开 `http://localhost:3000`
-
-功能验证直接运行 `npm run dev`；没有可用 PostgreSQL 时停止验证，不要用应用容器替代本地启动。
-
-## 本地检查
-
-首次克隆后安装 Git hook：
-
-```bash
-npm run hooks:install
-```
-
-发布前运行：
-
-```bash
-npm run check
-```
-
-`npm run check` 会检查 Git hook、Dockerfile workspace 清单、核心测试和生产构建。GitHub Actions 额外在 `main` 上运行 Dockerfile 清单检查、测试和构建，并在 `v*` tag 上发布 Docker 镜像。
-
-## 目录
-
-```text
-apps/                 Web 应用
-packages/             core、db、plugin-sdk
-plugins/builtin/      内置插件
-plugins/third-party/  第三方插件挂载目录
-bundled-plugins/      内置插件构建产物
-examples/             插件示例
-scripts/              构建、检查、启动脚本
-docker-compose.yml    本地构建部署
-docker-compose.release.yml  预构建镜像部署
-```
-
-## 配置
-
-- 管理员账号来自 `ADMIN_USERNAME` / `ADMIN_PASSWORD`。
-- `CREDENTIAL_ENCRYPTION_KEY` 必须是 64 位十六进制字符串。
-- 元数据源、模型、PanSou、聚影、通知和访问域名登录后在设置页配置，保存在 PostgreSQL。
-- 不要把 `.env`、访问 token、Cookie 或密钥提交到仓库。
-
-## 问题反馈
-
-使用 [GitHub Issues](https://github.com/zolanx/DriveVision/issues) 报告 bug。GitHub 是只读镜像，不接受 Pull Request；修复会在私有代码仓库完成并同步到镜像。
-
-## 许可证
-
-[MIT](LICENSE)，版权人 `DriveVision contributors`。
+- [MoviePilot](https://github.com/jxxghp/MoviePilot)
+- [p115client](https://github.com/ChenyangGao/p115client)
+- [OpenList](https://github.com/OpenListTeam/OpenList)
+- [pansou-web](https://github.com/fish2018/pansou-web)
 
