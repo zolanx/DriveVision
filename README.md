@@ -58,6 +58,7 @@ services:
 
   app:
     image: zolanx/drivevision:latest
+    container_name: drivevision
     restart: unless-stopped
     extra_hosts:
       - "host.docker.internal:host-gateway"
