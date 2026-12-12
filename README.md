@@ -62,8 +62,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
+      TZ: "Asia/Shanghai"
       DATABASE_URL: "postgresql://drivevision:drivevision@postgres:5432/drivevision"
-      NODE_ENV: production
       ADMIN_USERNAME: "替换为你的用户名"
       ADMIN_PASSWORD: "替换为你的密码"
       SESSION_COOKIE_SECURE: "false"
