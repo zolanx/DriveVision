@@ -37,7 +37,7 @@ DriveVision ( 盘影 ) 是基于 AI Agent 的自托管网盘影音自动化工�
 
 需要 Docker 和 Docker Compose。
 
-1. 新建 `compose.yaml`，写入以下内容（不需要 `.env` 文件）
+1. 创建 
 
 ```yaml
 services:
@@ -47,7 +47,7 @@ services:
     environment:
       POSTGRES_DB: drivevision
       POSTGRES_USER: drivevision
-      POSTGRES_PASSWORD: "REPLACE_WITH_DATABASE_PASSWORD"
+      POSTGRES_PASSWORD: drivevision
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -62,12 +62,12 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      DATABASE_URL: "postgresql://drivevision:REPLACE_WITH_DATABASE_PASSWORD@postgres:5432/drivevision"
+      DATABASE_URL: "postgresql://drivevision:drivevision@postgres:5432/drivevision"
       NODE_ENV: production
-      ADMIN_USERNAME: admin
-      ADMIN_PASSWORD: "REPLACE_WITH_LONG_RANDOM_ADMIN_PASSWORD"
+      ADMIN_USERNAME: "替换为你的用户名"
+      ADMIN_PASSWORD: "替换为你的密码"
       SESSION_COOKIE_SECURE: "false"
-      CREDENTIAL_ENCRYPTION_KEY: "REPLACE_WITH_64_HEX_CREDENTIAL_ENCRYPTION_KEY"
+      CREDENTIAL_ENCRYPTION_KEY: "替换为随机字符串"
     volumes:
       - ./logs:/app/logs
       - ./plugins/third-party:/app/plugins/third-party
@@ -92,8 +92,7 @@ volumes:
   postgres_data:
 ```
 
-2. 将 `REPLACE_WITH_DATABASE_PASSWORD`、`REPLACE_WITH_LONG_RANDOM_ADMIN_PASSWORD` 和 `REPLACE_WITH_64_HEX_CREDENTIAL_ENCRYPTION_KEY` 替换为实际值。数据库密码在配置中出现两次，需要同时替换。
-3. 拉取镜像
+2. 拉取镜像
 
 ```bash
 docker compose -f compose.yaml pull
@@ -107,28 +106,12 @@ docker compose -f compose.yaml up -d
 
 5. 打开 `http://localhost:3000`
 
-`CREDENTIAL_ENCRYPTION_KEY` 必须是 64 位十六进制字符串，可用以下命令生成：
 
-```bash
-docker run --rm node:24-alpine node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-数据库密码会拼进 `DATABASE_URL`，建议只使用字母和数字。`compose.yaml` 包含明文密码，不要提交到 Git。
-
-数据库迁移会在应用容器启动时自动执行。日志写入 `./logs`；默认保留 10 份，每份 5 MB。
-
-## 技术栈
-
-- Next.js 16 + React 19 + TypeScript
-- Node.js 24+ + npm workspaces
-- PostgreSQL 16
-- Vitest 4
-- Docker Compose
 
 ## 参考项目
 
-- [MoviePilot](https://github.com/jxxghp/MoviePilot)
-- [p115client](https://github.com/ChenyangGao/p115client)
-- [OpenList](https://github.com/OpenListTeam/OpenList)
-- [pansou-web](https://github.com/fish2018/pansou-web)
+- [MoviePilot：功能与 UI 参考](https://github.com/jxxghp/MoviePilot)
+- [mediary-scout：功能与 UI 参考](https://github.com/fancydirty/mediary-scout)
+- [p115client：115 API 参考](https://github.com/ChenyangGao/p115client)
+- [OpenList：STRM 参考](https://github.com/OpenListTeam/OpenList) 
 
