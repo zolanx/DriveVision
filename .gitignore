@@ -4,6 +4,7 @@ tmp/
 .next/
 .env
 .env.local
+/config/local.json
 *.log
 logs/
 !apps/web/src/app/(main)/logs/

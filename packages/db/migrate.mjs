@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import pg from "pg";
+import { loadRuntimeConfig } from "../../scripts/config.mjs";
 
 const { Client } = pg;
 const CONNECT_ATTEMPTS = 30;
@@ -16,6 +17,15 @@ const RETRYABLE_CONNECT_CODES = new Set([
   "ENOTFOUND",
   "ETIMEDOUT"
 ]);
+
+try {
+  loadRuntimeConfig({ allowCreate: process.env.NODE_ENV !== "production" });
+} catch (error) {
+  console.error(
+    `[drivevision] ${error instanceof Error ? error.message : String(error)}`
+  );
+  process.exit(1);
+}
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) {

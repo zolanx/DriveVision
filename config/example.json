@@ -1,0 +1,23 @@
+{
+  "databaseUrl": "postgresql://drivevision:drivevision@localhost:5432/drivevision",
+  "adminUsername": "admin",
+  "adminPassword": "",
+  "credentialEncryptionKey": "",
+  "sessionCookieSecure": false,
+  "timeZone": "Asia/Shanghai",
+  "log": {
+    "path": "./logs",
+    "maxFileSizeMb": 5,
+    "backupCount": 10
+  },
+  "plugins": {
+    "builtinDir": "",
+    "thirdPartyDir": ""
+  },
+  "proxy": {
+    "http": "",
+    "https": "",
+    "noProxy": "",
+    "nodeUseEnvProxy": false
+  }
+}

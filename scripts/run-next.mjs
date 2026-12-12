@@ -1,8 +1,23 @@
 import { spawn } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadRuntimeConfig } from "./config.mjs";
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const command = process.argv[2];
+
+try {
+  loadRuntimeConfig({
+    allowCreate: command === "dev",
+    validate: command !== "build"
+  });
+} catch (error) {
+  console.error(
+    `[drivevision] ${error instanceof Error ? error.message : String(error)}`
+  );
+  process.exit(1);
+}
+
 const env = { ...process.env };
 
 for (const key of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"]) {

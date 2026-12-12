@@ -33,6 +33,19 @@ DriveVision ( 盘影 ) 是基于 AI Agent 的自托管网盘影音自动化工�
 - TMDB：支持搜索和订阅
 - 豆瓣：支持搜索，暂不支持订阅。
 
+## 本地开发
+
+需要 Node.js 24+ 和可用的 PostgreSQL。
+
+1. 运行 `npm install`
+2. 运行 `npm run db:migrate`
+3. 运行 `npm run dev`
+4. 打开 `http://localhost:3000`
+
+首次运行会生成 `config/local.json`，并在终端打印一次管理员密码。默认数据库地址是 `postgresql://drivevision:drivevision@localhost:5432/drivevision`，可在配置文件中修改。字段示例见 `config/example.json`；它只用于查看字段，密码和密钥为空，不要直接复制。`config/local.json` 不进入 Git。
+
+同名环境变量优先于配置文件，Docker 部署仍可只使用环境变量。只生成配置、不迁移数据库时运行 `npm run config:init`。
+
 ## 快速开始（Docker Hub）
 
 需要 Docker 和 Docker Compose。

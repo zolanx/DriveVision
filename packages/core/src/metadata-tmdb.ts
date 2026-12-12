@@ -3,6 +3,7 @@ import { AppError } from "./errors";
 import {
   DEFAULT_TMDB_API_SERVER,
   DEFAULT_TMDB_IMAGE_BASE_URL,
+  TMDB_NOT_CONFIGURED,
   TMDB_API_SERVERS,
   TmdbClient,
   tmdbImageUrl,
@@ -19,6 +20,7 @@ import {
 } from "./metadata";
 
 export const TMDB_METADATA_SOURCE = "tmdb";
+export { TMDB_NOT_CONFIGURED };
 
 export interface TmdbMetadataConfig {
   apiKey: string;
@@ -132,8 +134,8 @@ class TmdbMetadataClient implements MetadataClient {
     const apiKey = this.config.apiKey.trim();
     if (!apiKey) {
       throw new AppError(
-        "TMDB_UPSTREAM_ERROR",
-        "尚未配置 TMDB API Key，请在设置中填写。"
+        TMDB_NOT_CONFIGURED,
+        "尚未配置 TMDB API Key，请在插件设置中填写。"
       );
     }
     this.client = new TmdbClient({

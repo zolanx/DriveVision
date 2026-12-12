@@ -15,7 +15,7 @@ types.setTypeParser(1082, (value) => value);
 function createPool(): Pool {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
-    throw new AppError("INTERNAL_ERROR", "缺少环境变量 DATABASE_URL。");
+    throw new AppError("INTERNAL_ERROR", "缺少配置项 DATABASE_URL。");
   }
   return new Pool({
     connectionString,

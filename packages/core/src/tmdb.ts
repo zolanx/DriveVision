@@ -119,6 +119,7 @@ export type TmdbApiServer = (typeof TMDB_API_SERVERS)[number];
 
 export const DEFAULT_TMDB_API_SERVER: TmdbApiServer = TMDB_API_SERVERS[0];
 export const DEFAULT_TMDB_IMAGE_BASE_URL = "https://image.tmdb.org";
+export const TMDB_NOT_CONFIGURED = "TMDB_NOT_CONFIGURED";
 
 export class TmdbClient {
   private readonly apiKey: string;
@@ -128,7 +129,7 @@ export class TmdbClient {
 
   constructor(options: TmdbClientOptions) {
     if (!options.apiKey) {
-      throw new AppError("TMDB_UPSTREAM_ERROR", "未配置 TMDB API Key。");
+      throw new AppError(TMDB_NOT_CONFIGURED, "未配置 TMDB API Key。");
     }
     this.apiKey = options.apiKey;
     this.language = options.language ?? "zh-CN";

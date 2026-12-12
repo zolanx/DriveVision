@@ -8,6 +8,7 @@ import {
 import { getSettings } from "@/lib/settings.server";
 import {
   createMetadataRuntime,
+  isMetadataProviderNotConfigured,
   metadataImageUrl,
   resolveSearchMetadataSources,
   type MetadataRuntime
@@ -66,6 +67,9 @@ export default async function SearchPage({
       searchOutcomes.forEach((outcome, index) => {
         const runtime = runtimes[index]!;
         if (outcome.status === "rejected") {
+          if (isMetadataProviderNotConfigured(outcome.reason)) {
+            return;
+          }
           unavailable.push(runtime.manifest.name);
           return;
         }

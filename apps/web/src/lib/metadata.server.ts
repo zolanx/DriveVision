@@ -4,6 +4,7 @@ import {
   isAppError,
   metadataProviderRegistry,
   normalizeMetadataExternalId,
+  TMDB_NOT_CONFIGURED,
   type MetadataClient,
   type MetadataImageSize,
   type MetadataProviderManifest
@@ -38,6 +39,10 @@ export function resolveMetadataSource(
     throw new AppError("VALIDATION_ERROR", `未知的元数据源：${source}。`);
   }
   return source;
+}
+
+export function isMetadataProviderNotConfigured(error: unknown): boolean {
+  return error instanceof AppError && error.code === TMDB_NOT_CONFIGURED;
 }
 
 export function resolveSearchMetadataSources(

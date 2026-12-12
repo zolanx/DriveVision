@@ -8,7 +8,7 @@ import {
 export function requireEnv(name: string): string {
   const value = process.env[name]?.trim();
   if (!value) {
-    throw new AppError("INTERNAL_ERROR", `缺少环境变量 ${name}。`);
+    throw new AppError("INTERNAL_ERROR", `缺少配置项 ${name}。`);
   }
   return value;
 }
