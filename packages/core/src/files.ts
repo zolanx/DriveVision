@@ -67,6 +67,28 @@ export function parseEpisodeFromFileName(name: string): ParsedEpisode | null {
   return null;
 }
 
+export function episodeNumbersFromVideoFiles(
+  files: Array<{ name: string; path?: string }>,
+  seasonNumber: number
+): number[] {
+  const episodes = new Set<number>();
+  for (const file of files) {
+    if (!isVideoFile(file.name)) {
+      continue;
+    }
+    const parsed = parseEpisodeFromFileName(file.name);
+    if (!parsed) {
+      continue;
+    }
+    const fileSeason = parsed.seasonNumber ?? parseSeasonFromPath(file.path ?? "");
+    if (fileSeason !== null && fileSeason !== seasonNumber) {
+      continue;
+    }
+    episodes.add(parsed.episodeNumber);
+  }
+  return [...episodes].sort((left, right) => left - right);
+}
+
 export function matchVideoFilesToEpisodes(
   files: MediaFile[],
   requestedEpisodes: number[],

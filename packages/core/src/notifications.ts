@@ -81,6 +81,14 @@ export const NOTIFICATION_EVENT_DEFINITIONS = [
     defaultWecom: false
   },
   {
+    code: "media.maintenance.finished",
+    label: "媒体整理任务完成",
+    description: "扫描入库、媒体清理、文件去重、重命名或作品整理完成。",
+    group: "task",
+    defaultSeverity: "info",
+    defaultWecom: false
+  },
+  {
     code: "plugin.run_finished",
     label: "插件任务完成",
     description: "插件的一次手动或定时任务执行完成。",

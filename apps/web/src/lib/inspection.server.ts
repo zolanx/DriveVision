@@ -12,6 +12,7 @@ import {
   decryptSecret,
   detectSubtitleLanguage,
   encryptSecret,
+  episodeNumbersFromVideoFiles,
   episodeRangeMatches,
   hashValue,
   isAired,
@@ -32,6 +33,7 @@ import {
   cloudClientLabel,
   pickLargestVideo,
   replaceFileExtension,
+  retryAsync,
   sanitizePathName,
   selectShareFilesForTransfer,
   subscriptionShouldComplete,
@@ -115,7 +117,7 @@ interface TaskRow {
   attempts: number;
 }
 
-interface SubscriptionRow {
+export interface SubscriptionRow {
   id: number;
   metadata_source: string;
   external_id: string;
@@ -133,7 +135,7 @@ interface SubscriptionRow {
   custom_directory_path: string;
 }
 
-interface AccountRow {
+export interface AccountRow {
   id: number;
   cloudClientId: CloudClientId;
   client_enabled: boolean;
@@ -270,7 +272,15 @@ const ACCOUNT_LOCK_BASE = 800_000;
 const RUN_WORKER_LOCK_BASE = 900_000;
 const MEDIA_REORGANIZE_LOCK_BASE = 950_000;
 
-type CancellableTaskKind = "inspection" | "organize" | "reconcile";
+export type CancellableTaskKind =
+  | "inspection"
+  | "organize"
+  | "reconcile"
+  | "scan"
+  | "cleanup"
+  | "dedupe"
+  | "rename"
+  | "work";
 
 interface TaskRuntimeState {
   driveVisionTaskControllers?: Map<string, AbortController>;
@@ -281,15 +291,15 @@ const taskControllers =
   taskRuntime.driveVisionTaskControllers ??
   (taskRuntime.driveVisionTaskControllers = new Map<string, AbortController>());
 
-function taskCancelledError(): AppError {
+export function taskCancelledError(): AppError {
   return new AppError("TASK_CANCELLED", "任务已停止。", { retryable: false });
 }
 
-function isTaskCancelledError(error: unknown): boolean {
+export function isTaskCancelledError(error: unknown): boolean {
   return isAppError(error) && error.code === "TASK_CANCELLED";
 }
 
-function throwIfTaskCancelled(signal?: AbortSignal): void {
+export function throwIfTaskCancelled(signal?: AbortSignal): void {
   if (!signal?.aborted) {
     return;
   }
@@ -300,7 +310,7 @@ function taskKey(kind: CancellableTaskKind, id: number): string {
   return `${kind}:${id}`;
 }
 
-function registerTaskController(
+export function registerTaskController(
   kind: CancellableTaskKind,
   id: number,
   controller: AbortController
@@ -308,7 +318,7 @@ function registerTaskController(
   taskControllers.set(taskKey(kind, id), controller);
 }
 
-function releaseTaskController(
+export function releaseTaskController(
   kind: CancellableTaskKind,
   id: number,
   controller: AbortController
@@ -467,7 +477,7 @@ export async function cancelTask(
   kind: CancellableTaskKind,
   id: number
 ): Promise<CancelTaskResult> {
-  const cancelled = await withTransaction(async (client) => {
+  const outcome = await withTransaction(async (client) => {
     if (kind === "inspection") {
       const run = await client.query<{ id: number }>(
         `update inspection_run
@@ -478,7 +488,7 @@ export async function cancelTask(
         [id]
       );
       if (!run.rowCount) {
-        return false;
+        return null;
       }
       await client.query(
         `update inspection_task
@@ -497,7 +507,7 @@ export async function cancelTask(
            and status in ('pending', 'transferring', 'verifying', 'retry_wait')`,
         [id]
       );
-      return true;
+      return { controllerKind: kind, controllerId: id };
     }
 
     if (kind === "reconcile") {
@@ -509,31 +519,88 @@ export async function cancelTask(
          returning id`,
         [id]
       );
-      return Boolean(task.rowCount);
+      return task.rowCount
+        ? { controllerKind: kind, controllerId: id }
+        : null;
+    }
+
+    if (kind === "organize") {
+      const task = await client.query<{ id: number }>(
+        `update organize_task
+         set status = 'cancelled', finished_at = now(),
+             error_code = 'TASK_CANCELLED', error_message = '任务已由用户停止。'
+         where id = $1 and status = 'running'
+         returning id`,
+        [id]
+      );
+      return task.rowCount
+        ? { controllerKind: kind, controllerId: id }
+        : null;
+    }
+
+    const row = await client.query<{ id: number; parent_id: number | null }>(
+      "select id, parent_id from media_task where id = $1 for update",
+      [id]
+    );
+    const mediaTask = row.rows[0];
+    if (!mediaTask) {
+      return null;
+    }
+    const parentId = mediaTask.parent_id ?? (kind === "work" ? id : null);
+    if (parentId !== null) {
+      const parent = await client.query<{ id: number }>(
+        `update media_task
+         set status = 'cancelled', finished_at = coalesce(finished_at, now()),
+             error_code = 'TASK_CANCELLED', error_message = '任务已由用户停止。'
+         where id = $1 and status in ('queued', 'running')
+         returning id`,
+        [parentId]
+      );
+      if (!parent.rowCount) {
+        return null;
+      }
+      await client.query(
+        `update media_task
+         set status = 'cancelled', finished_at = coalesce(finished_at, now()),
+             error_code = 'TASK_CANCELLED', error_message = '任务已由用户停止。'
+         where parent_id = $1 and status in ('queued', 'running')`,
+        [parentId]
+      );
+      return { controllerKind: "work" as const, controllerId: parentId };
     }
 
     const task = await client.query<{ id: number }>(
-      `update organize_task
-       set status = 'cancelled', finished_at = now(),
+      `update media_task
+       set status = 'cancelled', finished_at = coalesce(finished_at, now()),
            error_code = 'TASK_CANCELLED', error_message = '任务已由用户停止。'
-       where id = $1 and status = 'running'
+       where id = $1 and status in ('queued', 'running')
        returning id`,
       [id]
     );
-    return Boolean(task.rowCount);
+    return task.rowCount
+      ? { controllerKind: kind, controllerId: id }
+      : null;
   });
 
-  if (!cancelled) {
+  if (!outcome) {
     throw new AppError("TASK_NOT_RUNNING", "任务已经结束，无法停止。");
   }
 
-  const controller = taskControllers.get(taskKey(kind, id));
+  const controller = taskControllers.get(
+    taskKey(outcome.controllerKind, outcome.controllerId)
+  );
   controller?.abort(taskCancelledError());
 
   const logger = createTaskLogger(kind, id);
   await logger.info(
     kind === "reconcile"
       ? "核对任务已停止。已完成的核对结果会保留。"
+      : kind === "dedupe"
+        ? "文件去重任务已停止。已经删除的网盘文件不会恢复。"
+        : kind === "work"
+          ? "作品整理已停止。当前步骤已停止，剩余步骤已取消；已完成步骤结果保留。"
+          : kind === "scan" || kind === "cleanup" || kind === "rename"
+            ? "媒体整理任务已停止。已完成的扫描、清理或改名结果会保留。"
       : "任务已停止。已完成的文件不会回滚，未完成的步骤会清理临时目录。"
   );
   if (kind === "inspection") {
@@ -962,7 +1029,7 @@ async function generateStrmForAccountFiles(
   );
 }
 
-async function generateStrmForMediaAccount(
+export async function generateStrmForMediaAccount(
   mediaItemId: number,
   accountId: number,
   settings: AppSettings,
@@ -982,7 +1049,7 @@ async function generateStrmForMediaAccount(
   );
 }
 
-async function deleteStrmFilesQuietly(
+export async function deleteStrmFilesQuietly(
   cloudFileIds: number[],
   logger: Logger
 ): Promise<void> {
@@ -3092,13 +3159,176 @@ async function transferCandidate(input: {
   return result;
 }
 
+async function listAllFilesWithRetry(
+  client: CloudDriveAdapter,
+  folderId: string
+): Promise<CloudFile[]> {
+  return retryAsync(() => client.listAllFiles(folderId), {
+    attempts: 4,
+    delayMs: 1_000,
+    maxDelayMs: 4_000,
+    shouldRetry: (error) => isAppError(error) && error.retryable
+  });
+}
+
+async function inspectTargetSeasonFolder(input: {
+  client: CloudDriveAdapter;
+  targetFolderId: string;
+  seasonNumber: number;
+}): Promise<{ files: CloudFile[]; episodeNumbers: Set<number> }> {
+  const files = await listAllFilesWithRetry(input.client, input.targetFolderId);
+  return {
+    files,
+    episodeNumbers: new Set(
+      episodeNumbersFromVideoFiles(files, input.seasonNumber)
+    )
+  };
+}
+
+async function ensureTransferMediaItem(input: {
+  subscription: SubscriptionRow;
+  mediaDetail: MetadataMediaDetail | null;
+  logger: Logger;
+  requireDetail: boolean;
+}): Promise<number | null> {
+  if (input.subscription.media_item_id !== null) {
+    return input.subscription.media_item_id;
+  }
+  const mediaDetail = input.mediaDetail;
+  if (!mediaDetail) {
+    if (input.requireDetail) {
+      throw new AppError("INTERNAL_ERROR", "缺少媒体元数据，无法创建媒体库条目。");
+    }
+    return null;
+  }
+  const media = await withTransaction((transaction) =>
+    syncMediaDetail(transaction, mediaDetail, {
+      directoryPath: input.subscription.custom_directory_path,
+      status: "available"
+    })
+  );
+  input.subscription.media_item_id = media.id;
+  await input.logger.info("已创建媒体库条目。", {
+    mediaItemId: media.id,
+    metadataSource: media.metadata_source,
+    externalId: media.external_id,
+    mediaType: media.media_type
+  });
+  return media.id;
+}
+
+async function adoptTargetVideos(input: {
+  accountId: number;
+  mediaItemId: number;
+  subscription: SubscriptionRow;
+  targetPath: string;
+  files: CloudFile[];
+  episodeNumbers: number[];
+  airedEpisodeNumbers: number[];
+  skipFileIds?: Set<string>;
+  logger: Logger;
+}): Promise<{ files: number; episodes: number }> {
+  if (
+    input.subscription.media_type !== "tv" ||
+    input.episodeNumbers.length === 0
+  ) {
+    return { files: 0, episodes: 0 };
+  }
+  const allowedEpisodes = new Set(input.episodeNumbers);
+  const airedEpisodes = new Set(input.airedEpisodeNumbers);
+  const skipFileIds = input.skipFileIds ?? new Set<string>();
+  const seasonNumber = input.subscription.season_number;
+  let adoptedFiles = 0;
+  let adoptedEpisodes = 0;
+
+  for (const file of input.files) {
+    if (
+      file.isDirectory ||
+      skipFileIds.has(file.fid) ||
+      !isVideoFile(file.name)
+    ) {
+      continue;
+    }
+    const parsed = parseEpisodeFromFileName(file.name);
+    if (!parsed || !allowedEpisodes.has(parsed.episodeNumber)) {
+      continue;
+    }
+    const fileSeason =
+      parsed.seasonNumber ?? parseSeasonFromPath(file.path ?? "");
+    if (fileSeason !== null && fileSeason !== seasonNumber) {
+      continue;
+    }
+
+    const cloudFile = await queryOne<{ id: number }>(
+      `insert into cloud_file (
+         cloud_account_id, remote_file_id, remote_path, media_item_id,
+         season_number, episode_number, size, state
+       ) values ($1, $2, $3, $4, $5, $6, $7, 'present')
+       on conflict (cloud_account_id, remote_file_id) do update set
+         remote_path = excluded.remote_path,
+         media_item_id = excluded.media_item_id,
+         season_number = excluded.season_number,
+         episode_number = excluded.episode_number,
+         size = excluded.size,
+         state = 'present'
+       returning id`,
+      [
+        input.accountId,
+        file.fid,
+        `${input.targetPath}/${file.path ?? file.name}`,
+        input.mediaItemId,
+        seasonNumber,
+        parsed.episodeNumber,
+        file.size
+      ]
+    );
+    if (!cloudFile) {
+      continue;
+    }
+    adoptedFiles += 1;
+    const coverage = await queryOne<{ id: number }>(
+      `insert into coverage_record (
+         metadata_source, external_id, media_item_id,
+         media_type, season_number, episode_number,
+         cloud_account_id, cloud_file_id, state, verified_at
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, now())
+       on conflict (metadata_source, media_type, external_id, season_number, episode_number)
+       do nothing
+       returning id`,
+      [
+        input.subscription.metadata_source,
+        input.subscription.external_id,
+        input.mediaItemId,
+        input.subscription.media_type,
+        seasonNumber,
+        parsed.episodeNumber,
+        input.accountId,
+        cloudFile.id,
+        airedEpisodes.has(parsed.episodeNumber) ? "ingested" : "ahead"
+      ]
+    );
+    if (coverage) {
+      adoptedEpisodes += 1;
+    }
+  }
+
+  if (adoptedFiles > 0) {
+    await input.logger.info("目标目录已有视频已补登记。", {
+      accountId: input.accountId,
+      files: adoptedFiles,
+      newCoverage: adoptedEpisodes
+    });
+  }
+  return { files: adoptedFiles, episodes: adoptedEpisodes };
+}
+
 async function listAllFilesStable(
   client: CloudDriveAdapter,
   folderId: string,
   attempts = 10,
   intervalMs = 2_000
 ): Promise<CloudFile[]> {
-  let files = await client.listAllFiles(folderId);
+  let files = await listAllFilesWithRetry(client, folderId);
   const signature = (items: CloudFile[]) => {
     const nonFolders = items.filter((file) => !file.isDirectory);
     return `${nonFolders.length}:${nonFolders.reduce((sum, file) => sum + file.size, 0)}`;
@@ -3107,7 +3337,7 @@ async function listAllFilesStable(
   let stablePolls = 0;
   for (let attempt = 1; attempt < attempts; attempt += 1) {
     await sleep(intervalMs);
-    files = await client.listAllFiles(folderId);
+    files = await listAllFilesWithRetry(client, folderId);
     const currentSignature = signature(files);
     if (currentSignature !== "0:0" && currentSignature === lastSignature) {
       stablePolls += 1;
@@ -3128,7 +3358,7 @@ async function listAllFilesEventually(
   expected: MediaFile[],
   attempts = 10
 ): Promise<CloudFile[]> {
-  let files = await client.listAllFiles(folderId);
+  let files = await listAllFilesWithRetry(client, folderId);
   for (let attempt = 1; attempt < attempts; attempt += 1) {
     const matched = expected.every((item) =>
       files.some(
@@ -3141,7 +3371,7 @@ async function listAllFilesEventually(
       return files;
     }
     await sleep(Math.min(1_500 * attempt, 8_000));
-    files = await client.listAllFiles(folderId);
+    files = await listAllFilesWithRetry(client, folderId);
   }
   return files;
 }
@@ -3271,7 +3501,8 @@ async function transferCandidateToAccount(input: {
     const stagingPath = buildStagingPath({
       libraryRoot: input.settings.libraryRoot,
       inspectionTaskId: input.taskId,
-      title: input.subscription.title
+      title: input.subscription.title,
+      discriminator: `candidate${input.candidate.id}-account${input.account.id}`
     });
     const targetPath = buildMediaPath({
       libraryRoot: input.settings.libraryRoot,
@@ -3309,6 +3540,7 @@ async function transferCandidateToAccount(input: {
       throw new AppError("INTERNAL_ERROR", "转存任务写入失败。");
     }
 
+    let stagingWriteAttempted = false;
     try {
       throwIfTaskCancelled(input.signal);
       await discardStagingPath(client, stagingPath, input.settings.libraryRoot).catch(
@@ -3325,8 +3557,73 @@ async function transferCandidateToAccount(input: {
       throwIfTaskCancelled(input.signal);
       const targetFolderId = await client.ensureFolderPath(targetPath);
       throwIfTaskCancelled(input.signal);
+      const targetSeason = input.isMovie
+        ? null
+        : await inspectTargetSeasonFolder({
+            client,
+            targetFolderId,
+            seasonNumber: input.subscription.season_number
+          });
+      const targetEpisodeNumbers = targetSeason?.episodeNumbers ?? new Set<number>();
+      const episodesToTransfer = input.isMovie
+        ? input.episodeNumbers
+        : input.episodeNumbers.filter(
+            (episode) => !targetEpisodeNumbers.has(episode)
+          );
+      if (!input.isMovie && targetSeason && episodesToTransfer.length === 0) {
+        const mediaItemId = await ensureTransferMediaItem({
+          subscription: input.subscription,
+          mediaDetail: input.mediaDetail,
+          logger: input.logger,
+          requireDetail: false
+        });
+        if (mediaItemId !== null) {
+          await adoptTargetVideos({
+            accountId: input.account.id,
+            mediaItemId,
+            subscription: input.subscription,
+            targetPath,
+            files: targetSeason.files,
+            episodeNumbers: input.episodeNumbers,
+            airedEpisodeNumbers: input.airedEpisodeNumbers,
+            logger: input.logger
+          });
+        }
+        await query(
+          `update transfer_task
+           set status = 'succeeded', transferred_file_ids = '{}'::text[]
+           where id = $1`,
+          [transfer.id]
+        );
+        await input.logger.info("目标目录已包含全部待补集，跳过本次转存。", {
+          accountId: input.account.id,
+          candidateId: input.candidate.id,
+          targetEpisodes: targetEpisodeNumbers.size
+        });
+        return {
+          recordedAired: 0,
+          recorded: 0,
+          stagedFiles: 0,
+          targetFiles: targetSeason.files.length
+        };
+      }
+      if (
+        !input.isMovie &&
+        episodesToTransfer.length < input.episodeNumbers.length
+      ) {
+        await input.logger.info(
+          `目标目录已有 ${
+            input.episodeNumbers.length - episodesToTransfer.length
+          } 集，本次只转存 ${episodesToTransfer.length} 集。`,
+          {
+            accountId: input.account.id,
+            candidateId: input.candidate.id,
+            targetEpisodes: targetEpisodeNumbers.size
+          }
+        );
+      }
       const shareFiles = selectShareFilesForTransfer(share.files, {
-        episodeNumbers: input.episodeNumbers,
+        episodeNumbers: episodesToTransfer,
         seasonNumber: input.subscription.season_number,
         isMovie: input.isMovie,
         subtitleLanguages: input.settings.subtitleLanguages
@@ -3337,6 +3634,7 @@ async function transferCandidateToAccount(input: {
           "分享内容没有符合字幕语言设置的可转存文件。"
         );
       }
+      stagingWriteAttempted = true;
       const saved = await client.saveShare({
         share,
         targetFolderId: stagingFolderId,
@@ -3377,7 +3675,7 @@ async function transferCandidateToAccount(input: {
       } else {
         const matched = matchVideoFilesToEpisodes(
           videos.map((file) => toMediaFile(file)),
-          input.episodeNumbers,
+          episodesToTransfer,
           input.subscription.season_number
         );
         for (const [episodeNumber, file] of matched) {
@@ -3435,26 +3733,12 @@ async function transferCandidateToAccount(input: {
             )
         )
       );
-      if (hasVerifiedVideo && input.subscription.media_item_id === null) {
-        if (!input.mediaDetail) {
-          throw new AppError(
-            "INTERNAL_ERROR",
-            "缺少媒体元数据，无法创建媒体库条目。"
-          );
-        }
-        const mediaDetail = input.mediaDetail;
-        const media = await withTransaction((transaction) =>
-          syncMediaDetail(transaction, mediaDetail, {
-            directoryPath: input.subscription.custom_directory_path,
-            status: "available"
-          })
-        );
-        input.subscription.media_item_id = media.id;
-        await input.logger.info("文件已验证入库，已创建媒体库条目。", {
-          mediaItemId: media.id,
-          metadataSource: media.metadata_source,
-          externalId: media.external_id,
-          mediaType: media.media_type
+      if (hasVerifiedVideo) {
+        await ensureTransferMediaItem({
+          subscription: input.subscription,
+          mediaDetail: input.mediaDetail,
+          logger: input.logger,
+          requireDetail: true
         });
       }
 
@@ -3566,6 +3850,19 @@ async function transferCandidateToAccount(input: {
       if (recorded === 0) {
         throw new AppError("CLOUD_CLIENT_UPSTREAM_ERROR", "文件已移动，但目标目录验证失败。");
       }
+      if (!input.isMovie && input.subscription.media_item_id !== null) {
+        await adoptTargetVideos({
+          accountId: input.account.id,
+          mediaItemId: input.subscription.media_item_id,
+          subscription: input.subscription,
+          targetPath,
+          files: targetFiles,
+          episodeNumbers: input.episodeNumbers,
+          airedEpisodeNumbers: input.airedEpisodeNumbers,
+          skipFileIds: transferredFileIds,
+          logger: input.logger
+        });
+      }
       await query(
         `update transfer_task
          set status = 'succeeded', remote_task_id = $2, transferred_file_ids = $3
@@ -3629,9 +3926,25 @@ async function transferCandidateToAccount(input: {
       if (appError.code === "CLOUD_CLIENT_AUTH_EXPIRED") {
         await markCloudAccountExpired(input.account.id);
       }
-      await discardStagingPath(client, stagingPath, input.settings.libraryRoot).catch(
-        () => undefined
-      );
+      const preserveStaging =
+        stagingWriteAttempted &&
+        appError.retryable &&
+        appError.code !== "CANDIDATE_REJECTED" &&
+        appError.code !== "SHARE_INVALID";
+      if (preserveStaging) {
+        await input.logger.warning(
+          "转存结果未确认，已保留临时目录，等待重试核对。",
+          {
+            accountId: input.account.id,
+            candidateId: input.candidate.id,
+            stagingPath
+          }
+        );
+      } else {
+        await discardStagingPath(client, stagingPath, input.settings.libraryRoot).catch(
+          () => undefined
+        );
+      }
       if (
         appError.code === "CANDIDATE_REJECTED" ||
         appError.code === "SHARE_INVALID" ||
@@ -3713,7 +4026,7 @@ async function loadSubscription(subscriptionId: number): Promise<SubscriptionRow
   );
 }
 
-async function loadAccounts(): Promise<AccountRow[]> {
+export async function loadAccounts(): Promise<AccountRow[]> {
   const result = await query<AccountRow>(
     `select ca.id, ca.cloud_client_id as "cloudClientId",
             coalesce(pi.enabled, false) as client_enabled,
@@ -3727,7 +4040,7 @@ async function loadAccounts(): Promise<AccountRow[]> {
   return result.rows.filter((account) => account.status === "connected");
 }
 
-function createAccountClient(
+export function createAccountClient(
   account: Pick<AccountRow, "id" | "cloudClientId">
 ): CloudDriveAdapter {
   return createWebCloudDriveClient({
@@ -4190,7 +4503,7 @@ async function finishReconcileTask(
   return true;
 }
 
-function createLibrarySubscription(
+export function createLibrarySubscription(
   media: LibraryMediaRow,
   seasonNumber: number
 ): SubscriptionRow {
@@ -4391,7 +4704,7 @@ async function reconcileSeasonFiles(input: {
   };
 }
 
-interface RenamePassResult {
+export interface RenamePassResult {
   renamedVideos: number;
   renamedSubtitles: number;
   failed: number;
@@ -4460,7 +4773,7 @@ async function normalizeSubscriptionNames(
   }
 }
 
-async function normalizeTargetDirectoryNames(input: {
+export async function normalizeTargetDirectoryNames(input: {
   client: CloudDriveAdapter;
   accountId: number;
   subscription: SubscriptionRow;
@@ -4470,6 +4783,7 @@ async function normalizeTargetDirectoryNames(input: {
   logger?: Logger;
   signal?: AbortSignal;
   fileIds?: Set<string>;
+  allMovies?: boolean;
 }): Promise<RenamePassResult> {
   throwIfTaskCancelled(input.signal);
   const allFiles = (await input.client.listFiles(input.targetFolderId)).filter(
@@ -4497,10 +4811,16 @@ async function normalizeTargetDirectoryNames(input: {
       : await loadKnownEpisodeNumbers(input.subscription);
   const candidates: Array<{ video: CloudFile; episodeNumber: number }> = [];
   if (input.subscription.media_type === "movie") {
-    const largest = pickLargestVideo(videos.map((file) => toMediaFile(file)));
-    const video = largest ? videos.find((file) => file.fid === largest.fid) : null;
-    if (video) {
-      candidates.push({ video, episodeNumber: 0 });
+    if (input.allMovies) {
+      for (const video of videos) {
+        candidates.push({ video, episodeNumber: 0 });
+      }
+    } else {
+      const largest = pickLargestVideo(videos.map((file) => toMediaFile(file)));
+      const video = largest ? videos.find((file) => file.fid === largest.fid) : null;
+      if (video) {
+        candidates.push({ video, episodeNumber: 0 });
+      }
     }
   } else {
     for (const video of videos) {
@@ -4651,7 +4971,7 @@ async function normalizeTargetDirectoryNames(input: {
   return result;
 }
 
-interface LibraryMediaRow {
+export interface LibraryMediaRow {
   id: number;
   metadata_source: string;
   external_id: string;
@@ -5279,7 +5599,7 @@ function joinRemotePath(parentPath: string, fileName: string): string {
   return parentPath ? `${parentPath}/${fileName}` : fileName;
 }
 
-async function loadReorganizeSeasonNumbers(
+export async function loadReorganizeSeasonNumbers(
   media: Pick<
     LibraryMediaRow,
     "id" | "metadata_source" | "external_id" | "media_type"
@@ -5298,14 +5618,17 @@ async function loadReorganizeSeasonNumbers(
        select season_number from subscription
        where metadata_source = $1 and external_id = $2
          and media_type = 'tv' and season_number > 0
+       union
+       select season_number from cloud_file
+       where media_item_id = $3 and season_number > 0
      ) seasons
      order by season_number`,
-    [media.metadata_source, media.external_id]
+    [media.metadata_source, media.external_id, media.id]
   );
   return rows.rows.map((row) => row.season_number);
 }
 
-async function loadKnownEpisodeNumbers(
+export async function loadKnownEpisodeNumbers(
   subscription: SubscriptionRow
 ): Promise<Set<number>> {
   const rows = await query<{ episode_number: number }>(
@@ -5314,18 +5637,22 @@ async function loadKnownEpisodeNumbers(
      union
      select episode_number from coverage_record
      where metadata_source = $1 and external_id = $2
-       and media_type = $4 and season_number = $3`,
+       and media_type = $4 and season_number = $3
+     union
+     select episode_number from cloud_file
+     where media_item_id = $5 and season_number = $3`,
     [
       subscription.metadata_source,
       subscription.external_id,
       subscription.season_number,
-      subscription.media_type
+      subscription.media_type,
+      subscription.media_item_id
     ]
   );
   return new Set(rows.rows.map((row) => row.episode_number));
 }
 
-function mediaPathForSubscription(
+export function mediaPathForSubscription(
   subscription: SubscriptionRow,
   libraryRoot: string
 ): string {
@@ -5415,7 +5742,7 @@ async function completeSubscription(subscriptionId: number): Promise<void> {
   });
 }
 
-async function markMediaAvailable(mediaItemId: number): Promise<void> {
+export async function markMediaAvailable(mediaItemId: number): Promise<void> {
   await query("update media_item set status = 'available' where id = $1", [mediaItemId]);
 }
 
@@ -5763,7 +6090,7 @@ async function cleanupEmptyDrivevisionRoot(
   }
 }
 
-async function withAccountLock<T>(accountId: number, callback: () => Promise<T>): Promise<T> {
+export async function withAccountLock<T>(accountId: number, callback: () => Promise<T>): Promise<T> {
   const client = await getPool().connect();
   const lockId = ACCOUNT_LOCK_BASE + accountId;
   try {
@@ -5775,7 +6102,7 @@ async function withAccountLock<T>(accountId: number, callback: () => Promise<T>)
   }
 }
 
-async function withMediaReorganizeLock<T>(
+export async function withMediaReorganizeLock<T>(
   mediaItemId: number,
   callback: () => Promise<T>
 ): Promise<T> {

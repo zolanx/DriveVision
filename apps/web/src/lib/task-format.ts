@@ -1,4 +1,12 @@
-export type TaskKind = "inspection" | "organize" | "reconcile";
+export type TaskKind =
+  | "inspection"
+  | "organize"
+  | "reconcile"
+  | "scan"
+  | "cleanup"
+  | "dedupe"
+  | "rename"
+  | "work";
 export type LogLevel = "debug" | "info" | "warning" | "error";
 
 export const LOG_LEVELS: readonly LogLevel[] = [
@@ -22,7 +30,12 @@ export interface LogEntryView {
 export function taskKindLabel(kind: TaskKind): string {
   if (kind === "inspection") return "巡检";
   if (kind === "organize") return "整理";
-  return "核对";
+  if (kind === "reconcile") return "核对";
+  if (kind === "scan") return "扫描入库";
+  if (kind === "cleanup") return "媒体清理";
+  if (kind === "dedupe") return "文件去重";
+  if (kind === "rename") return "重命名";
+  return "作品整理";
 }
 
 export function inspectionTaskTitle(
@@ -86,6 +99,11 @@ export function logScopeLabel(scope: string): string {
     inspection: "巡检",
     organize: "整理",
     reconcile: "核对",
+    scan: "扫描入库",
+    cleanup: "媒体清理",
+    dedupe: "文件去重",
+    rename: "重命名",
+    work: "作品整理",
     library: "媒体库",
     search: "搜索",
     scheduler: "调度",

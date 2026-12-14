@@ -9,8 +9,7 @@ import { getCatalogEntry, getEpisodeStates } from "@/lib/catalog.server";
 import { getSettings } from "@/lib/settings.server";
 import { EmptyState } from "@/components/empty-state";
 import { LibraryDelete } from "@/components/library-delete";
-import { LibraryReconcile } from "@/components/library-reconcile";
-import { LibraryReorganize } from "@/components/library-reorganize";
+import { LibraryMaintenance } from "@/components/library-maintenance";
 import {
   metadataImageUrlForSource,
   resolveMetadataRequestIdentity
@@ -169,18 +168,11 @@ export default async function LibraryDetailPage({
                 <PlayCircle size={15} />
                 订阅设置
               </Link>
-              <LibraryReconcile
+              <LibraryMaintenance
                 mediaType={entry.mediaType}
                 metadataSource={entry.metadataSource}
                 externalId={entry.externalId}
               />
-              {entry.mediaType === "tv" ? (
-                <LibraryReorganize
-                  mediaType="tv"
-                  metadataSource={entry.metadataSource}
-                  externalId={entry.externalId}
-                />
-              ) : null}
               <LibraryDelete
                 mediaType={entry.mediaType}
                 metadataSource={entry.metadataSource}

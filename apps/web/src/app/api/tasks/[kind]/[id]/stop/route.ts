@@ -13,7 +13,12 @@ export async function POST(
     if (
       rawKind !== "inspection" &&
       rawKind !== "organize" &&
-      rawKind !== "reconcile"
+      rawKind !== "reconcile" &&
+      rawKind !== "scan" &&
+      rawKind !== "cleanup" &&
+      rawKind !== "dedupe" &&
+      rawKind !== "rename" &&
+      rawKind !== "work"
     ) {
       throw new AppError("VALIDATION_ERROR", "任务类型不合法。");
     }

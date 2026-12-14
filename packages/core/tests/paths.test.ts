@@ -77,6 +77,16 @@ describe("library paths", () => {
       })
     ).toBe("/DriveVision/.drivevision/staging-A B C-task3/转存文件");
     expect(
+      buildStagingPath({
+        libraryRoot: "/DriveVision",
+        inspectionTaskId: 3,
+        title: "凡人修仙传",
+        discriminator: "candidate13-account2"
+      })
+    ).toBe(
+      "/DriveVision/.drivevision/staging-凡人修仙传-task3-candidate13-account2/转存文件"
+    );
+    expect(
       buildStagingTaskPath({
         libraryRoot: "/DriveVision",
         inspectionTaskId: 3,

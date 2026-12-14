@@ -105,6 +105,7 @@ export function buildStagingPath(input: {
   libraryRoot: string;
   inspectionTaskId: number;
   title: string;
+  discriminator?: string;
 }): string {
   return `${buildStagingTaskPath(input)}/${STAGING_TRANSFER_FOLDER}`;
 }
@@ -113,10 +114,14 @@ export function buildStagingTaskPath(input: {
   libraryRoot: string;
   inspectionTaskId: number;
   title: string;
+  discriminator?: string;
 }): string {
+  const discriminator = input.discriminator?.trim()
+    ? `-${sanitizePathName(input.discriminator)}`
+    : "";
   return `${buildDrivevisionRootPath(input.libraryRoot)}/staging-${sanitizePathName(
     input.title
-  )}-task${input.inspectionTaskId}`;
+  )}-task${input.inspectionTaskId}${discriminator}`;
 }
 
 export function buildDrivevisionRootPath(libraryRoot: string): string {

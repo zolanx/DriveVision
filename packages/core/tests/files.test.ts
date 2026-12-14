@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   candidateTitleMatches,
   detectSubtitleLanguage,
+  episodeNumbersFromVideoFiles,
   episodeRangeMatches,
   isMultiEpisodeRange,
   matchSubtitlesForVideo,
@@ -44,6 +45,21 @@ describe("file matching", () => {
     expect(selected.get(1)?.fid).toBe("2");
     expect(selected.get(2)?.fid).toBe("3");
     expect(selected.size).toBe(2);
+  });
+
+  it("lists episodes already present in a target season folder", () => {
+    expect(
+      episodeNumbersFromVideoFiles(
+        [
+          { name: "1.mp4" },
+          { name: "The.Immortal.Ascension.S01E01.2025.mkv" },
+          { name: "Show.S01E03.mp4" },
+          { name: "Show.S02E04.mp4" },
+          { name: "notes.txt" }
+        ],
+        1
+      )
+    ).toEqual([1, 3]);
   });
 
   it("matches subtitles by stem or episode marker", () => {

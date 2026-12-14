@@ -3257,6 +3257,83 @@ dialog[open]:has(> .toast-viewport) {
   display: none;
 }
 
+.library-maintenance {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.library-maintenance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.library-maintenance-warning {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.library-maintenance-warning svg {
+  flex: 0 0 auto;
+}
+
+.media-maintenance-dialog {
+  width: min(560px, calc(100vw - 32px));
+  max-width: min(560px, calc(100vw - 32px));
+}
+
+.media-maintenance-steps {
+  display: grid;
+  gap: 8px;
+}
+
+.media-maintenance-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-inset);
+  cursor: pointer;
+}
+
+.media-maintenance-step:hover {
+  border-color: var(--line-strong);
+}
+
+.media-maintenance-step input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.media-maintenance-step > span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.media-maintenance-step strong {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.media-maintenance-step small {
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 @media (max-width: 1279px) {
   .two-column {
     grid-template-columns: minmax(0, 1fr);
@@ -6569,6 +6646,32 @@ button.settings-source-card-main {
   gap: 6px 16px;
   color: var(--ink-secondary);
   font-size: 13px;
+}
+
+.media-task-stats {
+  margin-top: 12px;
+}
+
+.media-task-children {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.media-task-children h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.media-task-child-table .table-row {
+  grid-template-columns: 110px 90px minmax(0, 1fr) 64px;
+  gap: 10px;
+}
+
+.media-task-child-table .button-ghost {
+  min-height: 28px;
+  padding: 0 6px;
 }
 
 .log-filter-form {

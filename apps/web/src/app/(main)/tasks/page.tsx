@@ -36,6 +36,7 @@ interface TaskListRow {
   removed_files: number;
   coverage_updated: number;
   coverage_removed: number;
+  summary: string | null;
 }
 
 interface TaskCountsRow {
@@ -82,6 +83,16 @@ export default async function TasksPage({
          select 'organize'::text as kind, status from organize_task
          union all
          select 'reconcile'::text as kind, status from reconcile_task
+         union all
+         select 'scan'::text as kind, status from media_task where parent_id is null
+         union all
+         select 'cleanup'::text as kind, status from media_task where parent_id is null
+         union all
+         select 'dedupe'::text as kind, status from media_task where parent_id is null
+         union all
+         select 'rename'::text as kind, status from media_task where parent_id is null
+         union all
+         select 'work'::text as kind, status from media_task where parent_id is null
        ) records
        where ($1::text is null or kind = $1)
          and ($2::text is null or status = $2)`,
@@ -110,7 +121,8 @@ export default async function TasksPage({
                 0 as present_files,
                 0 as removed_files,
                 0 as coverage_updated,
-                0 as coverage_removed
+                0 as coverage_removed,
+                null::text as summary
          from inspection_run r
          left join lateral (
            select array_agg(distinct s.title order by s.title) as work_titles,
@@ -126,20 +138,27 @@ export default async function TasksPage({
                 o.title, array[]::text[], null::text, null::text,
                 0, 0, o.folders_scanned, o.renamed_videos,
                 o.renamed_subtitles, o.failed_count,
-                0, 0, 0, 0, 0
+                0, 0, 0, 0, 0, null::text
          from organize_task o
          union all
          select 'reconcile'::text, rt.id, rt.status, rt.created_at,
                 rt.title, array[]::text[], null::text, null::text,
                 0, 0, rt.folders_scanned, 0, 0, rt.failed_count,
                 rt.accounts_scanned, rt.present_files, rt.removed_files,
-                rt.coverage_updated, rt.coverage_removed
+                rt.coverage_updated, rt.coverage_removed, null::text
          from reconcile_task rt
+         union all
+         select mt.kind, mt.id, mt.status, mt.created_at,
+                mt.title, array[]::text[], 'manual'::text, null::text,
+                0, 0, 0, 0, 0, 0,
+                0, 0, 0, 0, 0, mt.summary
+         from media_task mt
+         where mt.parent_id is null
        )
        select kind, id, status, created_at, title, work_titles, trigger, scope,
               task_count, succeeded_count, folders_scanned, renamed_videos,
               renamed_subtitles, failed_count, accounts_scanned, present_files,
-              removed_files, coverage_updated, coverage_removed
+              removed_files, coverage_updated, coverage_removed, summary
        from task_rows
        where ($3::text is null or kind = $3)
          and ($4::text is null or status = $4)
@@ -191,7 +210,7 @@ export default async function TasksPage({
         <EmptyState
           icon={<ListChecks size={25} />}
           title="还没有任务记录"
-          description="创建订阅后立即巡检，或在媒体详情中整理剧集、重新核对，任务会出现在这里。"
+          description="在媒体详情执行扫描入库、媒体清理、文件去重、重命名或作品整理后，任务会出现在这里。"
           action={
             <Link href="/subscriptions" className="button">
               查看订阅
@@ -306,6 +325,28 @@ function toTaskItem(task: TaskListRow): TaskItem {
       createdAt: task.created_at
     };
   }
+  if (
+    task.kind === "scan" ||
+    task.kind === "cleanup" ||
+    task.kind === "dedupe" ||
+    task.kind === "rename" ||
+    task.kind === "work"
+  ) {
+    return {
+      kind: task.kind,
+      id: task.id,
+      title: `${taskKindLabel(task.kind)} ·《${task.title ?? ""}》`,
+      trigger: "手动",
+      status: task.status,
+      result:
+        task.status === "queued" || task.status === "running"
+          ? "处理中"
+          : task.status === "cancelled"
+            ? "已停止"
+            : task.summary || "无变更",
+      createdAt: task.created_at
+    };
+  }
   const renamed = task.renamed_videos + task.renamed_subtitles;
   return {
     kind: "organize",
@@ -331,7 +372,12 @@ const TASK_KIND_FILTERS: Array<{ value: TaskKind | null; label: string }> = [
   { value: null, label: "全部类型" },
   { value: "inspection", label: "巡检" },
   { value: "organize", label: "整理" },
-  { value: "reconcile", label: "核对" }
+  { value: "reconcile", label: "核对" },
+  { value: "scan", label: "扫描入库" },
+  { value: "cleanup", label: "媒体清理" },
+  { value: "dedupe", label: "文件去重" },
+  { value: "rename", label: "重命名" },
+  { value: "work", label: "作品整理" }
 ];
 
 const TASK_STATUS_FILTERS: Array<{ value: string | null; label: string }> = [
@@ -345,7 +391,14 @@ const TASK_STATUS_FILTERS: Array<{ value: string | null; label: string }> = [
 
 function parseKind(value: string | string[] | undefined): TaskKind | null {
   const raw = Array.isArray(value) ? value[0] : value;
-  return raw === "inspection" || raw === "organize" || raw === "reconcile"
+  return raw === "inspection" ||
+    raw === "organize" ||
+    raw === "reconcile" ||
+    raw === "scan" ||
+    raw === "cleanup" ||
+    raw === "dedupe" ||
+    raw === "rename" ||
+    raw === "work"
     ? raw
     : null;
 }

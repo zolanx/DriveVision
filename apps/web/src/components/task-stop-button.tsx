@@ -54,11 +54,7 @@ export function TaskStopButton({ kind, id }: { kind: TaskKind; id: number }) {
         open={open}
         onOpenChange={setOpen}
         title="停止任务？"
-        description={
-          kind === "reconcile"
-            ? "状态会立即标记为已停止，不会回滚已完成的核对结果。正在进行的网盘操作会先结束，随后退出。"
-            : "状态会立即标记为已停止，不会回滚已经完成的文件。正在进行的网盘操作会先结束，随后退出并清理临时目录。"
-        }
+        description={stopDescription(kind)}
         confirmLabel="停止任务"
         destructive
         closeOnConfirm={false}
@@ -68,4 +64,20 @@ export function TaskStopButton({ kind, id }: { kind: TaskKind; id: number }) {
       />
     </div>
   );
+}
+
+function stopDescription(kind: TaskKind): string {
+  if (kind === "reconcile") {
+    return "状态会立即标记为已停止，不会回滚已完成的核对结果。正在进行的网盘操作会先结束，随后退出。";
+  }
+  if (kind === "dedupe") {
+    return "文件去重会直接删除网盘文件。停止后已经删除的文件无法恢复，未开始的删除会取消。";
+  }
+  if (kind === "work") {
+    return "当前步骤会被停止，剩余步骤取消；已完成步骤的结果保留。正在进行的网盘操作会先结束。";
+  }
+  if (kind === "scan" || kind === "cleanup" || kind === "rename") {
+    return "状态会立即标记为已停止。已完成的扫描、清理或改名结果会保留，正在进行的网盘操作会先结束。";
+  }
+  return "状态会立即标记为已停止，不会回滚已经完成的文件。正在进行的网盘操作会先结束，随后退出并清理临时目录。";
 }
