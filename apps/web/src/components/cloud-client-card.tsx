@@ -1,34 +1,29 @@
 "use client";
 
-import {
-  ArrowUpRight,
-  Cookie,
-  KeyRound,
-  Power,
-  QrCode
-} from "lucide-react";
+import { Cookie, KeyRound, QrCode } from "lucide-react";
 import type { CloudClientSummary } from "@/lib/cloud-accounts.server";
 
 export function CloudClientCard({
   client,
-  busy,
-  openLabel = "登录",
-  openAllowed,
-  onOpen,
-  onToggle
+  onOpen
 }: {
   client: CloudClientSummary;
-  busy: boolean;
-  openLabel?: string;
-  openAllowed?: boolean;
   onOpen: () => void;
-  onToggle: () => void;
 }) {
   const methods = loginMethods(client.loginMethods);
-  const canOpen = openAllowed ?? (client.enabled && client.available);
+  const canOpen = client.enabled && client.available;
+  const status = !client.available
+    ? "客户端待接入"
+    : client.enabled
+      ? `${client.accountCount} 个账号`
+      : "请在插件页启用";
   return (
-    <article
-      className={`account-client-card${client.enabled ? "" : " is-disabled"}`}
+    <button
+      className="account-client-card"
+      type="button"
+      disabled={!canOpen}
+      aria-label={canOpen ? `登录 ${client.name}` : `${client.name}：${status}`}
+      onClick={onOpen}
     >
       <span className="account-client-top">
         <span
@@ -39,13 +34,7 @@ export function CloudClientCard({
         </span>
         <span className="account-client-copy">
           <strong>{client.name}</strong>
-          <span>
-            {!client.available
-              ? "客户端待接入"
-              : client.enabled
-                ? `${client.accountCount} 个账号`
-                : "已禁用"}
-          </span>
+          <span>{status}</span>
         </span>
       </span>
       <span className="account-client-methods">
@@ -62,38 +51,7 @@ export function CloudClientCard({
           </span>
         ))}
       </span>
-      <span className="account-client-actions">
-        <button
-          className="account-client-toggle"
-          type="button"
-          role="switch"
-          aria-checked={client.enabled}
-          aria-label={`${client.enabled ? "禁用" : "启用"}${client.name}客户端`}
-          disabled={busy || (!client.available && !client.enabled)}
-          onClick={onToggle}
-        >
-          <Power size={12} />
-          {client.enabled ? "禁用" : "启用"}
-        </button>
-        <button
-          className="account-client-cta"
-          type="button"
-          disabled={!canOpen}
-          onClick={onOpen}
-        >
-          {canOpen ? (
-            <>
-              {openLabel}
-              <ArrowUpRight size={12} />
-            </>
-          ) : client.available ? (
-            "未启用"
-          ) : (
-            "待接入"
-          )}
-        </button>
-      </span>
-    </article>
+    </button>
   );
 }
 

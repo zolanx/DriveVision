@@ -222,7 +222,7 @@ export async function assertCloudClientEnabled(
     await loadCloudClientDefinitions();
     throw new AppError(
       "CLOUD_CLIENT_DISABLED",
-      `${cloudClientLabel(cloudClientId)}客户端已禁用，请先在客户端管理中启用。`
+      `${cloudClientLabel(cloudClientId)}客户端已禁用，请先在插件页启用。`
     );
   }
 }

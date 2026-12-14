@@ -6769,10 +6769,10 @@ button.settings-source-card-main {
   display: grid;
   min-width: 0;
   min-height: 100px;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-areas:
-    "top top"
-    "methods cta";
+    "top"
+    "methods";
   align-content: space-between;
   align-items: end;
   gap: 8px;
@@ -6787,12 +6787,12 @@ button.settings-source-card-main {
     border-color 140ms ease;
 }
 
-.account-client-card:hover {
+.account-client-card:hover:not(:disabled) {
   border-color: var(--accent-line);
   background: var(--surface-hover);
 }
 
-.account-client-card.is-disabled {
+.account-client-card:disabled {
   opacity: 0.5;
 }
 
@@ -6848,36 +6848,6 @@ button.settings-source-card-main {
   grid-area: methods;
 }
 
-.account-client-actions {
-  display: inline-flex;
-  align-items: center;
-  justify-self: end;
-  gap: 10px;
-  grid-area: cta;
-}
-
-.account-client-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink-muted);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.account-client-toggle:hover:not(:disabled) {
-  color: var(--ink);
-}
-
-.account-client-toggle:disabled {
-  cursor: not-allowed;
-  opacity: 0.45;
-}
-
 .account-method {
   display: inline-flex;
   min-height: 20px;
@@ -6890,22 +6860,6 @@ button.settings-source-card-main {
   font-size: 11px;
   font-weight: 500;
   white-space: nowrap;
-}
-
-.account-client-cta {
-  display: inline-flex;
-  align-items: center;
-  justify-self: end;
-  gap: 3px;
-  grid-area: cta;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.account-client-card.is-disabled .account-client-cta {
-  color: var(--ink-muted);
 }
 
 .account-card-grid {

@@ -8,6 +8,7 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import {
+  ArrowUpRight,
   Check,
   Cookie,
   Database,
@@ -20,6 +21,7 @@ import {
   Unlink,
   X
 } from "lucide-react";
+import Link from "next/link";
 import {
   type DriveOrder,
   type CloudClientId
@@ -65,7 +67,6 @@ export function AccountManager({
   const [cookie, setCookie] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [error, setError] = useState("");
-  const [busyClientId, setBusyClientId] = useState<string | null>(null);
   const polling = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeSession = useRef<string | null>(null);
   const actionVersion = useRef(0);
@@ -79,8 +80,6 @@ export function AccountManager({
   const canManual =
     manualType !== null &&
     (definition?.loginMethods.includes(manualType) ?? false);
-  const enabledClients = clients.filter((item) => item.enabled);
-  const disabledClients = clients.filter((item) => !item.enabled);
 
   useEffect(() => {
     return () => {
@@ -132,35 +131,6 @@ export function AccountManager({
     setStarting(false);
     setSaving(false);
     setError("");
-  }
-
-  async function toggleClient(client: CloudClientSummary) {
-    setBusyClientId(client.id);
-    try {
-      const response = await fetch(`/api/cloud-clients/${client.id}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled: !client.enabled })
-      });
-      const payload = (await response.json()) as {
-        ok: boolean;
-        error?: { message?: string };
-      };
-      if (!response.ok || !payload.ok) {
-        toast.error(payload.error?.message ?? "客户端状态更新失败。");
-        return;
-      }
-      toast.success(
-        client.enabled
-          ? `${client.name}客户端已禁用，从下一次任务开始不再使用。`
-          : `${client.name}客户端已启用。`
-      );
-      router.refresh();
-    } catch {
-      toast.error("网络请求失败，请稍后重试。");
-    } finally {
-      setBusyClientId(null);
-    }
   }
 
   function closeLogin() {
@@ -362,58 +332,34 @@ export function AccountManager({
         <div className="accounts-section-head">
           <div>
             <h2>网盘客户端</h2>
-            <p>
-              启用后可登录账号；禁用后从下一次任务开始不再使用，账号和文件保留。
-            </p>
+            <p>点击客户端卡片登录。启用或禁用客户端请前往插件页。</p>
           </div>
+          <Link className="button-ghost" href="/plugins">
+            插件页
+            <ArrowUpRight size={13} />
+          </Link>
         </div>
         <div className="account-client-grid">
-          {enabledClients.map((item) => (
+          {clients.map((item) => (
             <CloudClientCard
               key={item.id}
               client={item}
-              busy={busyClientId === item.id}
               onOpen={() => openLogin(item.id)}
-              onToggle={() => toggleClient(item)}
             />
           ))}
         </div>
-        {enabledClients.length === 0 ? (
+        {clients.length === 0 ? (
           <div className="account-empty">
             <span className="account-empty-icon">
               <Power size={22} />
             </span>
             <div>
-              <strong>还没有启用的网盘客户端</strong>
-              <span>从下方启用一个客户端，然后登录账号。</span>
+              <strong>还没有可用的网盘客户端</strong>
+              <span>请先在插件页安装并启用网盘客户端。</span>
             </div>
           </div>
         ) : null}
       </section>
-
-      {disabledClients.length > 0 ? (
-        <section className="accounts-section">
-          <div className="accounts-section-head">
-            <div>
-              <h2>已禁用的客户端</h2>
-              <p>
-                禁用不影响已有账号和文件；重新启用后，过期账号仍需重新登录。
-              </p>
-            </div>
-          </div>
-          <div className="account-client-grid">
-            {disabledClients.map((item) => (
-              <CloudClientCard
-                key={item.id}
-                client={item}
-                busy={busyClientId === item.id}
-                onOpen={() => openLogin(item.id)}
-                onToggle={() => toggleClient(item)}
-              />
-            ))}
-          </div>
-        </section>
-      ) : null}
 
       <section className="accounts-section">
         <div className="accounts-section-head">
