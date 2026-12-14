@@ -160,4 +160,52 @@ describe("TMDB helpers", () => {
     });
     expect(detail.lastEpisodeToAir?.episodeNumber).toBe(4);
   });
+
+  it("falls back to the alternate TMDB host when the configured host is unreachable", async () => {
+    const requestedUrls: string[] = [];
+    const client = new TmdbClient({
+      apiKey: "test-key",
+      fetchImpl: async (input) => {
+        const url = new URL(String(input));
+        requestedUrls.push(url.origin);
+        if (url.origin === "https://api.themoviedb.org") {
+          throw new TypeError("fetch failed", {
+            cause: Object.assign(new Error("Connect Timeout Error"), {
+              name: "TimeoutError"
+            })
+          });
+        }
+        return new Response(JSON.stringify({ results: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+
+    await expect(client.search("凡人修仙传")).resolves.toEqual([]);
+    expect(requestedUrls).toEqual([
+      "https://api.themoviedb.org",
+      "https://api.tmdb.org"
+    ]);
+  });
+
+  it("does not retry the alternate host when TMDB rejects the API key", async () => {
+    const requestedUrls: string[] = [];
+    const client = new TmdbClient({
+      apiKey: "bad-key",
+      baseUrl: "https://api.tmdb.org/3",
+      fetchImpl: async (input) => {
+        requestedUrls.push(new URL(String(input)).origin);
+        return new Response(JSON.stringify({ status_message: "Invalid API key" }), {
+          status: 401,
+          headers: { "content-type": "application/json" }
+        });
+      }
+    });
+
+    await expect(client.search("test")).rejects.toMatchObject({
+      message: "TMDB 返回 HTTP 401。"
+    });
+    expect(requestedUrls).toEqual(["https://api.tmdb.org"]);
+  });
 });

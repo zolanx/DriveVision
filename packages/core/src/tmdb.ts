@@ -120,6 +120,9 @@ export type TmdbApiServer = (typeof TMDB_API_SERVERS)[number];
 export const DEFAULT_TMDB_API_SERVER: TmdbApiServer = TMDB_API_SERVERS[0];
 export const DEFAULT_TMDB_IMAGE_BASE_URL = "https://image.tmdb.org";
 export const TMDB_NOT_CONFIGURED = "TMDB_NOT_CONFIGURED";
+const TMDB_ATTEMPT_TIMEOUT_MS = 4_000;
+const TMDB_TOTAL_TIMEOUT_MS = 12_000;
+const preferredApiBaseUrls = new Map<string, string>();
 
 export class TmdbClient {
   private readonly apiKey: string;
@@ -253,40 +256,93 @@ export class TmdbClient {
   }
 
   private async get<T>(path: string, params: Record<string, string> = {}): Promise<T> {
-    const url = new URL(`${this.baseUrl}${path}`);
-    for (const [key, value] of Object.entries(params)) {
-      url.searchParams.set(key, value);
-    }
     const useBearer = this.apiKey.startsWith("eyJ");
-    if (!useBearer) {
-      url.searchParams.set("api_key", this.apiKey);
-    }
-    let response: Response;
-    try {
-      response = await this.fetchImpl(url, {
-        headers: {
-          accept: "application/json",
-          ...(useBearer ? { authorization: `Bearer ${this.apiKey}` } : {})
-        },
-        signal: AbortSignal.timeout(12_000),
-        next: { revalidate: 900 }
-      } as RequestInit);
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
-        throw new AppError("TMDB_TIMEOUT", "TMDB 请求超时，请稍后重试。", { cause: error });
+    const deadline = Date.now() + TMDB_TOTAL_TIMEOUT_MS;
+    const { configured, urls: baseUrls } = this.requestBaseUrls();
+    let lastError: unknown;
+    let timedOut = false;
+
+    for (const [index, baseUrl] of baseUrls.entries()) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        timedOut = true;
+        break;
       }
-      throw new AppError("TMDB_UPSTREAM_ERROR", "无法连接 TMDB。", { cause: error });
+      const url = new URL(`${baseUrl}${path}`);
+      for (const [key, value] of Object.entries(params)) {
+        url.searchParams.set(key, value);
+      }
+      if (!useBearer) {
+        url.searchParams.set("api_key", this.apiKey);
+      }
+      let response: Response;
+      try {
+        response = await this.fetchImpl(url, {
+          headers: {
+            accept: "application/json",
+            ...(useBearer ? { authorization: `Bearer ${this.apiKey}` } : {})
+          },
+          signal: AbortSignal.timeout(
+            Math.min(
+              index === 0 ? TMDB_ATTEMPT_TIMEOUT_MS : remaining,
+              remaining
+            )
+          ),
+          next: { revalidate: 900 }
+        } as RequestInit);
+      } catch (error) {
+        lastError = error;
+        timedOut = isTimeoutError(error);
+        continue;
+      }
+      if (!response.ok) {
+        throw new AppError("TMDB_UPSTREAM_ERROR", `TMDB 返回 HTTP ${response.status}。`, {
+          details: { status: response.status }
+        });
+      }
+      if (configured && index > 0) {
+        preferredApiBaseUrls.set(configured, baseUrl);
+      }
+      try {
+        return (await response.json()) as T;
+      } catch (error) {
+        throw new AppError("TMDB_UPSTREAM_ERROR", "TMDB 返回结构无法解析。", {
+          cause: error
+        });
+      }
     }
-    if (!response.ok) {
-      throw new AppError("TMDB_UPSTREAM_ERROR", `TMDB 返回 HTTP ${response.status}。`, {
-        details: { status: response.status }
+
+    if (timedOut) {
+      throw new AppError("TMDB_TIMEOUT", "TMDB 请求超时，请稍后重试。", {
+        cause: lastError
       });
     }
-    try {
-      return (await response.json()) as T;
-    } catch (error) {
-      throw new AppError("TMDB_UPSTREAM_ERROR", "TMDB 返回结构无法解析。", { cause: error });
+    throw new AppError("TMDB_UPSTREAM_ERROR", "无法连接 TMDB。", { cause: lastError });
+  }
+
+  private requestBaseUrls(): { configured: string | null; urls: string[] } {
+    const baseUrl = this.baseUrl.replace(/\/+$/, "");
+    const configured = TMDB_API_SERVERS.find(
+      (server) => baseUrl === server || baseUrl.startsWith(`${server}/`)
+    );
+    if (!configured) {
+      return { configured: null, urls: [baseUrl] };
     }
+    const suffix = baseUrl.slice(configured.length);
+    const urls = [
+      `${configured}${suffix}`,
+      ...TMDB_API_SERVERS.filter((server) => server !== configured).map(
+        (server) => `${server}${suffix}`
+      )
+    ];
+    const preferred = preferredApiBaseUrls.get(configured);
+    if (preferred && urls.includes(preferred)) {
+      return {
+        configured,
+        urls: [preferred, ...urls.filter((url) => url !== preferred)]
+      };
+    }
+    return { configured, urls };
   }
 
   private normalize(
@@ -313,6 +369,22 @@ export class TmdbClient {
       voteAverage: item.vote_average ?? 0
     };
   }
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error.name === "TimeoutError" || error.name === "AbortError") {
+    return true;
+  }
+  const cause = error.cause;
+  return (
+    cause instanceof Error &&
+    (cause.name === "TimeoutError" ||
+      cause.name === "AbortError" ||
+      /timeout/i.test(cause.message))
+  );
 }
 
 function normalizeEpisodeAir(
