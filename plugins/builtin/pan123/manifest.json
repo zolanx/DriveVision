@@ -3,7 +3,7 @@
   "id": "pan123",
   "name": "123",
   "description": "123 网盘客户端，提供扫码/Token 登录、分享解析与转存能力。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "DriveVision",
   "icon": "assets/icon.svg",
   "apiVersion": "2.0",

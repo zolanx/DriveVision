@@ -3,7 +3,7 @@
   "id": "uc",
   "name": "UC",
   "description": "UC 网盘客户端，提供扫码或 Cookie 登录、分享解析、转存和 STRM。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "DriveVision",
   "icon": "assets/icon.svg",
   "apiVersion": "2.0",

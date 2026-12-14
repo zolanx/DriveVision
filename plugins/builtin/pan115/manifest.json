@@ -3,7 +3,7 @@
   "id": "pan115",
   "name": "115",
   "description": "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "DriveVision",
   "icon": "assets/icon.svg",
   "apiVersion": "2.0",

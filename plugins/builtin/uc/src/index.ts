@@ -66,8 +66,10 @@ function headersObject(headers) {
 
 async function hostRequest(context, method, params, timeoutMs = 30_000) {
   const result = await context.host.call(method, params, { timeoutMs });
+  const status = Number(result?.status) || 500;
   return {
-    status: Number(result?.status) || 500,
+    status,
+    ok: status >= 200 && status < 300,
     headers: new Headers(result?.headers ?? {}),
     text: String(result?.body ?? "")
   };

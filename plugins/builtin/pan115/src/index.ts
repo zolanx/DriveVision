@@ -81,14 +81,21 @@ async function accountRequest(context, accountId, url, init = {}) {
 }
 
 async function loginRequest(context, sessionId, url, init = {}) {
-  return hostRequest(context, "cloudAccounts.login.request", {
-    sessionId,
-    url,
-    method: init.method ?? "GET",
-    headers: headersObject(init.headers),
-    body: typeof init.body === "string" ? init.body : undefined,
-    auth: { mode: "cookie" }
-  });
+  const timeoutMs = Number(init.timeoutMs) || undefined;
+  return hostRequest(
+    context,
+    "cloudAccounts.login.request",
+    {
+      sessionId,
+      url,
+      method: init.method ?? "GET",
+      headers: headersObject(init.headers),
+      body: typeof init.body === "string" ? init.body : undefined,
+      auth: { mode: "cookie" },
+      ...(timeoutMs ? { timeoutMs } : {})
+    },
+    timeoutMs ? timeoutMs + 5_000 : undefined
+  );
 }
 
 function hostFetch(context, kind, id) {
@@ -111,7 +118,8 @@ function hostFetch(context, kind, id) {
         : await loginRequest(context, id, url, {
             method: init.method,
             headers,
-            body: init.body
+            body: init.body,
+            timeoutMs: init.timeoutMs
           });
     return new Response(result.text, {
       status: result.status,
@@ -598,6 +606,7 @@ export class Pan115Client implements CloudDriveAdapter {
       query?: Record<string, string>;
       form?: Record<string, string>;
       referer?: string;
+      timeoutMs?: number;
     } = {}
   ): Promise<Pan115Envelope<T>> {
     return accountLimiter(this.accountKey).run(() =>
@@ -612,6 +621,7 @@ export class Pan115Client implements CloudDriveAdapter {
       query?: Record<string, string>;
       form?: Record<string, string>;
       referer?: string;
+      timeoutMs?: number;
     } = {}
   ): Promise<Pan115Envelope<T>> {
     const accountKey = this.accountKey;
@@ -645,6 +655,7 @@ export class Pan115Client implements CloudDriveAdapter {
       headers["content-type"] = "application/x-www-form-urlencoded; charset=UTF-8";
     }
     const maxAttempts = method === "GET" ? 3 : 1;
+    const timeoutMs = Number(init.timeoutMs) || 25_000;
     let response: Response | null = null;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       try {
@@ -652,7 +663,8 @@ export class Pan115Client implements CloudDriveAdapter {
           method,
           headers,
           body,
-          signal: AbortSignal.timeout(25_000)
+          timeoutMs,
+          signal: AbortSignal.timeout(timeoutMs + 5_000)
         });
       } catch (error) {
         if (attempt < maxAttempts) {
@@ -839,18 +851,20 @@ export class Pan115QrLogin {
       timeoutMs?: number;
     } = {}
   ): Promise<Response> {
+    const timeoutMs = Number(init.timeoutMs) || 20_000;
     let response: Response;
     try {
       response = await this.fetchImpl(url, {
         method: init.method ?? "GET",
         body: init.body,
+        timeoutMs,
         headers: {
           accept: "application/json, text/plain, */*",
           referer: "https://115.com/",
           "user-agent": QRCODE_USER_AGENT,
           ...init.headers
         },
-        signal: AbortSignal.timeout(init.timeoutMs ?? 20_000)
+        signal: AbortSignal.timeout(timeoutMs + 5_000)
       });
     } catch (error) {
       throw new AppError("CLOUD_CLIENT_UPSTREAM_ERROR", "无法连接 115 登录服务。", {
