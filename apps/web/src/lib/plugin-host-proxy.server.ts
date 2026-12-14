@@ -52,6 +52,7 @@ const LOGIN_SESSION_TTL_MS = 10 * 60_000;
 const MAX_LOGIN_SESSIONS = 100;
 const MAX_LOGIN_COOKIES = 100;
 const MAX_LOGIN_COOKIE_BYTES = 64 * 1024;
+const MAX_LOGIN_STATE_BYTES = 64 * 1024;
 const HOST_ERROR_CODE = -32000;
 const FORBIDDEN_REQUEST_HEADERS = new Set([
   "authorization",
@@ -228,10 +229,26 @@ const cloudLoginCompleteSchema = z
     sessionId: z.string().uuid(),
     capabilityId: z.string().trim().min(1).max(128).optional(),
     externalAccountId: z.string().trim().min(1).max(255).optional(),
-    displayName: z.string().trim().min(1).max(100).optional(),
+    displayName: z.string().trim().min(1).max(100).nullable().optional(),
     credential: z.string().max(MAX_LOGIN_COOKIE_BYTES).optional(),
     quotaTotal: z.number().int().nonnegative().nullable().optional(),
     quotaUsed: z.number().int().nonnegative().nullable().optional()
+  })
+  .strict();
+
+const cloudLoginStateGetSchema = z
+  .object({
+    sessionId: z.string().uuid()
+  })
+  .strict();
+
+const cloudLoginStateSetSchema = z
+  .object({
+    sessionId: z.string().uuid(),
+    state: z.unknown().refine(
+      (value) => value !== undefined,
+      "登录状态不能为空。"
+    )
   })
   .strict();
 
@@ -454,6 +471,7 @@ interface PluginLoginSession {
   credentialType: CredentialType;
   credential: string | null;
   cookies: Map<string, LoginCookie>;
+  state: unknown;
   createdAt: number;
   expiresAt: number;
 }
@@ -549,6 +567,12 @@ export async function handlePluginHostCall(
     case "cloudAccounts.login.request":
       assertCloudClientPermission(input.manifest);
       return requestPluginCloudLogin(input);
+    case "cloudAccounts.login.state.get":
+      assertCloudClientPermission(input.manifest);
+      return getPluginCloudLoginState(input);
+    case "cloudAccounts.login.state.set":
+      assertCloudClientPermission(input.manifest);
+      return setPluginCloudLoginState(input);
     case "cloudAccounts.login.complete":
       assertCloudClientPermission(input.manifest);
       return completePluginCloudLogin(input);
@@ -1428,6 +1452,7 @@ function createLoginSession(input: {
     credentialType: input.credentialType,
     credential: input.credential?.trim() || null,
     cookies: new Map(),
+    state: null,
     createdAt: now,
     expiresAt: now + LOGIN_SESSION_TTL_MS
   };
@@ -1625,6 +1650,55 @@ async function requestPluginCloudLogin(
       }
     });
   }
+}
+
+function getPluginCloudLoginState(
+  input: PluginHostContext & { params: unknown }
+): unknown {
+  const params = parseParams(cloudLoginStateGetSchema, input.params);
+  const session = requireLoginSession(
+    params.sessionId,
+    input.pluginId
+  );
+  return { state: session.state };
+}
+
+function setPluginCloudLoginState(
+  input: PluginHostContext & { params: unknown }
+): unknown {
+  const params = parseParams(cloudLoginStateSetSchema, input.params);
+  const session = requireLoginSession(
+    params.sessionId,
+    input.pluginId
+  );
+  session.state = cloneLoginState(params.state);
+  return { ok: true };
+}
+
+function cloneLoginState(value: unknown): unknown {
+  let serialized: string | undefined;
+  try {
+    serialized = JSON.stringify(value);
+  } catch (error) {
+    throw new AppError(
+      "PLUGIN_INVALID_REQUEST",
+      "登录状态必须是可序列化的 JSON。",
+      { cause: error }
+    );
+  }
+  if (serialized === undefined) {
+    throw new AppError(
+      "PLUGIN_INVALID_REQUEST",
+      "登录状态必须是可序列化的 JSON。"
+    );
+  }
+  if (Buffer.byteLength(serialized, "utf8") > MAX_LOGIN_STATE_BYTES) {
+    throw new AppError(
+      "PLUGIN_QUOTA_EXCEEDED",
+      "登录状态超过 64 KB 上限。"
+    );
+  }
+  return JSON.parse(serialized);
 }
 
 async function completePluginCloudLogin(

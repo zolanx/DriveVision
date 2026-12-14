@@ -31,7 +31,7 @@ server.start();
 - 请求无 `id` 时按通知处理，不返回响应。
 - 插件抛出的异常会转换为 JSON-RPC 错误；`PluginSdkError` 可携带自定义错误码和 `data`。
 - 插件调用宿主使用 `context.host.call(method, params)`；宿主按清单权限执行并返回结果。
-- 当前宿主开放 `storage.*`、`secrets.*`、`logger.write`、`http.request`、`metadata.*`、`subscriptions.*`、`notifications.emit`、`audit.record`，以及 `cloudAccounts.list`、`cloudAccounts.request` 和 `cloudAccounts.login.start/request/complete`；请求代理和登录流程都不会把已保存的明文凭据返回给 worker。
+- 当前宿主开放 `storage.*`、`secrets.*`、`logger.write`、`http.request`、`metadata.*`、`subscriptions.*`、`notifications.emit`、`audit.record`，以及 `cloudAccounts.list`、`cloudAccounts.request` 和 `cloudAccounts.login.start/request/state.get/state.set/complete`；登录状态保存在宿主登录会话中，worker 重启后仍可继续轮询。请求代理和登录流程都不会把已保存的明文凭据返回给 worker。
 - 宿主拒绝时返回 `PluginSdkError`，`data.code` 为宿主错误码，例如 `PLUGIN_UNAUTHORIZED` 或 `PLUGIN_HTTP_BLOCKED`。
 
 ## 宿主能力

@@ -39,7 +39,6 @@ const CAPABILITY = {
 };
 
 const NON_SHARE_CLIENT_ERROR_STATUSES = new Set([401, 407, 408, 425, 429]);
-const loginStates = new Map();
 
 class CloudError extends Error {
   constructor(code, message) {
@@ -594,7 +593,10 @@ async function qrStart(context) {
   if (!result.ok || !token) {
     fail("CLOUD_CLIENT_UPSTREAM_ERROR", "夸克未返回登录 token。");
   }
-  loginStates.set(sessionId, { token, createdAt: Date.now() });
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: { token, createdAt: Date.now() }
+  });
   return {
     sessionId,
     url: `https://su.quark.cn/4_eMHBJ?token=${encodeURIComponent(
@@ -606,8 +608,12 @@ async function qrStart(context) {
 }
 
 async function qrPoll(context, sessionId) {
-  const state = loginStates.get(sessionId);
-  if (!state) {
+  const stored = await context.host.call(
+    "cloudAccounts.login.state.get",
+    { sessionId }
+  );
+  const state = stored?.state;
+  if (!state || typeof state.token !== "string") {
     return { status: "expired" };
   }
   const url = new URL(
@@ -630,7 +636,6 @@ async function qrPoll(context, sessionId) {
     return { status: "pending" };
   }
   if (payload?.status === 50004002) {
-    loginStates.delete(sessionId);
     return { status: "expired" };
   }
   if (payload?.status !== 2000000) {
@@ -652,7 +657,6 @@ async function qrPoll(context, sessionId) {
     }
   );
   const completed = await verifyLogin(context, sessionId, null);
-  loginStates.delete(sessionId);
   return { status: "success", accountId: completed.accountId };
 }
 
