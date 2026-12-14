@@ -31,8 +31,6 @@ const AUTH_CODES = new Set([401, 20101]);
 const BIGINT_ID_FIELDS =
   /"(FileId|fileId|ShareId|shareId|file_id|parent_file_id|task_id|resource_id|id)"\s*:\s*(\d{16,})/g;
 const NUMERIC_ID_PLACEHOLDER = "\u0000pan123-numeric-id:";
-const loginStates = new Map();
-
 class CloudError extends Error {
   constructor(code, message) {
     super(message);
@@ -565,7 +563,10 @@ async function qrStart(context) {
   if (numberOrNull(payload.code) !== 0 || !uniID || !baseUrl) {
     fail("CLOUD_CLIENT_UPSTREAM_ERROR", "123 未返回登录二维码。");
   }
-  loginStates.set(sessionId, { uniID, createdAt: Date.now() });
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: { uniID, createdAt: Date.now() }
+  });
   return {
     sessionId,
     url: `${baseUrl}?env=production&uniID=${uniID}&source=123pan&type=login`,
@@ -575,7 +576,11 @@ async function qrStart(context) {
 }
 
 async function qrPoll(context, sessionId) {
-  const state = loginStates.get(sessionId);
+  const stored = await context.host.call(
+    "cloudAccounts.login.state.get",
+    { sessionId }
+  );
+  const state = stored?.state;
   const uniID = stringOf(state?.uniID);
   if (!uniID) {
     return { status: "expired" };
@@ -603,7 +608,10 @@ async function qrPoll(context, sessionId) {
         credential: token
       }
     );
-    loginStates.delete(sessionId);
+    await context.host.call("cloudAccounts.login.state.set", {
+      sessionId,
+      state: null
+    });
     return { status: "success", accountId: completed.accountId };
   }
   if (data.loginStatus === undefined || data.loginStatus === null) {
@@ -618,7 +626,10 @@ async function qrPoll(context, sessionId) {
       return { status: "scanned" };
     case 2:
     case 4:
-      loginStates.delete(sessionId);
+      await context.host.call("cloudAccounts.login.state.set", {
+        sessionId,
+        state: null
+      });
       return { status: "expired" };
     case 3:
       return { status: "pending" };

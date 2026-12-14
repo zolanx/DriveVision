@@ -39,7 +39,6 @@ const CAPABILITY = {
 };
 
 const NON_SHARE_CLIENT_ERROR_STATUSES = new Set([401, 407, 408, 425, 429]);
-const loginStates = new Map();
 const UC_QR_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 8.0.0; SM-G955U Build/R16NW) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36";
 
@@ -93,7 +92,8 @@ async function loginRequest(context, sessionId, url, init = {}) {
     method: init.method ?? "GET",
     headers: headersObject(init.headers),
     body: typeof init.body === "string" ? init.body : undefined,
-    auth: { mode: "cookie" }
+    auth: { mode: "cookie" },
+    followRedirects: init.followRedirects
   });
 }
 
@@ -126,7 +126,7 @@ function hostFetch(context, kind, id) {
   };
 }
 
-class QuarkDriveClient {
+class UcDriveClient {
   constructor(options) {
     this.config = options.config;
     this.fetchImpl = options.fetchImpl;
@@ -419,35 +419,7 @@ class QuarkDriveClient {
   }
 
   async getTranscodedStreamSource(fileId) {
-    if (this.config.id !== "quark") {
-      return null;
-    }
-    const payload = await this.request(
-      `/file/v2/play?${this.config.commonQuery}`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          fid: fileId,
-          resolutions: "4k,2k,super,high,low",
-          supports: "fmp4"
-        })
-      }
-    );
-    const variant = selectQuarkPlayVariant(payload);
-    const url = variant?.video_info?.url;
-    if (!url || !isHttpUrl(url)) {
-      return null;
-    }
-    const format = variant?.video_info?.format?.toLowerCase();
-    return {
-      url,
-      contentType: format === "mp4" ? "video/mp4" : "video/x-matroska",
-      headers: {
-        referer: this.config.referer,
-        "user-agent": this.config.userAgent
-      },
-      auth: { mode: "cookie" }
-    };
+    return null;
   }
 
   async getQuota() {
@@ -601,10 +573,9 @@ async function qrStart(context) {
   if (!result.ok || !token) {
     fail("CLOUD_CLIENT_UPSTREAM_ERROR", "UC 未返回登录 token。");
   }
-  loginStates.set(sessionId, {
-    token,
-    requestId,
-    createdAt: Date.now()
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: { token, requestId, createdAt: Date.now() }
   });
   return {
     sessionId,
@@ -619,8 +590,12 @@ async function qrStart(context) {
 }
 
 async function qrPoll(context, sessionId) {
-  const state = loginStates.get(sessionId);
-  if (!state) {
+  const stored = await context.host.call(
+    "cloudAccounts.login.state.get",
+    { sessionId }
+  );
+  const state = stored?.state;
+  if (!state || typeof state.token !== "string") {
     return { status: "expired" };
   }
   const url = new URL(
@@ -646,7 +621,10 @@ async function qrPoll(context, sessionId) {
     return { status: "pending" };
   }
   if (status === 50004002) {
-    loginStates.delete(sessionId);
+    await context.host.call("cloudAccounts.login.state.set", {
+      sessionId,
+      state: null
+    });
     return { status: "expired" };
   }
   if (status !== 2_000_000) {
@@ -658,38 +636,30 @@ async function qrPoll(context, sessionId) {
   }
   await exchangeUcTicket(context, sessionId, serviceTicket);
   const completed = await verifyLogin(context, sessionId, null);
-  loginStates.delete(sessionId);
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: null
+  });
   return { status: "success", accountId: completed.accountId };
 }
 
 async function exchangeUcTicket(context, sessionId, serviceTicket) {
-  let target = `https://drive.uc.cn/account/info?st=${encodeURIComponent(
+  const target = `https://drive.uc.cn/account/info?st=${encodeURIComponent(
     serviceTicket
   )}`;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const response = await loginRequest(context, sessionId, target, {
-      method: "GET",
-      headers: {
-        accept: "application/json, text/plain, */*",
-        referer: "https://drive.uc.cn/",
-        "user-agent": UC_QR_USER_AGENT
-      }
-    });
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) {
-        return;
-      }
-      target = new URL(location, target).toString();
-      continue;
-    }
-    return;
-  }
-  fail("CLOUD_CLIENT_UPSTREAM_ERROR", "UC 登录重定向次数过多。");
+  await loginRequest(context, sessionId, target, {
+    method: "GET",
+    headers: {
+      accept: "application/json, text/plain, */*",
+      referer: "https://drive.uc.cn/",
+      "user-agent": UC_QR_USER_AGENT
+    },
+    followRedirects: true
+  });
 }
 
 async function verifyLogin(context, sessionId, displayName) {
-  const client = new QuarkDriveClient({
+  const client = new UcDriveClient({
     config: CONFIG,
     fetchImpl: hostFetch(context, "login", sessionId)
   });
@@ -750,45 +720,6 @@ function isHttpUrl(value) {
   } catch {
     return false;
   }
-}
-
-function selectQuarkPlayVariant(payload) {
-  const sourceHeight = payload?.meta?.height ?? 0;
-  const candidates = (payload?.video_list ?? []).filter((variant) => {
-    const info = variant.video_info;
-    if (!info?.url || !isHttpUrl(info.url)) {
-      return false;
-    }
-    if (variant.accessable === false) {
-      return false;
-    }
-    if (
-      variant.trans_status &&
-      variant.trans_status !== "success" &&
-      variant.trans_status !== "raw"
-    ) {
-      return false;
-    }
-    const format = info.format?.toLowerCase();
-    return format === "mkv" || format === "mp4";
-  });
-  if (candidates.length === 0) {
-    return null;
-  }
-  const withinSource =
-    sourceHeight > 0
-      ? candidates.filter(
-          (variant) => (variant.video_info?.height ?? 0) <= sourceHeight
-        )
-      : candidates;
-  const pool = withinSource.length > 0 ? withinSource : candidates;
-  return (
-    pool.sort(
-      (left, right) =>
-        (right.video_info?.height ?? 0) - (left.video_info?.height ?? 0) ||
-        (right.video_info?.width ?? 0) - (left.video_info?.width ?? 0)
-    )[0] ?? null
-  );
 }
 
 function normalizeFile(raw) {
@@ -874,7 +805,7 @@ function sleep(ms) {
 }
 
 async function handleRequest(context, accountId, action, payload) {
-  const client = new QuarkDriveClient({
+  const client = new UcDriveClient({
     config: CONFIG,
     fetchImpl: hostFetch(context, "account", accountId)
   });

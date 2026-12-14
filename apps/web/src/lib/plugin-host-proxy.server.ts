@@ -4,9 +4,12 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import {
   AppError,
+  applyCredentialAuth,
+  applyCredentialBodyAuth,
   decryptSecret,
   encryptSecret,
   isAppError,
+  isForbiddenRequestHeader,
   isPrivateHostname,
   isUrlAllowedByPluginPermissions,
   type PluginHttpResponse,
@@ -53,22 +56,9 @@ const MAX_LOGIN_SESSIONS = 100;
 const MAX_LOGIN_COOKIES = 100;
 const MAX_LOGIN_COOKIE_BYTES = 64 * 1024;
 const MAX_LOGIN_STATE_BYTES = 64 * 1024;
+const MAX_REDIRECT_HOPS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const HOST_ERROR_CODE = -32000;
-const FORBIDDEN_REQUEST_HEADERS = new Set([
-  "authorization",
-  "connection",
-  "content-length",
-  "cookie",
-  "host",
-  "proxy-authorization",
-  "proxy-connection",
-  "set-cookie",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade"
-]);
-
 const credentialFieldSchema = z
   .object({
     field: z.string().trim().min(1).max(128).optional(),
@@ -159,7 +149,8 @@ const cloudAccountRequestSchema = z
       .int()
       .min(1)
       .max(MAX_RESPONSE_BYTES)
-      .optional()
+      .optional(),
+    followRedirects: z.boolean().optional()
   })
   .strict();
 
@@ -220,7 +211,8 @@ const cloudLoginRequestSchema = z
       .int()
       .min(1)
       .max(MAX_RESPONSE_BYTES)
-      .optional()
+      .optional(),
+    followRedirects: z.boolean().optional()
   })
   .strict();
 
@@ -1114,15 +1106,116 @@ async function deletePluginNotificationDeliveries(
   return { deleted: result.rowCount ?? 0 };
 }
 
+async function fetchWithRedirectPolicy(input: {
+  url: URL;
+  method: "GET" | "POST";
+  timeoutMs: number;
+  followRedirects: boolean;
+  networkPermissions: readonly string[];
+  fetchImpl?: FetchLike;
+  resolveHostname?: HostnameResolver;
+  maxBodyBytes: number;
+  buildHeaders: (url: URL, sameOrigin: boolean) => Headers;
+  buildBody: (sameOrigin: boolean) => string | undefined;
+  onResponse?: (
+    response: Response,
+    url: URL
+  ) => Promise<void> | void;
+}): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), input.timeoutMs);
+  let currentUrl = input.url;
+  let method = input.method;
+  let sameOrigin = true;
+  try {
+    for (let hop = 0; ; hop += 1) {
+      await assertPublicResolution(currentUrl, input.resolveHostname);
+      const body = method === "POST" ? input.buildBody(sameOrigin) : undefined;
+      if (
+        body &&
+        Buffer.byteLength(body, "utf8") > input.maxBodyBytes
+      ) {
+        throw new AppError("PLUGIN_INVALID_REQUEST", "插件请求体过大。");
+      }
+      let response: Response;
+      try {
+        response = await (input.fetchImpl ?? fetch)(currentUrl, {
+          method,
+          headers: input.buildHeaders(currentUrl, sameOrigin),
+          body,
+          cache: "no-store",
+          redirect: "manual",
+          signal: controller.signal
+        });
+      } catch (error) {
+        const timedOut =
+          error instanceof DOMException &&
+          (error.name === "AbortError" || error.name === "TimeoutError");
+        throw new AppError(
+          "PLUGIN_UPSTREAM_ERROR",
+          timedOut ? "插件网络请求超时。" : "插件网络请求失败。",
+          { cause: error, retryable: true }
+        );
+      }
+      await input.onResponse?.(response, currentUrl);
+      if (
+        !input.followRedirects ||
+        !REDIRECT_STATUSES.has(response.status)
+      ) {
+        return response;
+      }
+      const location = response.headers.get("location");
+      if (!location) {
+        return response;
+      }
+      if (hop >= MAX_REDIRECT_HOPS) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new AppError(
+          "PLUGIN_HTTP_BLOCKED",
+          "插件请求重定向次数超过 5 次。"
+        );
+      }
+      const nextUrl = validateRequestUrl(
+        new URL(location, currentUrl).toString(),
+        input.networkPermissions
+      );
+      if (nextUrl.origin !== input.url.origin) {
+        sameOrigin = false;
+      }
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) &&
+          method === "POST")
+      ) {
+        method = "GET";
+      }
+      await response.body?.cancel().catch(() => undefined);
+      currentUrl = nextUrl;
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function requestPluginCloudAccount(
   input: PluginHostContext & { params: unknown }
 ): Promise<PluginHttpResponse> {
-  const params = parseParams(cloudAccountRequestSchema, input.params);
-  const url = validateRequestUrl(params.url, input.manifest.permissions.network);
+  let params: z.infer<typeof cloudAccountRequestSchema> | null = null;
+  let url: URL | null = null;
   let status: number | null = null;
   let errorCode: string | null = null;
   let setCookieUpdated = false;
   try {
+    const requestParams = parseParams(
+      cloudAccountRequestSchema,
+      input.params
+    );
+    params = requestParams;
+    const requestUrl = validateRequestUrl(
+      requestParams.url,
+      input.manifest.permissions.network
+    );
+    url = requestUrl;
     const capabilityIds = await activeCapabilityIds(
       input.pluginId,
       "cloud-client"
@@ -1132,7 +1225,7 @@ export async function requestPluginCloudAccount(
               quota_total, quota_used, last_checked_at, credential_encrypted
        from cloud_account
        where id = $1 and cloud_client_id = any($2::text[])`,
-      [params.accountId, capabilityIds]
+      [requestParams.accountId, capabilityIds]
     );
     if (!account) {
       throw new AppError("PLUGIN_UNAUTHORIZED", "网盘账号不属于当前插件。");
@@ -1144,72 +1237,69 @@ export async function requestPluginCloudAccount(
       );
     }
     await assertPublicResolution(
-      url,
+      requestUrl,
       input.dependencies?.resolveHostname
     );
-    const credential = decryptCloudCredential(account.credential_encrypted);
-    const auth = params.auth ?? { mode: "cookie" as const };
-    const headers = buildRequestHeaders(
-      url,
-      params.headers,
-      auth,
-      account.credential_type,
-      credential
-    );
-    let body = params.body ?? undefined;
-    if (body && auth.mode === "custom" && auth.body) {
-      body = applyCredentialBodyAuth({
-        body,
-        auth,
-        credential
-      });
-    }
-    if (body && Buffer.byteLength(body, "utf8") > MAX_REQUEST_BODY_BYTES) {
-      throw new AppError("PLUGIN_INVALID_REQUEST", "插件请求体过大。");
-    }
-    const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const maxBytes = params.maxBytes ?? MAX_RESPONSE_BYTES;
-    let response: Response;
-    try {
-      response = await (input.dependencies?.fetchImpl ?? fetch)(url, {
-        method: params.method,
-        headers,
-        body,
-        cache: "no-store",
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs)
-      });
-    } catch (error) {
-      const timedOut =
-        error instanceof DOMException &&
-        (error.name === "AbortError" || error.name === "TimeoutError");
-      throw new AppError(
-        "PLUGIN_UPSTREAM_ERROR",
-        timedOut ? "插件网络请求超时。" : "插件网络请求失败。",
-        { cause: error, retryable: true }
-      );
-    }
-    status = response.status;
-    const setCookies = readSetCookieHeaders(response.headers);
-    const responseBody = await readLimitedBody(response, maxBytes);
-    if (
-      setCookies.length > 0 &&
-      account.credential_type === "cookie"
-    ) {
-      const merged = mergeSetCookies(credential, setCookies);
-      if (merged !== credential) {
+    const auth = requestParams.auth ?? { mode: "cookie" as const };
+    let credential = decryptCloudCredential(account.credential_encrypted);
+    const requestBody = requestParams.body ?? undefined;
+    const timeoutMs = requestParams.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const maxBytes = requestParams.maxBytes ?? MAX_RESPONSE_BYTES;
+    const response = await fetchWithRedirectPolicy({
+      url: requestUrl,
+      method: requestParams.method,
+      timeoutMs,
+      followRedirects: requestParams.followRedirects ?? false,
+      networkPermissions: input.manifest.permissions.network,
+      fetchImpl: input.dependencies?.fetchImpl,
+      resolveHostname: input.dependencies?.resolveHostname,
+      maxBodyBytes: MAX_REQUEST_BODY_BYTES,
+      buildHeaders: (nextUrl, sameOrigin) =>
+        buildRequestHeaders(
+          nextUrl,
+          requestParams.headers,
+          auth,
+          account.credential_type,
+          credential,
+          sameOrigin
+        ),
+      buildBody: (sameOrigin) => {
+        if (!requestBody) {
+          return undefined;
+        }
+        if (sameOrigin && auth.mode === "custom" && auth.body) {
+          return applyCredentialBodyAuth({
+            body: requestBody,
+            auth,
+            credential
+          });
+        }
+        return requestBody;
+      },
+      onResponse: async (redirectResponse) => {
+        const setCookies = readSetCookieHeaders(redirectResponse.headers);
+        if (
+          setCookies.length === 0 ||
+          account.credential_type !== "cookie"
+        ) {
+          return;
+        }
+        const merged = mergeSetCookies(credential, setCookies);
+        if (merged === credential) {
+          return;
+        }
+        credential = merged;
         await query(
           `update cloud_account
            set credential_encrypted = $2, updated_at = now()
            where id = $1`,
-          [
-            account.id,
-            encryptSecret(merged, getEncryptionKey())
-          ]
+          [account.id, encryptSecret(merged, getEncryptionKey())]
         );
         setCookieUpdated = true;
       }
-    }
+    });
+    status = response.status;
+    const responseBody = await readLimitedBody(response, maxBytes);
     return {
       status: response.status,
       headers: responseHeaders(response.headers),
@@ -1230,9 +1320,9 @@ export async function requestPluginCloudAccount(
       action: "cloud_account.request",
       actor: "plugin",
       detail: {
-        accountId: params.accountId,
-        method: params.method,
-        origin: url.origin,
+        accountId: params?.accountId ?? null,
+        method: params?.method ?? null,
+        origin: url?.origin ?? null,
         status,
         errorCode,
         setCookieUpdated
@@ -1520,108 +1610,123 @@ async function assertCredentialTypeAllowed(
 async function requestPluginCloudLogin(
   input: PluginHostContext & { params: unknown }
 ): Promise<PluginHttpResponse> {
-  const params = parseParams(cloudLoginRequestSchema, input.params);
-  const session = requireLoginSession(
-    params.sessionId,
-    input.pluginId
-  );
-  let url = validateRequestUrl(
-    params.url,
-    input.manifest.permissions.network
-  );
+  let params: z.infer<typeof cloudLoginRequestSchema> | null = null;
+  let session: PluginLoginSession | null = null;
+  let url: URL | null = null;
   let status: number | null = null;
   let errorCode: string | null = null;
   try {
+    const requestParams = parseParams(
+      cloudLoginRequestSchema,
+      input.params
+    );
+    params = requestParams;
+    const activeSession = requireLoginSession(
+      requestParams.sessionId,
+      input.pluginId
+    );
+    session = activeSession;
+    const requestUrl = validateRequestUrl(
+      requestParams.url,
+      input.manifest.permissions.network
+    );
+    url = requestUrl;
     await assertPublicResolution(
-      url,
+      requestUrl,
       input.dependencies?.resolveHostname
     );
-    const headers = buildCallerHeaders(params.headers);
-    const auth = params.auth ?? defaultLoginAuth(session);
-    const cookieHeader = loginCookieHeader(session, url);
-    if (auth.mode === "cookie") {
-      const mergedCookie = mergeCookieHeaders(
-        session.credential ?? "",
-        cookieHeader
-      );
-      if (mergedCookie) {
-        headers.set("cookie", mergedCookie);
-      }
-    } else {
-      if (cookieHeader) {
-        headers.set("cookie", cookieHeader);
-      }
-      const credential = session.credential?.trim() ?? "";
-      if (!credential && params.auth) {
-        throw new AppError(
-          "PLUGIN_INVALID_REQUEST",
-          "登录会话还没有可用凭据。"
+    const auth = requestParams.auth ?? defaultLoginAuth(activeSession);
+    const requestBody = requestParams.body ?? undefined;
+    const timeoutMs = requestParams.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const maxBytes = requestParams.maxBytes ?? MAX_RESPONSE_BYTES;
+    const response = await fetchWithRedirectPolicy({
+      url: requestUrl,
+      method: requestParams.method,
+      timeoutMs,
+      followRedirects: requestParams.followRedirects ?? false,
+      networkPermissions: input.manifest.permissions.network,
+      fetchImpl: input.dependencies?.fetchImpl,
+      resolveHostname: input.dependencies?.resolveHostname,
+      maxBodyBytes: MAX_REQUEST_BODY_BYTES,
+      buildHeaders: (nextUrl, sameOrigin) => {
+        const headers = buildCallerHeaders(requestParams.headers);
+        const cookieHeader = loginCookieHeader(activeSession, nextUrl);
+        if (!sameOrigin) {
+          if (cookieHeader) {
+            headers.set("cookie", cookieHeader);
+          }
+          return headers;
+        }
+        if (auth.mode === "cookie") {
+          const mergedCookie = mergeCookieHeaders(
+            activeSession.credential ?? "",
+            cookieHeader
+          );
+          if (mergedCookie) {
+            headers.set("cookie", mergedCookie);
+          }
+          return headers;
+        }
+        if (cookieHeader) {
+          headers.set("cookie", cookieHeader);
+        }
+        const credential = activeSession.credential?.trim() ?? "";
+        if (!credential && requestParams.auth) {
+          throw new AppError(
+            "PLUGIN_INVALID_REQUEST",
+            "登录会话还没有可用凭据。"
+          );
+        }
+        if (credential) {
+          applyCredentialAuth({
+            url: nextUrl,
+            headers,
+            auth,
+            credential,
+            credentialType: activeSession.credentialType
+          });
+        }
+        return headers;
+      },
+      buildBody: (sameOrigin) => {
+        if (!requestBody) {
+          return undefined;
+        }
+        if (
+          sameOrigin &&
+          requestParams.auth?.mode === "custom" &&
+          requestParams.auth.body
+        ) {
+          const credential = activeSession.credential?.trim() ?? "";
+          if (!credential) {
+            throw new AppError(
+              "PLUGIN_INVALID_REQUEST",
+              "登录会话还没有可用凭据。"
+            );
+          }
+          return applyCredentialBodyAuth({
+            body: requestBody,
+            auth: requestParams.auth,
+            credential
+          });
+        }
+        return requestBody;
+      },
+      onResponse: async (redirectResponse, responseUrl) => {
+        const setCookies = readSetCookieHeaders(
+          redirectResponse.headers
         );
+        if (setCookies.length > 0) {
+          activeSession.cookies = updateLoginCookieJar(
+            activeSession,
+            responseUrl,
+            setCookies
+          );
+        }
       }
-      if (credential) {
-        applyCredentialAuth({
-          url,
-          headers,
-          auth,
-          credential,
-          credentialType: session.credentialType
-        });
-      }
-    }
-    let body = params.body ?? undefined;
-    if (
-      body &&
-      params.auth?.mode === "custom" &&
-      params.auth.body
-    ) {
-      const credential = session.credential?.trim() ?? "";
-      if (!credential) {
-        throw new AppError(
-          "PLUGIN_INVALID_REQUEST",
-          "登录会话还没有可用凭据。"
-        );
-      }
-      body = applyCredentialBodyAuth({
-        body,
-        auth: params.auth,
-        credential
-      });
-    }
-    if (body && Buffer.byteLength(body, "utf8") > MAX_REQUEST_BODY_BYTES) {
-      throw new AppError("PLUGIN_INVALID_REQUEST", "插件请求体过大。");
-    }
-    const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    const maxBytes = params.maxBytes ?? MAX_RESPONSE_BYTES;
-    let response: Response;
-    try {
-      response = await (input.dependencies?.fetchImpl ?? fetch)(url, {
-        method: params.method,
-        headers,
-        body,
-        cache: "no-store",
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs)
-      });
-    } catch (error) {
-      const timedOut =
-        error instanceof DOMException &&
-        (error.name === "AbortError" || error.name === "TimeoutError");
-      throw new AppError(
-        "PLUGIN_UPSTREAM_ERROR",
-        timedOut ? "插件网络请求超时。" : "插件网络请求失败。",
-        { cause: error, retryable: true }
-      );
-    }
+    });
     status = response.status;
-    const setCookies = readSetCookieHeaders(response.headers);
     const responseBody = await readLimitedBody(response, maxBytes);
-    if (setCookies.length > 0) {
-      session.cookies = updateLoginCookieJar(
-        session,
-        url,
-        setCookies
-      );
-    }
     return {
       status: response.status,
       headers: responseHeaders(response.headers),
@@ -1642,11 +1747,11 @@ async function requestPluginCloudLogin(
       action: "cloud_account.login_request",
       actor: "plugin",
       detail: {
-        method: params.method,
-        origin: url.origin,
+        method: params?.method ?? null,
+        origin: url?.origin ?? null,
         status,
         errorCode,
-        cookieCount: session.cookies.size
+        cookieCount: session?.cookies.size ?? 0
       }
     });
   }
@@ -2217,174 +2322,20 @@ function buildRequestHeaders(
   input: Record<string, string> | undefined,
   auth: CloudAuth,
   credentialType: CloudAccountRow["credential_type"],
-  credential: string
+  credential: string,
+  includeAuth = true
 ): Headers {
   const headers = buildCallerHeaders(input);
-  applyCredentialAuth({
-    url,
-    headers,
-    auth,
-    credential,
-    credentialType
-  });
+  if (includeAuth) {
+    applyCredentialAuth({
+      url,
+      headers,
+      auth,
+      credential,
+      credentialType
+    });
+  }
   return headers;
-}
-
-export function applyCredentialAuth(input: {
-  url: URL;
-  headers: Headers;
-  auth: CloudAuth;
-  credential: string;
-  credentialType: CloudAccountRow["credential_type"];
-}): void {
-  const { auth, headers, credentialType, credential } = input;
-  if (auth.mode === "cookie") {
-    if (
-      credentialType !== "cookie" &&
-      !auth.field &&
-      !auth.fallbackToRaw
-    ) {
-      throw new AppError(
-        "PLUGIN_INVALID_REQUEST",
-        "该网盘账号不是 Cookie 凭据。"
-      );
-    }
-    const value = credentialFieldValue(credential, auth);
-    headers.set("cookie", auth.name ? `${auth.name}=${value}` : value);
-    return;
-  }
-  if (auth.mode === "bearer") {
-    if (
-      credentialType === "cookie" &&
-      !auth.field &&
-      !auth.fallbackToRaw
-    ) {
-      throw new AppError(
-        "PLUGIN_INVALID_REQUEST",
-        "该网盘账号不是 Token 凭据。"
-      );
-    }
-    const value = credentialFieldValue(credential, auth);
-    headers.set("authorization", `Bearer ${value}`);
-    return;
-  }
-  if (auth.mode === "header") {
-    const header = auth.header.trim().toLowerCase();
-    if (!isHeaderToken(header) || FORBIDDEN_REQUEST_HEADERS.has(header)) {
-      throw new AppError("PLUGIN_INVALID_REQUEST", "插件认证请求头不合法。");
-    }
-    const value = credentialFieldValue(credential, auth);
-    const prefix = auth.prefix?.trim();
-    headers.set(header, prefix ? `${prefix} ${value}` : value);
-    return;
-  }
-
-  const fields = parseCredentialFields(credential);
-  if (auth.bearer) {
-    headers.set(
-      "authorization",
-      `Bearer ${credentialFieldValue(credential, auth.bearer, fields)}`
-    );
-  }
-  for (const [name, spec] of Object.entries(auth.headers ?? {})) {
-    const header = name.trim().toLowerCase();
-    if (!isHeaderToken(header) || FORBIDDEN_REQUEST_HEADERS.has(header)) {
-      throw new AppError("PLUGIN_INVALID_REQUEST", "插件认证请求头不合法。");
-    }
-    const value = credentialFieldValue(credential, spec, fields);
-    const prefix = spec.prefix?.trim();
-    headers.set(header, prefix ? `${prefix} ${value}` : value);
-  }
-  for (const [name, spec] of Object.entries(auth.cookies ?? {})) {
-    const value = credentialFieldValue(credential, spec, fields);
-    appendCookie(headers, name, value);
-  }
-  for (const [name, field] of Object.entries(auth.query ?? {})) {
-    const value = credentialFieldValue(credential, { field }, fields);
-    input.url.searchParams.set(name, value);
-  }
-}
-
-function applyCredentialBodyAuth(input: {
-  body: string;
-  auth: Extract<CloudAuth, { mode: "custom" }>;
-  credential: string;
-}): string {
-  const specs = Object.entries(input.auth.body ?? {});
-  if (specs.length === 0) {
-    return input.body;
-  }
-  const fields = parseCredentialFields(input.credential);
-  const values = specs.map(([key, spec]) => [
-    key,
-    credentialFieldValue(input.credential, spec, fields)
-  ] as const);
-  const trimmed = input.body.trim();
-  if (trimmed.startsWith("{")) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch (error) {
-      throw new AppError(
-        "PLUGIN_INVALID_REQUEST",
-        "插件认证请求体不是合法 JSON。",
-        { cause: error }
-      );
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new AppError(
-        "PLUGIN_INVALID_REQUEST",
-        "插件认证请求体必须是 JSON 对象。"
-      );
-    }
-    const body = { ...(parsed as Record<string, unknown>) };
-    for (const [key, value] of values) {
-      body[key] = value;
-    }
-    return JSON.stringify(body);
-  }
-  const params = new URLSearchParams(input.body);
-  for (const [key, value] of values) {
-    params.set(key, value);
-  }
-  return params.toString();
-}
-
-function credentialFieldValue(
-  credential: string,
-  spec: { field?: string; fallbackToRaw?: boolean },
-  fields = parseCredentialFields(credential)
-): string {
-  if (!spec.field) {
-    return credential;
-  }
-  const value = fields[spec.field];
-  if (typeof value === "string" && value.trim()) {
-    return value.trim();
-  }
-  if (spec.fallbackToRaw) {
-    return credential;
-  }
-  throw new AppError(
-    "PLUGIN_INVALID_REQUEST",
-    `网盘凭据缺少字段 ${spec.field}。`
-  );
-}
-
-function parseCredentialFields(
-  credential: string
-): Record<string, unknown> {
-  if (!credential.trim().startsWith("{")) {
-    return {};
-  }
-  try {
-    const parsed = JSON.parse(credential);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
 }
 
 function buildCallerHeaders(
@@ -2408,7 +2359,7 @@ function buildCallerHeaders(
 }
 
 function isAllowedRequestHeader(name: string): boolean {
-  if (FORBIDDEN_REQUEST_HEADERS.has(name)) {
+  if (isForbiddenRequestHeader(name)) {
     return false;
   }
   return isHeaderToken(name) && !name.startsWith("x-forwarded-");
@@ -2483,18 +2434,6 @@ function mergeCookieHeaders(...values: string[]): string {
   return [...cookies.entries()]
     .map(([name, value]) => `${name}=${value}`)
     .join("; ");
-}
-
-function appendCookie(headers: Headers, name: string, value: string): void {
-  const normalized = name.trim();
-  if (!normalized || /[\r\n;]/.test(normalized) || /[\r\n]/.test(value)) {
-    throw new AppError("PLUGIN_INVALID_REQUEST", "Cookie 认证参数不合法。");
-  }
-  const current = headers.get("cookie");
-  const next = current
-    ? `${current}; ${normalized}=${value}`
-    : `${normalized}=${value}`;
-  headers.set("cookie", next);
 }
 
 function isDeletedCookie(attributes: string[]): boolean {

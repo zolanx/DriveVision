@@ -1,50 +1,38 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyCloudRequestAuth,
-  parseCredentialFields,
-  resolveCredentialValue
+  applyCredentialAuth,
+  applyCredentialBodyAuth,
+  parseCredentialFields
 } from "../src/cloud-drive";
 
 describe("cloud request auth", () => {
-  it("parses structured credentials and supports fallback values", () => {
+  it("parses structured credentials", () => {
     const credential = JSON.stringify({
       accessToken: "access",
       refreshToken: "refresh",
       deviceId: "device"
     });
-    const fields = parseCredentialFields(credential);
-
-    expect(fields).toEqual({
+    expect(parseCredentialFields(credential)).toEqual({
       accessToken: "access",
       refreshToken: "refresh",
       deviceId: "device"
     });
-    expect(
-      resolveCredentialValue(credential, { field: "accessToken" }, fields)
-    ).toBe("access");
-    expect(
-      resolveCredentialValue(credential, {
-        field: "missing",
-        fallback: true
-      })
-    ).toBe(credential);
+    expect(parseCredentialFields("plain-token")).toEqual({});
   });
 
   it("injects cookie and bearer credentials", () => {
     const cookieHeaders = new Headers();
-    expect(
-      applyCloudRequestAuth({
-        url: new URL("https://example.com/files"),
-        headers: cookieHeaders,
-        auth: { mode: "cookie", name: "session" },
-        credential: "cookie-value",
-        credentialType: "cookie"
-      })
-    ).toEqual({ bodyFields: [] });
+    applyCredentialAuth({
+      url: new URL("https://example.com/files"),
+      headers: cookieHeaders,
+      auth: { mode: "cookie", name: "session" },
+      credential: "cookie-value",
+      credentialType: "cookie"
+    });
     expect(cookieHeaders.get("cookie")).toBe("session=cookie-value");
 
     const bearerHeaders = new Headers();
-    applyCloudRequestAuth({
+    applyCredentialAuth({
       url: new URL("https://example.com/files"),
       headers: bearerHeaders,
       auth: { mode: "bearer", field: "accessToken" },
@@ -54,18 +42,17 @@ describe("cloud request auth", () => {
     expect(bearerHeaders.get("authorization")).toBe("Bearer token-value");
   });
 
-  it("injects custom headers, cookies, query values and body fields", () => {
-    const headers = new Headers({ cookie: "existing=1" });
+  it("injects custom headers, cookies and query values", () => {
+    const headers = new Headers({ cookie: "base=value" });
     const url = new URL("https://example.com/files");
     const credential = JSON.stringify({
       token: "token-value",
       device: "device-value",
       session: "session-value",
-      queryToken: "query-value",
-      bodyToken: "body-value"
+      queryToken: "query-value"
     });
 
-    const result = applyCloudRequestAuth({
+    applyCredentialAuth({
       url,
       headers,
       auth: {
@@ -80,9 +67,6 @@ describe("cloud request auth", () => {
         },
         query: {
           access_token: "queryToken"
-        },
-        body: {
-          token: { field: "bodyToken" }
         }
       },
       credential,
@@ -92,21 +76,48 @@ describe("cloud request auth", () => {
     expect(headers.get("authorization")).toBe("Bearer token-value");
     expect(headers.get("did")).toBe("device-value");
     expect(headers.get("x-prefixed")).toBe("Token token-value");
-    expect(headers.get("cookie")).toBe("existing=1; sid=session-value");
+    expect(headers.get("cookie")).toBe("base=value; sid=session-value");
     expect(url.searchParams.get("access_token")).toBe("query-value");
-    expect(result.bodyFields).toEqual([["token", "body-value"]]);
   });
 
-  it("rejects missing structured fields and incompatible credential modes", () => {
+  it("injects JSON and form body fields", () => {
+    const auth = {
+      mode: "custom" as const,
+      body: {
+        token: { field: "bodyToken" }
+      }
+    };
+    const credential = JSON.stringify({ bodyToken: "body-value" });
+
+    expect(
+      applyCredentialBodyAuth({
+        body: JSON.stringify({ existing: true }),
+        auth,
+        credential
+      })
+    ).toBe(JSON.stringify({ existing: true, token: "body-value" }));
+    expect(
+      applyCredentialBodyAuth({
+        body: "a=1",
+        auth,
+        credential
+      })
+    ).toBe("a=1&token=body-value");
+  });
+
+  it("rejects missing fields and incompatible credential modes", () => {
     expect(() =>
-      resolveCredentialValue(
-        JSON.stringify({ accessToken: "token" }),
-        { field: "deviceId" }
-      )
-    ).toThrow("凭据缺少字段 deviceId");
+      applyCredentialAuth({
+        url: new URL("https://example.com/files"),
+        headers: new Headers(),
+        auth: { mode: "bearer", field: "deviceId" },
+        credential: JSON.stringify({ accessToken: "token" }),
+        credentialType: "token"
+      })
+    ).toThrow("网盘凭据缺少字段 deviceId");
 
     expect(() =>
-      applyCloudRequestAuth({
+      applyCredentialAuth({
         url: new URL("https://example.com/files"),
         headers: new Headers(),
         auth: { mode: "bearer" },
@@ -114,5 +125,17 @@ describe("cloud request auth", () => {
         credentialType: "cookie"
       })
     ).toThrow("该网盘账号不是 Token 凭据");
+  });
+
+  it("rejects forbidden auth headers", () => {
+    expect(() =>
+      applyCredentialAuth({
+        url: new URL("https://example.com/files"),
+        headers: new Headers(),
+        auth: { mode: "header", header: "cookie" },
+        credential: "value",
+        credentialType: "token"
+      })
+    ).toThrow("插件认证请求头不合法");
   });
 });

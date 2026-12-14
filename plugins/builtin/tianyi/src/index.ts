@@ -49,8 +49,6 @@ const SSON_COOKIE_AUTH = {
 };
 const NO_AUTH = { mode: "custom" };
 const COOKIE_AUTH = { mode: "cookie" };
-const loginStates = new Map();
-
 class CloudError extends Error {
   constructor(code, message) {
     super(message);
@@ -112,7 +110,8 @@ async function loginJson(context, sessionId, url, init = {}) {
     method: init.method ?? "GET",
     headers: headersObject(init.headers),
     body: typeof init.body === "string" ? init.body : undefined,
-    auth: init.auth
+    auth: init.auth,
+    followRedirects: init.followRedirects
   });
   return {
     ...result,
@@ -764,13 +763,16 @@ async function qrStart(context) {
   if (!ok || !uuid) {
     fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼未返回登录二维码。");
   }
-  loginStates.set(sessionId, {
-    uuid,
-    encryuuid: stringOf(payload?.encryuuid),
-    paramId: params.paramId,
-    reqId: params.reqId,
-    lt: params.lt,
-    createdAt: Date.now()
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: {
+      uuid,
+      encryuuid: stringOf(payload?.encryuuid),
+      paramId: params.paramId,
+      reqId: params.reqId,
+      lt: params.lt,
+      createdAt: Date.now()
+    }
   });
   return {
     sessionId,
@@ -781,8 +783,12 @@ async function qrStart(context) {
 }
 
 async function qrPoll(context, sessionId) {
-  const state = loginStates.get(sessionId);
-  if (!state) {
+  const stored = await context.host.call(
+    "cloudAccounts.login.state.get",
+    { sessionId }
+  );
+  const state = stored?.state;
+  if (!state || typeof state.uuid !== "string") {
     return { status: "expired" };
   }
   const { payload } = await loginJson(
@@ -830,7 +836,10 @@ async function qrPoll(context, sessionId) {
         credential,
         null
       );
-      loginStates.delete(sessionId);
+      await context.host.call("cloudAccounts.login.state.set", {
+        sessionId,
+        state: null
+      });
       return { status: "success", accountId: completed.accountId };
     }
   }
@@ -838,7 +847,10 @@ async function qrPoll(context, sessionId) {
     return { status: "scanned" };
   }
   if (status === -11001) {
-    loginStates.delete(sessionId);
+    await context.host.call("cloudAccounts.login.state.set", {
+      sessionId,
+      state: null
+    });
     return { status: "expired" };
   }
   return { status: "pending" };
@@ -938,29 +950,23 @@ async function initLoginParams(context, sessionId, auth) {
       "https://m.cloud.189.cn/zhuanti/2020/loginErrorPc/index.html",
     timeStamp: String(Date.now())
   });
-  let current = `${WEB_BASE}/api/portal/unifyLoginForPC.action?${query.toString()}`;
-  for (let hop = 0; hop <= 6; hop += 1) {
-    const response = await loginJson(context, sessionId, current, {
+  const response = await loginJson(
+    context,
+    sessionId,
+    `${WEB_BASE}/api/portal/unifyLoginForPC.action?${query.toString()}`,
+    {
       method: "GET",
-      auth
-    });
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) {
-        break;
-      }
-      current = new URL(location, current).toString();
-      continue;
+      auth,
+      followRedirects: true
     }
-    const lt = /lt = "(.+?)"/.exec(response.text)?.[1] ?? "";
-    const paramId = /paramId = "(.+?)"/.exec(response.text)?.[1] ?? "";
-    const reqId = /reqId = "(.+?)"/.exec(response.text)?.[1] ?? "";
-    if (!lt || !paramId || !reqId) {
-      fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼登录页初始化失败。");
-    }
-    return { lt, paramId, reqId };
+  );
+  const lt = /lt = "(.+?)"/.exec(response.text)?.[1] ?? "";
+  const paramId = /paramId = "(.+?)"/.exec(response.text)?.[1] ?? "";
+  const reqId = /reqId = "(.+?)"/.exec(response.text)?.[1] ?? "";
+  if (!lt || !paramId || !reqId) {
+    fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼登录页初始化失败。");
   }
-  fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼登录重定向次数过多。");
+  return { lt, paramId, reqId };
 }
 
 function extractSsoRedirect(result) {

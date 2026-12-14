@@ -142,16 +142,27 @@ class PluginCloudDriveAdapter implements CloudDriveAdapter {
     return this.request("saveShare", input);
   }
 
-  moveFiles(fileIds: string[], targetFolderId: string): Promise<void> {
-    return this.request<void>("moveFiles", { fileIds, targetFolderId });
+  moveFiles(
+    fileIds: string[],
+    targetFolderId: string,
+    isFolderByFileId?: Record<string, boolean>
+  ): Promise<void> {
+    return this.request<void>("moveFiles", {
+      fileIds,
+      targetFolderId,
+      isFolderByFileId
+    });
   }
 
   renameFile(fileId: string, name: string): Promise<void> {
     return this.request<void>("renameFile", { fileId, name });
   }
 
-  deleteFiles(fileIds: string[]): Promise<void> {
-    return this.request<void>("deleteFiles", { fileIds });
+  deleteFiles(
+    fileIds: string[],
+    isFolderByFileId?: Record<string, boolean>
+  ): Promise<void> {
+    return this.request<void>("deleteFiles", { fileIds, isFolderByFileId });
   }
 
   getStreamSource(fileId: string): Promise<CloudStreamSource> {

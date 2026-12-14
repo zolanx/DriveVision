@@ -90,7 +90,8 @@ async function loginRequest(context, sessionId, url, init = {}) {
     method: init.method ?? "GET",
     headers: headersObject(init.headers),
     body: typeof init.body === "string" ? init.body : undefined,
-    auth: { mode: "cookie" }
+    auth: { mode: "cookie" },
+    followRedirects: init.followRedirects
   });
 }
 
@@ -645,7 +646,7 @@ async function qrPoll(context, sessionId) {
   if (!ticket) {
     fail("CLOUD_CLIENT_UPSTREAM_ERROR", "夸克登录未返回 service ticket。");
   }
-  await loginFollow(
+  await loginRequest(
     context,
     sessionId,
     `https://pan.quark.cn/account/info?st=${encodeURIComponent(ticket)}`,
@@ -653,7 +654,8 @@ async function qrPoll(context, sessionId) {
       headers: {
         "user-agent": CONFIG.userAgent,
         referer: "https://pan.quark.cn/"
-      }
+      },
+      followRedirects: true
     }
   );
   const completed = await verifyLogin(context, sessionId, null);
@@ -677,23 +679,6 @@ async function verifyLogin(context, sessionId, displayName) {
     }
   );
   return { accountId: completed.accountId };
-}
-
-async function loginFollow(context, sessionId, url, init = {}) {
-  let current = url;
-  for (let hop = 0; hop <= 6; hop += 1) {
-    const response = await loginRequest(context, sessionId, current, init);
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) {
-        return response;
-      }
-      current = new URL(location, current).toString();
-      continue;
-    }
-    return response;
-  }
-  fail("CLOUD_CLIENT_UPSTREAM_ERROR", "夸克登录重定向次数过多。");
 }
 
 function parseJson(text) {

@@ -1,3 +1,4 @@
+import { AppError } from "./errors";
 import type { CloudClientId, CredentialType } from "./types";
 
 export interface CloudFile {
@@ -90,9 +91,16 @@ export interface CloudDriveAdapter {
     targetFolderId: string;
     files?: CloudShareFile[];
   }): Promise<{ taskId: string | null; savedFolderName: string | null }>;
-  moveFiles(fileIds: string[], targetFolderId: string): Promise<void>;
+  moveFiles(
+    fileIds: string[],
+    targetFolderId: string,
+    isFolderByFileId?: Record<string, boolean>
+  ): Promise<void>;
   renameFile(fileId: string, name: string): Promise<void>;
-  deleteFiles(fileIds: string[]): Promise<void>;
+  deleteFiles(
+    fileIds: string[],
+    isFolderByFileId?: Record<string, boolean>
+  ): Promise<void>;
   getStreamSource(fileId: string): Promise<CloudStreamSource>;
   getTranscodedStreamSource?(
     fileId: string
@@ -117,7 +125,30 @@ export function parseCredentialFields(
   }
 }
 
-export function resolveCredentialValue(
+const FORBIDDEN_CREDENTIAL_HEADERS = new Set([
+  "authorization",
+  "connection",
+  "content-length",
+  "cookie",
+  "host",
+  "proxy-authorization",
+  "proxy-connection",
+  "set-cookie",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade"
+]);
+
+function isHeaderToken(value: string): boolean {
+  return /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(value);
+}
+
+export function isForbiddenRequestHeader(name: string): boolean {
+  return FORBIDDEN_CREDENTIAL_HEADERS.has(name);
+}
+
+function credentialFieldValue(
   credential: string,
   spec: CloudCredentialFieldSpec,
   fields = parseCredentialFields(credential)
@@ -132,31 +163,53 @@ export function resolveCredentialValue(
   if (spec.fallback) {
     return credential;
   }
-  throw new Error(`凭据缺少字段 ${spec.field}。`);
+  throw new AppError(
+    "PLUGIN_INVALID_REQUEST",
+    `网盘凭据缺少字段 ${spec.field}。`
+  );
 }
 
-export function applyCloudRequestAuth(input: {
+function appendCookie(headers: Headers, name: string, value: string): void {
+  const normalized = name.trim();
+  if (
+    !normalized ||
+    /[\r\n;]/.test(normalized) ||
+    /[\r\n]/.test(value)
+  ) {
+    throw new AppError(
+      "PLUGIN_INVALID_REQUEST",
+      "Cookie 认证参数不合法。"
+    );
+  }
+  const current = headers.get("cookie");
+  headers.set(
+    "cookie",
+    current ? `${current}; ${normalized}=${value}` : `${normalized}=${value}`
+  );
+}
+
+export function applyCredentialAuth(input: {
   url: URL;
   headers: Headers;
   auth: CloudRequestAuth;
   credential: string;
   credentialType: CredentialType;
-}): { bodyFields: Array<[string, string]> } {
-  const { auth, headers, credential, credentialType, url } = input;
-  const fields = parseCredentialFields(credential);
-  const value = (spec: CloudCredentialFieldSpec) =>
-    resolveCredentialValue(credential, spec, fields);
+}): void {
+  const { auth, headers, credentialType, credential } = input;
   if (auth.mode === "cookie") {
     if (
       credentialType !== "cookie" &&
       !auth.field &&
       !auth.fallback
     ) {
-      throw new Error("该网盘账号不是 Cookie 凭据。");
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "该网盘账号不是 Cookie 凭据。"
+      );
     }
-    const cookie = value(auth);
-    headers.set("cookie", auth.name ? `${auth.name}=${cookie}` : cookie);
-    return { bodyFields: [] };
+    const value = credentialFieldValue(credential, auth);
+    headers.set("cookie", auth.name ? `${auth.name}=${value}` : value);
+    return;
   }
   if (auth.mode === "bearer") {
     if (
@@ -164,53 +217,102 @@ export function applyCloudRequestAuth(input: {
       !auth.field &&
       !auth.fallback
     ) {
-      throw new Error("该网盘账号不是 Token 凭据。");
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "该网盘账号不是 Token 凭据。"
+      );
     }
-    headers.set("authorization", `Bearer ${value(auth)}`);
-    return { bodyFields: [] };
+    const value = credentialFieldValue(credential, auth);
+    headers.set("authorization", `Bearer ${value}`);
+    return;
   }
   if (auth.mode === "header") {
     const header = auth.header.trim().toLowerCase();
-    if (!header) {
-      throw new Error("认证请求头不合法。");
+    if (!isHeaderToken(header) || isForbiddenRequestHeader(header)) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "插件认证请求头不合法。"
+      );
     }
+    const value = credentialFieldValue(credential, auth);
     const prefix = auth.prefix?.trim();
-    headers.set(
-      header,
-      prefix ? `${prefix} ${value(auth)}` : value(auth)
-    );
-    return { bodyFields: [] };
+    headers.set(header, prefix ? `${prefix} ${value}` : value);
+    return;
   }
+
+  const fields = parseCredentialFields(credential);
   if (auth.bearer) {
-    headers.set("authorization", `Bearer ${value(auth.bearer)}`);
+    headers.set(
+      "authorization",
+      `Bearer ${credentialFieldValue(credential, auth.bearer, fields)}`
+    );
   }
   for (const [name, spec] of Object.entries(auth.headers ?? {})) {
     const header = name.trim().toLowerCase();
-    if (!header) {
-      throw new Error("认证请求头不合法。");
+    if (!isHeaderToken(header) || isForbiddenRequestHeader(header)) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "插件认证请求头不合法。"
+      );
     }
+    const value = credentialFieldValue(credential, spec, fields);
     const prefix = spec.prefix?.trim();
-    headers.set(
-      header,
-      prefix ? `${prefix} ${value(spec)}` : value(spec)
-    );
+    headers.set(header, prefix ? `${prefix} ${value}` : value);
   }
   for (const [name, spec] of Object.entries(auth.cookies ?? {})) {
-    const cookieValue = value(spec);
-    const current = headers.get("cookie");
-    headers.set(
-      "cookie",
-      current
-        ? `${current}; ${name}=${cookieValue}`
-        : `${name}=${cookieValue}`
-    );
+    const value = credentialFieldValue(credential, spec, fields);
+    appendCookie(headers, name, value);
   }
   for (const [name, field] of Object.entries(auth.query ?? {})) {
-    url.searchParams.set(name, value({ field }));
+    const value = credentialFieldValue(credential, { field }, fields);
+    input.url.searchParams.set(name, value);
   }
-  return {
-    bodyFields: Object.entries(auth.body ?? {}).map(
-      ([name, spec]) => [name, value(spec)] as [string, string]
-    )
-  };
+}
+
+export function applyCredentialBodyAuth(input: {
+  body: string;
+  auth: Extract<CloudRequestAuth, { mode: "custom" }>;
+  credential: string;
+}): string {
+  const specs = Object.entries(input.auth.body ?? {});
+  if (specs.length === 0) {
+    return input.body;
+  }
+  const fields = parseCredentialFields(input.credential);
+  const values = specs.map(
+    ([key, spec]) =>
+      [
+        key,
+        credentialFieldValue(input.credential, spec, fields)
+      ] as const
+  );
+  const trimmed = input.body.trim();
+  if (trimmed.startsWith("{")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (error) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "插件认证请求体不是合法 JSON。",
+        { cause: error }
+      );
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "插件认证请求体必须是 JSON 对象。"
+      );
+    }
+    const body = { ...(parsed as Record<string, unknown>) };
+    for (const [key, value] of values) {
+      body[key] = value;
+    }
+    return JSON.stringify(body);
+  }
+  const params = new URLSearchParams(input.body);
+  for (const [key, value] of values) {
+    params.set(key, value);
+  }
+  return params.toString();
 }

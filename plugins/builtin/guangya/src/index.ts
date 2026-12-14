@@ -34,7 +34,6 @@ const TOKEN_AUTH = {
   mode: "custom",
   bearer: { field: "accessToken", fallback: true }
 };
-const loginStates = new Map();
 
 class CloudError extends Error {
   constructor(code, message) {
@@ -562,11 +561,13 @@ async function qrStart(context) {
         "光鸭未返回登录二维码。"
     );
   }
-  loginStates.set(sessionId, {
-    deviceCode,
-    deviceId:
-      globalThis.crypto.randomUUID().replace(/-/g, ""),
-    createdAt: Date.now()
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: {
+      deviceCode,
+      deviceId: globalThis.crypto.randomUUID().replace(/-/g, ""),
+      createdAt: Date.now()
+    }
   });
   return {
     sessionId,
@@ -577,8 +578,12 @@ async function qrStart(context) {
 }
 
 async function qrPoll(context, sessionId) {
-  const state = loginStates.get(sessionId);
-  if (!state) {
+  const stored = await context.host.call(
+    "cloudAccounts.login.state.get",
+    { sessionId }
+  );
+  const state = stored?.state;
+  if (!state || typeof state.deviceCode !== "string") {
     return { status: "expired" };
   }
   const { response, payload } = await loginJson(
@@ -617,7 +622,10 @@ async function qrPoll(context, sessionId) {
         })
       }
     );
-    loginStates.delete(sessionId);
+    await context.host.call("cloudAccounts.login.state.set", {
+      sessionId,
+      state: null
+    });
     return { status: "success", accountId: completed.accountId };
   }
   const error = stringOf(payload.error);
@@ -625,7 +633,10 @@ async function qrPoll(context, sessionId) {
     return { status: "pending" };
   }
   if (error === "expired_token" || error === "access_denied") {
-    loginStates.delete(sessionId);
+    await context.host.call("cloudAccounts.login.state.set", {
+      sessionId,
+      state: null
+    });
     return { status: "expired" };
   }
   fail(

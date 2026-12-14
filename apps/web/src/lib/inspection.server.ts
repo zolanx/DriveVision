@@ -5739,10 +5739,13 @@ async function deleteQuarkFolder(client: CloudDriveAdapter, folderId: string): P
     await client.deleteFiles(
       children
         .sort((left, right) => (right.path?.length ?? 0) - (left.path?.length ?? 0))
-        .map((file) => file.fid)
+        .map((file) => file.fid),
+      Object.fromEntries(
+        children.map((file) => [file.fid, file.isDirectory])
+      )
     );
   }
-  await client.deleteFiles([folderId]);
+  await client.deleteFiles([folderId], { [folderId]: true });
 }
 
 async function cleanupEmptyDrivevisionRoot(
@@ -5756,7 +5759,7 @@ async function cleanupEmptyDrivevisionRoot(
   }
   const remaining = await client.listFiles(rootId);
   if (remaining.length === 0) {
-    await client.deleteFiles([rootId]);
+    await client.deleteFiles([rootId], { [rootId]: true });
   }
 }
 

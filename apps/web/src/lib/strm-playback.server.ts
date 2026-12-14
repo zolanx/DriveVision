@@ -1,4 +1,5 @@
 import {
+  applyCredentialAuth,
   constantTimeEqual,
   hmacValue,
   isCloudClientStrmAvailable,
@@ -10,7 +11,6 @@ import { Pool } from "pg";
 import { loadCloudClientDefinitions } from "./cloud-client-registry.server";
 import { createWebCloudDriveClient } from "./plugin-cloud-drive.server";
 import { getCloudAccountCredential } from "./cloud-accounts.server";
-import { applyCredentialAuth } from "./plugin-host-proxy.server";
 
 type StrmPlaybackMode = "original" | "transcode";
 

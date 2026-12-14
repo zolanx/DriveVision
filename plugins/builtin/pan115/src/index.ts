@@ -1160,8 +1160,6 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const loginStates = new Map();
-
 function normalizeQrClient(value) {
   const id = String(value ?? "").trim();
   return PAN115_QR_CLIENTS.some((item) => item.id === id)
@@ -1179,10 +1177,9 @@ async function qrStart(context, requestedClient) {
     hostFetch(context, "login", sessionId)
   );
   const started = await login.start(normalizeQrClient(requestedClient));
-  loginStates.set(sessionId, {
-    login,
-    session: started.session,
-    createdAt: Date.now()
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: { session: started.session, createdAt: Date.now() }
   });
   return {
     sessionId,
@@ -1193,13 +1190,23 @@ async function qrStart(context, requestedClient) {
 }
 
 async function qrPoll(context, sessionId) {
-  const state = loginStates.get(sessionId);
-  if (!state) {
+  const stored = await context.host.call(
+    "cloudAccounts.login.state.get",
+    { sessionId }
+  );
+  const state = stored?.state;
+  if (!state || !state.session) {
     return { status: "expired" };
   }
-  const result = await state.login.poll(state.session);
+  const login = new Pan115QrLogin(
+    hostFetch(context, "login", sessionId)
+  );
+  const result = await login.poll(state.session);
   if (result.status === "expired") {
-    loginStates.delete(sessionId);
+    await context.host.call("cloudAccounts.login.state.set", {
+      sessionId,
+      state: null
+    });
     return { status: "expired" };
   }
   if (result.status !== "success") {
@@ -1213,7 +1220,10 @@ async function qrPoll(context, sessionId) {
       credential: result.cookie
     }
   );
-  loginStates.delete(sessionId);
+  await context.host.call("cloudAccounts.login.state.set", {
+    sessionId,
+    state: null
+  });
   return { status: "success", accountId: completed.accountId };
 }
 
