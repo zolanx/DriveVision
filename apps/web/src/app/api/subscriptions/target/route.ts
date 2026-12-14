@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
   AppError,
-  getCloudClientDefinition,
   isCloudClientId
 } from "@drivevision/core";
 import { requireApiSession } from "@/lib/auth.server";
@@ -10,6 +9,7 @@ import { query, queryOne } from "@/lib/db.server";
 import { createLogger, logFailure } from "@/lib/logger.server";
 import { getSettings } from "@/lib/settings.server";
 import { resolveMetadataIdentity } from "@/lib/metadata.server";
+import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
 
 const schema = z
   .object({
@@ -23,6 +23,7 @@ export async function PATCH(request: Request) {
   await requireApiSession();
   const logger = createLogger("subscription");
   try {
+    const cloudClients = await loadCloudClientDefinitions();
     const input = await parseJson(request, (value) => schema.parse(value));
     const settings = await getSettings();
     const identity = resolveMetadataIdentity(settings, {
@@ -50,11 +51,13 @@ export async function PATCH(request: Request) {
       ) {
         throw new AppError("NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。");
       }
-      const definition = getCloudClientDefinition(account.cloud_client_id);
-      if (!definition.available) {
+      const definition = cloudClients.find(
+        (item) => item.id === account.cloud_client_id
+      );
+      if (!definition || !definition.available) {
         throw new AppError(
           "NO_COMPATIBLE_CLOUD_ACCOUNT",
-          `${definition.name}账号暂不支持转存。`
+          `${definition?.name ?? account.cloud_client_id}账号暂不支持转存。`
         );
       }
     }

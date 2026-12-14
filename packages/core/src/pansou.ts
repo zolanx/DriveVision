@@ -36,20 +36,7 @@ export interface PanSouHealth {
   channels: string[];
 }
 
-const PANSOU_CLOUD_TYPE: Record<CloudClientId, string> = {
-  pan115: "115",
-  quark: "quark",
-  uc: "uc",
-  guangya: "guangya",
-  tianyi: "tianyi",
-  pan123: "123"
-};
-
 const DEFAULT_POLL_DELAY_MS = 2_000;
-
-export function panSouCloudType(cloudClientId: CloudClientId): string {
-  return PANSOU_CLOUD_TYPE[cloudClientId];
-}
 
 export class PanSouClient {
   private readonly baseUrl: string;
@@ -71,9 +58,6 @@ export class PanSouClient {
       return [];
     }
     options.signal?.throwIfAborted();
-    const cloudTypes = options.cloudTypes
-      ? [...new Set(options.cloudTypes.map(panSouCloudType))]
-      : undefined;
     const allowedCloudClients = options.cloudTypes
       ? new Set(options.cloudTypes)
       : null;
@@ -90,8 +74,7 @@ export class PanSouClient {
         const items = await this.request(
           query,
           options.refresh === true && poll === 0,
-          options.signal,
-          cloudTypes
+          options.signal
         );
         options.signal?.throwIfAborted();
         latest = dedupeCandidates(items).filter(
@@ -143,8 +126,7 @@ export class PanSouClient {
   private async request(
     query: string,
     refresh: boolean,
-    signal?: AbortSignal,
-    cloudTypes?: string[]
+    signal?: AbortSignal
   ): Promise<NormalizedSearchCandidate[]> {
     let response: Response;
     try {
@@ -158,10 +140,7 @@ export class PanSouClient {
           kw: query,
           res: "merged_by_type",
           src: "all",
-          refresh,
-          ...(cloudTypes && cloudTypes.length > 0
-            ? { cloud_types: cloudTypes }
-            : {})
+          refresh
         }),
         signal: signal
           ? AbortSignal.any([signal, AbortSignal.timeout(20_000)])
@@ -298,10 +277,6 @@ export function scoreCandidate(candidate: NormalizedSearchCandidate): number {
     score += 1;
   }
   return score;
-}
-
-export function isQuarkShareUrl(rawUrl: string): boolean {
-  return detectShareCloudClient(rawUrl) === "quark";
 }
 
 export function parseEpisodeRange(text: string): string | null {

@@ -21,10 +21,6 @@ import {
   X
 } from "lucide-react";
 import {
-  PAN115_QR_CLIENTS,
-  getCloudClientDefinition,
-  cloudClientCredentialPlaceholder,
-  type Pan115QrClient,
   type DriveOrder,
   type CloudClientId
 } from "@drivevision/core";
@@ -43,12 +39,8 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CloudClientCard } from "@/components/cloud-client-card";
 import { useToast } from "@/components/toast";
 
-const PAN115_QR_OPTIONS = PAN115_QR_CLIENTS.map((item) => ({
-  value: item.id,
-  label: item.label
-}));
-
 type QrStatus = "idle" | "waiting" | "scanned";
+type ManualMode = "cookie" | "token" | "sson";
 
 export function AccountManager({
   accounts,
@@ -62,8 +54,10 @@ export function AccountManager({
   const router = useRouter();
   const toast = useToast();
   const [cloudClientId, setCloudClientId] = useState<CloudClientId | null>(null);
-  const [mode, setMode] = useState<"qr" | "cookie">("qr");
-  const [client, setClient] = useState<Pan115QrClient>("alipaymini");
+  const [mode, setMode] = useState<"qr" | "manual">("qr");
+  const [client, setClient] = useState("");
+  const [credentialType, setCredentialType] =
+    useState<ManualMode>("cookie");
   const [qr, setQr] = useState<{ sessionId: string; svg: string } | null>(null);
   const [qrStatus, setQrStatus] = useState<QrStatus>("idle");
   const [starting, setStarting] = useState(false);
@@ -76,8 +70,15 @@ export function AccountManager({
   const activeSession = useRef<string | null>(null);
   const actionVersion = useRef(0);
 
-  const definition = cloudClientId ? getCloudClientDefinition(cloudClientId) : null;
-  const supportsCookie = cloudClientId === "quark" || cloudClientId === "uc";
+  const definition = cloudClientId
+    ? clients.find((item) => item.id === cloudClientId) ?? null
+    : null;
+  const qrClients = definition?.qrClients ?? [];
+  const manualType = definition ? firstManualType(definition) : null;
+  const canQr = definition?.loginMethods.includes("qr") ?? false;
+  const canManual =
+    manualType !== null &&
+    (definition?.loginMethods.includes(manualType) ?? false);
   const enabledClients = clients.filter((item) => item.enabled);
   const disabledClients = clients.filter((item) => !item.enabled);
 
@@ -121,8 +122,9 @@ export function AccountManager({
     actionVersion.current += 1;
     stopPolling();
     setCloudClientId(nextCloudClientId);
-    setMode("qr");
-    setClient("alipaymini");
+    setMode(client.loginMethods.includes("qr") ? "qr" : "manual");
+    setClient(client.qrClients?.[0]?.id ?? "");
+    setCredentialType(firstManualType(client) ?? "cookie");
     setQr(null);
     setQrStatus("idle");
     setCookie("");
@@ -172,7 +174,7 @@ export function AccountManager({
     setError("");
   }
 
-  function selectMode(nextMode: "qr" | "cookie") {
+  function selectMode(nextMode: "qr" | "manual") {
     if (nextMode === mode) {
       return;
     }
@@ -185,7 +187,7 @@ export function AccountManager({
     setError("");
   }
 
-  function changeClient(nextClient: Pan115QrClient) {
+  function changeClient(nextClient: string) {
     if (nextClient === client) {
       return;
     }
@@ -214,7 +216,7 @@ export function AccountManager({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           cloudClientId,
-          client: cloudClientId === "pan115" ? client : undefined
+          client: qrClients.length > 0 ? client : undefined
         })
       });
       const payload = (await response.json()) as {
@@ -327,7 +329,7 @@ export function AccountManager({
         body: JSON.stringify({
           cloudClientId,
           credential: cookie,
-          credentialType: "cookie",
+          credentialType,
           displayName: displayName.trim() || undefined
         })
       });
@@ -448,6 +450,12 @@ export function AccountManager({
           cloudClientId: account.cloudClientId,
           displayName: account.displayName
         }))}
+        clients={clients.map((client) => ({
+          id: client.id,
+          name: client.name,
+          mark: client.mark,
+          accent: client.accent
+        }))}
         initialOrder={initialDriveOrder}
       />
 
@@ -489,7 +497,7 @@ export function AccountManager({
             </header>
 
             <div className="account-modal-body">
-              {supportsCookie ? (
+              {canQr && canManual ? (
                 <div
                   className="account-modal-mode-tabs"
                   role="group"
@@ -505,40 +513,45 @@ export function AccountManager({
                     扫码登录
                   </button>
                   <button
-                    className={mode === "cookie" ? "is-active" : ""}
+                    className={mode === "manual" ? "is-active" : ""}
                     type="button"
-                    aria-pressed={mode === "cookie"}
-                    onClick={() => selectMode("cookie")}
+                    aria-pressed={mode === "manual"}
+                    onClick={() => selectMode("manual")}
                   >
                     <Cookie size={15} />
-                    Cookie 登录
+                    {manualLoginLabel(manualType)} 登录
                   </button>
                 </div>
               ) : (
                 <div className="account-modal-note">
-                  <QrCode size={14} />
-                  {definition.name}仅支持扫码登录
+                  {canQr ? <QrCode size={14} /> : <Cookie size={14} />}
+                  {canQr
+                    ? `${definition.name}仅支持扫码登录`
+                    : `${definition.name}仅支持${manualLoginLabel(
+                        manualType
+                      )}登录`}
                 </div>
               )}
 
               {mode === "qr" ? (
                 <>
-                  {cloudClientId === "pan115" ? (
+                  {qrClients.length > 0 ? (
                     <div className="account-client-row">
                       <div className="account-client-copy">
                         <label htmlFor="account-qr-client">扫码客户端</label>
                         <span id="account-qr-client-hint">
-                          选择二维码对应的 115 客户端
+                          选择二维码对应的客户端
                         </span>
                       </div>
                       <div className="account-client-field">
                         <SelectMenu
                           id="account-qr-client"
                           value={client}
-                          onValueChange={(value) =>
-                            changeClient(value as Pan115QrClient)
-                          }
-                          options={PAN115_QR_OPTIONS}
+                          onValueChange={changeClient}
+                          options={qrClients.map((item) => ({
+                            value: item.id,
+                            label: item.label
+                          }))}
                           ariaLabel="扫码客户端"
                           ariaDescribedBy="account-qr-client-hint"
                         />
@@ -573,7 +586,7 @@ export function AccountManager({
                             : "准备登录"}
                       </span>
                       <p className="account-qr-tip">
-                        {qrTip(cloudClientId, client)}
+                        {qrTip(definition, client)}
                       </p>
                       <button
                         className="button-secondary account-qr-button"
@@ -608,24 +621,32 @@ export function AccountManager({
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor="account-cookie">登录 Cookie</label>
+                    <label htmlFor="account-cookie">
+                      {manualLoginLabel(manualType)}
+                    </label>
                     <textarea
                       id="account-cookie"
                       value={cookie}
                       required
                       spellCheck={false}
-                      placeholder={cloudClientCredentialPlaceholder(
-                        cloudClientId,
-                        "cookie"
+                      placeholder={manualPlaceholder(
+                        definition,
+                        manualType
                       )}
                       onChange={(event) => setCookie(event.target.value)}
                     />
-                    <span className="field-hint">{cookieHint(cloudClientId)}</span>
+                    <span className="field-hint">
+                      {manualHelp(definition, manualType)}
+                    </span>
                   </div>
                   <button
                     className="button account-cookie-submit"
                     type="submit"
-                    disabled={saving || cookie.trim().length < 20}
+                    disabled={
+                      saving ||
+                      cookie.trim().length <
+                        (manualType === "cookie" ? 20 : 8)
+                    }
                   >
                     {saving ? (
                       <LoaderCircle className="spinner" size={15} />
@@ -652,7 +673,6 @@ export function AccountManager({
 
 function AccountCard({ account }: { account: CloudAccountSummary }) {
   const router = useRouter();
-  const definition = getCloudClientDefinition(account.cloudClientId);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(account.displayName);
   const [busy, setBusy] = useState<"rename" | "refresh" | "delete" | null>(
@@ -774,9 +794,9 @@ function AccountCard({ account }: { account: CloudAccountSummary }) {
       <div className="account-card-head">
         <span
           className="account-drive-mark"
-          style={{ background: definition.accent }}
+          style={{ background: account.cloudClientAccent }}
         >
-          {definition.mark}
+          {account.cloudClientMark}
         </span>
         <div className="account-card-identity">
           {editing ? (
@@ -828,7 +848,7 @@ function AccountCard({ account }: { account: CloudAccountSummary }) {
             <span className={`account-status ${account.effectiveStatus}`}>
               {statusLabel(account)}
             </span>
-            <span>{definition.name}</span>
+            <span>{account.cloudClientName}</span>
           </div>
         </div>
       </div>
@@ -942,24 +962,55 @@ function statusLabel(account: CloudAccountSummary): string {
   return "不可用";
 }
 
-function qrTip(cloudClientId: CloudClientId, client: Pan115QrClient): string {
-  if (cloudClientId === "pan115") {
-    const item = PAN115_QR_CLIENTS.find((entry) => entry.id === client);
-    const label = (item?.label ?? "115 客户端").replace(/（[^）]+）/g, "");
-    return `打开 ${label} 扫描二维码，并在手机端确认登录。`;
+function firstManualType(
+  client: CloudClientSummary
+): ManualMode | null {
+  for (const type of ["cookie", "token", "sson"] as const) {
+    if (
+      client.credentialTypes.includes(type) &&
+      client.loginMethods.includes(type)
+    ) {
+      return type;
+    }
   }
-  if (cloudClientId === "quark") {
-    return "打开夸克 App 扫描二维码，并在手机端确认登录。";
-  }
-  return "打开 UC 网盘 App 扫描二维码，并在手机端确认登录。";
+  return null;
 }
 
-function cookieHint(cloudClientId: CloudClientId): string {
-  if (cloudClientId === "quark") {
-    return "在浏览器登录 pan.quark.cn，从开发者工具的网络请求中复制完整 Cookie。";
+function manualLoginLabel(type: ManualMode | null): string {
+  if (type === "cookie") {
+    return "Cookie";
   }
-  if (cloudClientId === "uc") {
-    return "在浏览器登录 drive.uc.cn，从开发者工具的网络请求中复制完整 Cookie。";
+  if (type === "sson") {
+    return "SSON";
   }
-  return "在浏览器登录对应网盘，从开发者工具的网络请求中复制完整 Cookie。";
+  if (type === "token") {
+    return "Token";
+  }
+  return "账号";
+}
+
+function manualPlaceholder(
+  client: CloudClientSummary,
+  type: ManualMode | null
+): string {
+  return (
+    (type ? client.credentialHints?.[type]?.placeholder : undefined) ??
+    `粘贴${client.name}${manualLoginLabel(type)}`
+  );
+}
+
+function manualHelp(
+  client: CloudClientSummary,
+  type: ManualMode | null
+): string {
+  return (
+    (type ? client.credentialHints?.[type]?.help : undefined) ??
+    `在浏览器登录${client.name}后复制${manualLoginLabel(type)}。`
+  );
+}
+
+function qrTip(client: CloudClientSummary, qrClientId: string): string {
+  const qrClient = client.qrClients.find((item) => item.id === qrClientId);
+  const label = (qrClient?.label ?? client.name).replace(/（[^）]+）/g, "");
+  return `打开 ${label} 扫描二维码，并在手机端确认登录。`;
 }

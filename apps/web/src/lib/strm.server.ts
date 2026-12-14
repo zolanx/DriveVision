@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   buildStrmPublicUrl,
   buildStrmRelativeSegments,
+  cloudClientLabel,
   constantTimeEqual,
   hmacValue,
   isCloudClientStrmAvailable,
@@ -11,6 +12,7 @@ import {
   type CloudClientId
 } from "@drivevision/core";
 import { query } from "./db.server";
+import { loadCloudClientDefinitions } from "./cloud-client-registry.server";
 import { getEncryptionKey } from "./env.server";
 import type { Logger } from "./logger.server";
 import type { AppSettings } from "./settings.server";
@@ -52,6 +54,7 @@ export async function generateStrmForCloudFiles(
     signal?: AbortSignal;
   }
 ): Promise<StrmGenerationSummary> {
+  await loadCloudClientDefinitions();
   const summary: StrmGenerationSummary = {
     generated: 0,
     failed: 0,
@@ -101,7 +104,7 @@ export async function generateStrmForCloudFiles(
       summary.unsupported += 1;
       await updateStrmFailure(
         row.id,
-        "当前网盘暂不支持 STRM 播放，请使用夸克或 UC 账号。"
+        `${cloudClientLabel(row.cloudClientId)}暂不支持 STRM 播放。`
       );
       continue;
     }

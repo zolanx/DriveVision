@@ -27,7 +27,7 @@ const accounts = [
 describe("drive order", () => {
   it("defaults to the natural client and account order", () => {
     const order = normalizeDriveOrder(null, accounts);
-    expect(order.cloudClientOrder.slice(0, 3)).toEqual(["quark", "pan115", "uc"]);
+    expect(order.cloudClientOrder.slice(0, 2)).toEqual(["quark", "pan115"]);
     expect(order.accountOrder).toEqual([11, 12, 21]);
     expect(groupAccountsByDriveOrder(accounts, order)).toEqual([
       { cloudClientId: "quark", accounts: [accounts[0], accounts[2]] },

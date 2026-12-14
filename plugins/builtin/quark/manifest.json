@@ -16,7 +16,7 @@
     "dataView": "ui/data.html"
   },
   "permissions": {
-    "network": [],
+    "network": ["https://*.quark.cn"],
     "storage": "none",
     "secrets": false,
     "scheduler": false,

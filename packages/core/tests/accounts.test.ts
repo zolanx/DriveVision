@@ -57,6 +57,7 @@ describe("target account assignment", () => {
       planAccountAssignments({
         accounts,
         targetAccountId: 1,
+        cloudClientId: "quark",
         units: [{ key: "e1", sizeBytes: 5 }]
       })
     ).toEqual([{ accountId: 1, units: [{ key: "e1", sizeBytes: 5 }] }]);
@@ -67,6 +68,7 @@ describe("target account assignment", () => {
       planAccountAssignments({
         accounts,
         targetAccountId: 1,
+        cloudClientId: "quark",
         units: [{ key: "e1", sizeBytes: 20 }]
       })
     ).toThrow(/空间不足/);
@@ -98,6 +100,7 @@ describe("target account assignment", () => {
       planAccountAssignments({
         accounts,
         targetAccountId: null,
+        cloudClientId: "quark",
         units: [
           { key: "e1", sizeBytes: 10 },
           { key: "e2", sizeBytes: 10 }
@@ -123,6 +126,7 @@ describe("target account assignment", () => {
       planAccountAssignments({
         accounts: equalAccounts,
         targetAccountId: null,
+        cloudClientId: "quark",
         units: [{ key: "e1", sizeBytes: 5 }],
         accountOrder: [2, 1]
       })
@@ -134,6 +138,7 @@ describe("target account assignment", () => {
       planAccountAssignments({
         accounts,
         targetAccountId: 1,
+        cloudClientId: "quark",
         units: [{ key: "e1", sizeBytes: 5 }],
         accountOrder: [2, 1]
       })
@@ -148,6 +153,7 @@ describe("target account assignment", () => {
     const result = planAccountAssignments({
       accounts: splitAccounts,
       targetAccountId: null,
+      cloudClientId: "quark",
       units: [
         { key: "e1", sizeBytes: 60 },
         { key: "e2", sizeBytes: 40 }
@@ -172,6 +178,7 @@ describe("target account assignment", () => {
       planAccountAssignments({
         accounts: unknown,
         targetAccountId: null,
+        cloudClientId: "quark",
         units: [{ key: "e1", sizeBytes: 50 }]
       })
     ).toEqual([{ accountId: 2, units: [{ key: "e1", sizeBytes: 50 }] }]);
@@ -179,6 +186,7 @@ describe("target account assignment", () => {
       planAccountAssignments({
         accounts: [unknown[0]!],
         targetAccountId: null,
+        cloudClientId: "quark",
         units: [{ key: "e1", sizeBytes: 50 }]
       })
     ).toEqual([{ accountId: unknown[0]!.id, units: [{ key: "e1", sizeBytes: 50 }] }]);

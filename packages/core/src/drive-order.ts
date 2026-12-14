@@ -1,4 +1,4 @@
-import { CLOUD_CLIENT_IDS } from "./cloud-clients";
+import { isCloudClientId } from "./cloud-clients";
 import type { CloudClientId } from "./types";
 
 export interface DriveOrderAccount {
@@ -34,8 +34,7 @@ export function normalizeDriveOrder(
   );
   const cloudClientOrder = unique([
     ...requestedCloudClients,
-    ...naturalCloudClients,
-    ...CLOUD_CLIENT_IDS
+    ...naturalCloudClients
   ]);
   const accountRank = new Map(
     unique(requestedAccountIds).map((id, index) => [id, index])
@@ -98,9 +97,6 @@ export function orderSearchCloudClients(
     ...order.cloudClientOrder.filter((cloudClientId) =>
       available.has(cloudClientId)
     ),
-    ...CLOUD_CLIENT_IDS.filter((cloudClientId) =>
-      available.has(cloudClientId)
-    ),
     ...available
   ]);
 }
@@ -134,8 +130,4 @@ function numberArray(value: unknown): number[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isCloudClientId(value: string): value is CloudClientId {
-  return (CLOUD_CLIENT_IDS as readonly string[]).includes(value);
 }

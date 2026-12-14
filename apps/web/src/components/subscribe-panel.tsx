@@ -19,7 +19,6 @@ import {
   type MediaType,
   type CloudClientId
 } from "@drivevision/core";
-import { getCloudClientDefinition } from "@drivevision/core";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DriveOrderEditor } from "@/components/drive-order-editor";
 import { SelectMenu } from "@/components/select-menu";
@@ -56,6 +55,8 @@ export function SubscribePanel({
     cloudClientId: CloudClientId;
     displayName: string;
     clientName: string;
+    clientMark: string;
+    clientAccent: string;
     free: number | null;
   }>;
   activeSeasons: Array<{ seasonNumber: number; status: "active" | "completed" }>;
@@ -393,6 +394,7 @@ export function SubscribePanel({
         {customOrder ? (
           <DriveOrderEditor
             accounts={accounts}
+            clients={uniqueClients(accounts)}
             value={effectiveDriveOrder}
             onChange={(value) => {
               setDriveOrder(value);
@@ -601,9 +603,17 @@ function FeedbackToast({ feedback }: { feedback: Feedback }) {
 
 function driveOrderSummary(
   order: DriveOrder,
-  accounts: Array<{ id: number; cloudClientId: CloudClientId; displayName: string }>
+  accounts: Array<{
+    id: number;
+    cloudClientId: CloudClientId;
+    displayName: string;
+    clientName: string;
+  }>
 ): string {
   const accountMap = new Map(accounts.map((account) => [account.id, account]));
+  const clientNames = new Map(
+    accounts.map((account) => [account.cloudClientId, account.clientName])
+  );
   const groups = new Map<CloudClientId, string[]>();
   for (const accountId of order.accountOrder) {
     const account = accountMap.get(accountId);
@@ -619,10 +629,35 @@ function driveOrderSummary(
       .filter((cloudClientId) => groups.has(cloudClientId))
       .map(
         (cloudClientId) =>
-          `${getCloudClientDefinition(cloudClientId).name}（${groups
+          `${clientNames.get(cloudClientId) ?? cloudClientId}（${groups
             .get(cloudClientId)!
             .join("、")}）`
       )
       .join(" → ") || "尚未登录网盘账号"
   );
+}
+
+function uniqueClients(
+  accounts: Array<{
+    cloudClientId: CloudClientId;
+    clientName: string;
+    clientMark: string;
+    clientAccent: string;
+  }>
+) {
+  const clients = new Map<
+    CloudClientId,
+    { id: CloudClientId; name: string; mark: string; accent: string }
+  >();
+  for (const account of accounts) {
+    if (!clients.has(account.cloudClientId)) {
+      clients.set(account.cloudClientId, {
+        id: account.cloudClientId,
+        name: account.clientName,
+        mark: account.clientMark,
+        accent: account.clientAccent
+      });
+    }
+  }
+  return [...clients.values()];
 }

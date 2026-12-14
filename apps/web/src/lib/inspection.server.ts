@@ -9,7 +9,6 @@ import {
   buildStagingPath,
   candidateTitleMatches,
   computeEpisodeCoverage,
-  createCloudDriveClient,
   decryptSecret,
   detectSubtitleLanguage,
   encryptSecret,
@@ -48,10 +47,12 @@ import {
   type NormalizedSearchCandidate,
   type CloudAccountSnapshot,
   type CloudClientId,
-  type QuarkFile,
+  type CloudFile,
   type TransferUnit
 } from "@drivevision/core";
 import { getPool, query, queryOne, withTransaction } from "./db.server";
+import { createWebCloudDriveClient } from "./plugin-cloud-drive.server";
+import { loadCloudClientDefinitions } from "./cloud-client-registry.server";
 import {
   getEncryptionKey,
   getJyingClient,
@@ -391,6 +392,7 @@ export async function triggerInspection(
   trigger: "manual" | "scheduled",
   target?: InspectionTarget
 ): Promise<RunSummary> {
+  await loadCloudClientDefinitions();
   const summary = await withTransaction(async (client) => {
     await client.query("select pg_advisory_xact_lock($1)", [RUN_LOCK_KEY]);
     const existing = await client.query<{ id: number; status: string }>(
@@ -547,6 +549,7 @@ export async function cancelTask(
 }
 
 export async function runInspection(runId: number): Promise<void> {
+  await loadCloudClientDefinitions();
   const logger = createTaskLogger("inspection", runId);
   const lockClient = await getPool().connect();
   let locked = false;
@@ -3094,9 +3097,9 @@ async function listAllFilesStable(
   folderId: string,
   attempts = 10,
   intervalMs = 2_000
-): Promise<QuarkFile[]> {
+): Promise<CloudFile[]> {
   let files = await client.listAllFiles(folderId);
-  const signature = (items: QuarkFile[]) => {
+  const signature = (items: CloudFile[]) => {
     const nonFolders = items.filter((file) => !file.isDirectory);
     return `${nonFolders.length}:${nonFolders.reduce((sum, file) => sum + file.size, 0)}`;
   };
@@ -3124,7 +3127,7 @@ async function listAllFilesEventually(
   folderId: string,
   expected: MediaFile[],
   attempts = 10
-): Promise<QuarkFile[]> {
+): Promise<CloudFile[]> {
   let files = await client.listAllFiles(folderId);
   for (let attempt = 1; attempt < attempts; attempt += 1) {
     const matched = expected.every((item) =>
@@ -3725,11 +3728,11 @@ async function loadAccounts(): Promise<AccountRow[]> {
 }
 
 function createAccountClient(
-  account: Pick<AccountRow, "cloudClientId" | "credential_encrypted">
+  account: Pick<AccountRow, "id" | "cloudClientId">
 ): CloudDriveAdapter {
-  return createCloudDriveClient({
-    cloudClientId: account.cloudClientId,
-    cookie: decryptSecret(account.credential_encrypted, getEncryptionKey())
+  return createWebCloudDriveClient({
+    capabilityId: account.cloudClientId,
+    accountId: account.id
   });
 }
 
@@ -3758,6 +3761,7 @@ export interface ReconcileLibraryResult extends ReconcileLibraryCoreResult {
 export async function reconcileLibraryMedia(
   identity: MediaIdentity
 ): Promise<ReconcileLibraryResult> {
+  await loadCloudClientDefinitions();
   const media = await queryOne<LibraryMediaRow>(
     `select mi.id, mi.metadata_source, mi.external_id,
             mi.media_type, mi.title, mi.original_title, mi.year,
@@ -4278,7 +4282,7 @@ async function reconcileSeasonFiles(input: {
   const knownEpisodes = new Map(
     input.seasonEpisodes.map((episode) => [episode.episode_number, episode])
   );
-  const selected: Array<{ file: QuarkFile; episodeNumber: number }> = [];
+  const selected: Array<{ file: CloudFile; episodeNumber: number }> = [];
   if (input.subscription.media_type === "movie") {
     const largest = pickLargestVideo(videos.map((file) => toMediaFile(file)));
     const file = largest ? videos.find((item) => item.fid === largest.fid) : null;
@@ -4491,7 +4495,7 @@ async function normalizeTargetDirectoryNames(input: {
     input.subscription.media_type === "movie"
       ? null
       : await loadKnownEpisodeNumbers(input.subscription);
-  const candidates: Array<{ video: QuarkFile; episodeNumber: number }> = [];
+  const candidates: Array<{ video: CloudFile; episodeNumber: number }> = [];
   if (input.subscription.media_type === "movie") {
     const largest = pickLargestVideo(videos.map((file) => toMediaFile(file)));
     const video = largest ? videos.find((file) => file.fid === largest.fid) : null;
@@ -4698,6 +4702,7 @@ export interface ReorganizeMediaFileResult extends ReorganizeLibraryResult {
 export async function reorganizeMediaFile(
   cloudFileId: number
 ): Promise<ReorganizeMediaFileResult> {
+  await loadCloudClientDefinitions();
   if (!Number.isInteger(cloudFileId) || cloudFileId <= 0) {
     throw new AppError("VALIDATION_ERROR", "媒体文件编号不合法。");
   }
@@ -4760,7 +4765,10 @@ export async function reorganizeMediaFile(
       remotePath: file.remote_path
     });
     const settings = await getSettings();
-    const client = createAccountClient(file);
+    const client = createAccountClient({
+      id: file.cloud_account_id,
+      cloudClientId: file.cloudClientId
+    });
     const subscription: SubscriptionRow = {
       id: 0,
       metadata_source: file.metadata_source,
@@ -4916,6 +4924,7 @@ export async function reorganizeMediaFile(
 export async function reorganizeLibraryMedia(
   identity: MediaIdentity
 ): Promise<ReorganizeLibraryResult> {
+  await loadCloudClientDefinitions();
   if (identity.mediaType !== "tv") {
     throw new AppError("VALIDATION_ERROR", "仅剧集支持重新整理。");
   }
@@ -5514,7 +5523,7 @@ function toAgentCandidateView(candidate: CandidateRow): AgentCandidateView {
 function desiredVideoFileName(input: {
   settings: AppSettings;
   subscription: SubscriptionRow;
-  file: QuarkFile;
+  file: CloudFile;
   episodeNumber: number;
   isMovie: boolean;
 }): string | null {
@@ -5618,7 +5627,7 @@ async function cleanupOrphanStaging(settings: AppSettings): Promise<void> {
 
 async function cleanupOrphanStagingFolder(input: {
   client: CloudDriveAdapter;
-  folder: QuarkFile;
+  folder: CloudFile;
   folderPath: string;
   activePaths: string[];
   retentionMs: number;
@@ -5675,7 +5684,10 @@ async function cleanupTaskStaging(
   for (const group of byAccount.values()) {
     try {
       await withAccountLock(group.row.cloud_account_id, async () => {
-        const client = createAccountClient(group.row);
+        const client = createAccountClient({
+          id: group.row.cloud_account_id,
+          cloudClientId: group.row.cloudClientId
+        });
         for (const stagingPath of group.paths) {
           await discardStagingPath(client, stagingPath, libraryRoot);
         }

@@ -1,31 +1,39 @@
 import "server-only";
 import {
   AppError,
-  CLOUD_CLIENT_DEFINITIONS,
-  CLOUD_CLIENT_IDS,
-  createCloudDriveClient,
-  decryptSecret,
-  encryptSecret,
-  getCloudClientDefinition,
-  hashValue,
-  isAppError,
-  isCloudClientAvailable,
-  isCloudClientId,
   cloudClientCredentialLabel,
   cloudClientLabel,
+  decryptSecret,
+  getCloudClientDefinition,
+  isAppError,
+  isCloudClientId,
+  type CloudClientCredentialType,
+  type CloudClientDefinition,
   type CloudClientId,
+  type CloudClientLoginMethod,
   type CredentialType
 } from "@drivevision/core";
 import { getEncryptionKey } from "./env.server";
 import { query, queryOne } from "./db.server";
 import { emitNotification } from "./notifications.server";
+import { loadCloudClientDefinitions } from "./cloud-client-registry.server";
+import {
+  createWebCloudDriveClient,
+  pluginCloudLoginVerify
+} from "./plugin-cloud-drive.server";
 
 export type CloudAccountStatus = "connected" | "expired" | "disabled";
-export type CloudAccountEffectiveStatus = "connected" | "unavailable" | "expired";
+export type CloudAccountEffectiveStatus =
+  | "connected"
+  | "unavailable"
+  | "expired";
 
 export interface CloudAccountSummary {
   id: number;
   cloudClientId: CloudClientId;
+  cloudClientName: string;
+  cloudClientMark: string;
+  cloudClientAccent: string;
   clientEnabled: boolean;
   clientAvailable: boolean;
   credentialType: CredentialType;
@@ -51,6 +59,13 @@ export interface CloudClientSummary {
   accountCount: number;
   connectedAccountCount: number;
   expiredAccountCount: number;
+  loginMethods: CloudClientLoginMethod[];
+  credentialTypes: CloudClientCredentialType[];
+  shareHosts: string[];
+  shareUrlPatterns: string[];
+  qrClients: Array<{ id: string; label: string; help?: string }>;
+  credentialHints: CloudClientDefinition["credentialHints"];
+  capabilities: CloudClientDefinition["capabilities"];
 }
 
 interface CloudAccountRow {
@@ -78,6 +93,10 @@ interface CloudAccountCredentialRow {
 }
 
 export async function listCloudClients(): Promise<CloudClientSummary[]> {
+  const definitions = await loadCloudClientDefinitions();
+  if (definitions.length === 0) {
+    return [];
+  }
   const [installations, counts] = await Promise.all([
     query<{ capability_id: string; enabled: boolean }>(
       `select capability.capability_id, installation.enabled
@@ -105,20 +124,30 @@ export async function listCloudClients(): Promise<CloudClientSummary[]> {
   const enabledById = new Map(
     installations.rows.map((row) => [row.capability_id, row.enabled])
   );
-  const countsById = new Map(counts.rows.map((row) => [row.cloud_client_id, row]));
-  return CLOUD_CLIENT_IDS.map((id) => {
-    const definition = getCloudClientDefinition(id);
-    const row = countsById.get(id);
+  const countsById = new Map(
+    counts.rows.map((row) => [row.cloud_client_id, row])
+  );
+  return definitions.map((definition) => {
+    const row = countsById.get(definition.id);
     return {
-      id,
+      id: definition.id,
       name: definition.name,
       mark: definition.mark,
       accent: definition.accent,
       available: definition.available,
-      enabled: enabledById.get(id) ?? false,
+      enabled: enabledById.get(definition.id) ?? false,
       accountCount: row?.account_count ?? 0,
       connectedAccountCount: row?.connected_count ?? 0,
-      expiredAccountCount: row?.expired_count ?? 0
+      expiredAccountCount: row?.expired_count ?? 0,
+      loginMethods: [...definition.loginMethods],
+      credentialTypes: [...definition.credentialTypes],
+      shareHosts: [...definition.shareHosts],
+      shareUrlPatterns: [...(definition.shareUrlPatterns ?? [])],
+      qrClients: (definition.qrClients ?? []).map((client) => ({
+        ...client
+      })),
+      credentialHints: definition.credentialHints,
+      capabilities: definition.capabilities
     };
   });
 }
@@ -130,7 +159,11 @@ export async function setCloudClientEnabled(
   if (!isCloudClientId(cloudClientId)) {
     throw new AppError("VALIDATION_ERROR", "不支持的网盘客户端。");
   }
-  const definition = getCloudClientDefinition(cloudClientId);
+  const definitions = await loadCloudClientDefinitions();
+  const definition = definitions.find((item) => item.id === cloudClientId);
+  if (!definition) {
+    throw new AppError("CLOUD_CLIENT_NOT_SUPPORTED", "网盘客户端不存在。");
+  }
   if (enabled && !definition.available) {
     throw new AppError(
       "CLOUD_CLIENT_NOT_SUPPORTED",
@@ -186,6 +219,7 @@ export async function assertCloudClientEnabled(
   cloudClientId: CloudClientId
 ): Promise<void> {
   if (!(await isCloudClientEnabled(cloudClientId))) {
+    await loadCloudClientDefinitions();
     throw new AppError(
       "CLOUD_CLIENT_DISABLED",
       `${cloudClientLabel(cloudClientId)}客户端已禁用，请先在客户端管理中启用。`
@@ -193,7 +227,12 @@ export async function assertCloudClientEnabled(
   }
 }
 
+function definitionFor(cloudClientId: CloudClientId): CloudClientDefinition {
+  return getCloudClientDefinition(cloudClientId);
+}
+
 export async function listCloudAccounts(): Promise<CloudAccountSummary[]> {
+  await loadCloudClientDefinitions();
   const result = await query<CloudAccountRow>(
     `select ca.id, ca.cloud_client_id, ca.credential_type, ca.display_name,
             ca.external_account_id, ca.status,
@@ -222,17 +261,20 @@ export async function listCloudAccounts(): Promise<CloudAccountSummary[]> {
      order by ca.created_at, ca.id`
   );
   return result.rows.map((row) => {
-    const clientAvailable = isCloudClientAvailable(row.cloud_client_id);
+    const definition = definitionFor(row.cloud_client_id);
     return {
       id: row.id,
       cloudClientId: row.cloud_client_id,
+      cloudClientName: definition.name,
+      cloudClientMark: definition.mark,
+      cloudClientAccent: definition.accent,
       clientEnabled: row.client_enabled,
-      clientAvailable,
+      clientAvailable: definition.available,
       credentialType: row.credential_type,
       displayName: row.display_name,
       maskedAccountId: maskAccountId(row.external_account_id),
       status: row.status,
-      effectiveStatus: effectiveStatus(row, clientAvailable),
+      effectiveStatus: effectiveStatus(row, definition.available),
       quotaTotal: row.quota_total,
       quotaUsed: row.quota_used,
       lastCheckedAt: row.last_checked_at
@@ -254,7 +296,13 @@ export async function saveCloudAccount(input: {
   if (!isCloudClientId(input.cloudClientId)) {
     throw new AppError("VALIDATION_ERROR", "不支持的网盘客户端。");
   }
-  const definition = getCloudClientDefinition(input.cloudClientId);
+  const definitions = await loadCloudClientDefinitions();
+  const definition = definitions.find(
+    (item) => item.id === input.cloudClientId
+  );
+  if (!definition) {
+    throw new AppError("CLOUD_CLIENT_NOT_SUPPORTED", "网盘客户端不存在。");
+  }
   if (!definition.available) {
     throw new AppError(
       "CLOUD_CLIENT_NOT_SUPPORTED",
@@ -262,98 +310,62 @@ export async function saveCloudAccount(input: {
     );
   }
   await assertCloudClientEnabled(input.cloudClientId);
-  const credentialType = input.credentialType ?? definition.credentialTypes[0];
-  if (!credentialType || !definition.credentialTypes.includes(credentialType)) {
-    throw new AppError("VALIDATION_ERROR", "该网盘客户端不支持这种登录方式。");
+  const credentialType =
+    input.credentialType ?? definition.credentialTypes[0];
+  if (
+    !credentialType ||
+    !definition.credentialTypes.includes(credentialType)
+  ) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "该网盘客户端不支持这种登录方式。"
+    );
   }
-  const credential = input.credential.trim();
+  const credential = normalizeSubmittedCredential(
+    input.credential.trim(),
+    credentialType
+  );
   const minimumLength = credentialType === "cookie" ? 20 : 8;
   if (credential.length < minimumLength) {
     throw new AppError(
       "VALIDATION_ERROR",
-      `${cloudClientCredentialLabel(credentialType)}不完整，请重新粘贴。`
+      `${cloudClientCredentialLabel(
+        credentialType,
+        definition
+      )}不完整，请重新粘贴。`
     );
   }
-
-  const client = createCloudDriveClient({
-    cloudClientId: input.cloudClientId,
-    cookie: credential
-  });
+  let accountId: number;
   try {
-    await client.listFiles("0", 1);
+    const result = await pluginCloudLoginVerify({
+      capabilityId: input.cloudClientId,
+      credential,
+      credentialType,
+      displayName: input.displayName?.trim() || null
+    });
+    accountId = result.accountId;
   } catch (error) {
     if (isAppError(error) && error.code === "CLOUD_CLIENT_AUTH_EXPIRED") {
       throw error;
     }
-    throw new AppError("CLOUD_CLIENT_AUTH_EXPIRED", "登录信息已失效，请重新获取。", {
-      cause: error
-    });
-  }
-  let quota: Awaited<ReturnType<typeof client.getQuota>> | null = null;
-  try {
-    quota = await client.getQuota();
-  } catch {
-    quota = null;
-  }
-
-  const requestedName = input.displayName?.trim() || null;
-  const fallbackName = defaultAccountName(definition.name);
-  const externalAccountId =
-    quota?.externalAccountId ?? `credential:${hashValue(credential)}`;
-  const encrypted = encryptSecret(credential, getEncryptionKey());
-  const existing = await queryOne<{ id: number }>(
-    `select id from cloud_account
-     where cloud_client_id = $1 and external_account_id = $2
-     order by updated_at desc
-     limit 1`,
-    [input.cloudClientId, externalAccountId]
-  );
-  let accountId: number;
-  if (existing) {
-    await query(
-      `update cloud_account set
-         display_name = coalesce($2, display_name),
-         credential_type = $3,
-         credential_encrypted = $4,
-         status = 'connected',
-         quota_total = coalesce($5, quota_total),
-         quota_used = coalesce($6, quota_used),
-         last_checked_at = now(),
-         updated_at = now()
-       where id = $1`,
-      [
-        existing.id,
-        requestedName,
-        credentialType,
-        encrypted,
-        quota?.total ?? null,
-        quota?.used ?? null
-      ]
+    throw new AppError(
+      "CLOUD_CLIENT_AUTH_EXPIRED",
+      "登录信息已失效，请重新获取。",
+      { cause: error }
     );
-    accountId = existing.id;
-  } else {
-    const inserted = await queryOne<{ id: number }>(
-      `insert into cloud_account (
-         cloud_client_id, external_account_id, display_name, credential_type,
-         credential_encrypted, status, quota_total, quota_used, last_checked_at
-       ) values ($1, $2, $3, $4, $5, 'connected', $6, $7, now())
-       returning id`,
-      [
-        input.cloudClientId,
-        externalAccountId,
-        requestedName ?? quota?.displayName ?? fallbackName,
-        credentialType,
-        encrypted,
-        quota?.total ?? null,
-        quota?.used ?? null
-      ]
-    );
-    if (!inserted) {
-      throw new AppError("INTERNAL_ERROR", "网盘账号保存失败。");
-    }
-    accountId = inserted.id;
   }
   return requireCloudAccount(accountId, "网盘账号保存后无法读取。");
+}
+
+function normalizeSubmittedCredential(
+  credential: string,
+  credentialType: CredentialType
+): string {
+  if (credentialType !== "sson" || credential.startsWith("{")) {
+    return credential;
+  }
+  const match = /(?:^|;\s*)SSON=([^;]+)/i.exec(credential);
+  return match?.[1]?.trim() || credential.replace(/^["']|["']$/g, "");
 }
 
 export async function refreshCloudAccount(
@@ -367,7 +379,8 @@ export async function refreshCloudAccount(
   if (!row) {
     throw new AppError("VALIDATION_ERROR", "网盘账号不存在。");
   }
-  const definition = getCloudClientDefinition(row.cloud_client_id);
+  await loadCloudClientDefinitions();
+  const definition = definitionFor(row.cloud_client_id);
   if (!definition.available) {
     throw new AppError(
       "CLOUD_CLIENT_NOT_SUPPORTED",
@@ -376,10 +389,9 @@ export async function refreshCloudAccount(
   }
   await assertCloudClientEnabled(row.cloud_client_id);
   try {
-    const credential = decryptSecret(row.credential_encrypted, getEncryptionKey());
-    const client = createCloudDriveClient({
-      cloudClientId: row.cloud_client_id,
-      cookie: credential
+    const client = createWebCloudDriveClient({
+      capabilityId: row.cloud_client_id,
+      accountId
     });
     await client.listFiles("0", 1);
     let quota = null;
@@ -421,10 +433,13 @@ export async function markCloudAccountExpired(accountId: number): Promise<void> 
   if (!account) {
     return;
   }
+  await loadCloudClientDefinitions();
   await emitNotification({
     code: "account.auth_expired",
     title: "网盘账号登录失效",
-    body: `${cloudClientLabel(account.cloud_client_id)}账号「${account.display_name}」登录已失效，相关巡检会跳过该账号。请重新登录。`,
+    body: `${cloudClientLabel(
+      account.cloud_client_id
+    )}账号「${account.display_name}」登录已失效，相关巡检会跳过该账号。请重新登录。`,
     linkPath: "/accounts",
     metadata: {
       accountId: account.id,
@@ -495,9 +510,11 @@ export async function removeCloudAccount(accountId: number): Promise<{
     throw new AppError("VALIDATION_ERROR", "网盘账号不存在。");
   }
   if (references.subscriptions > 0) {
-    throw new AppError("ACCOUNT_IN_USE", "该账号仍被活跃订阅引用，请先修改订阅目标账号。", {
-      details: { subscriptions: references.subscriptions }
-    });
+    throw new AppError(
+      "ACCOUNT_IN_USE",
+      "该账号仍被活跃订阅引用，请先修改订阅目标账号。",
+      { details: { subscriptions: references.subscriptions } }
+    );
   }
   if (references.files > 0) {
     await query(
@@ -556,16 +573,6 @@ function effectiveStatus(
     return "connected";
   }
   return "unavailable";
-}
-
-function defaultAccountName(cloudClientName: string): string {
-  return `${cloudClientName}账号 ${new Date().toLocaleString("zh-CN", {
-    hour12: false,
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit"
-  })}`;
 }
 
 export function maskAccountId(value: string | null | undefined): string | null {

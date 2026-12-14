@@ -7,10 +7,6 @@ import {
   Power,
   QrCode
 } from "lucide-react";
-import {
-  getCloudClientDefinition,
-  type CloudClientId
-} from "@drivevision/core";
 import type { CloudClientSummary } from "@/lib/cloud-accounts.server";
 
 export function CloudClientCard({
@@ -28,7 +24,7 @@ export function CloudClientCard({
   onOpen: () => void;
   onToggle: () => void;
 }) {
-  const methods = loginMethods(client.id);
+  const methods = loginMethods(client.loginMethods);
   const canOpen = openAllowed ?? (client.enabled && client.available);
   return (
     <article
@@ -57,7 +53,7 @@ export function CloudClientCard({
           <span className="account-method" key={method}>
             {method === "扫码" ? (
               <QrCode size={10} />
-            ) : method === "Token" ? (
+            ) : method === "Token" || method === "SSON" ? (
               <KeyRound size={10} />
             ) : (
               <Cookie size={10} />
@@ -102,20 +98,21 @@ export function CloudClientCard({
 }
 
 function loginMethods(
-  cloudClientId: CloudClientId
-): Array<"扫码" | "Cookie" | "Token"> {
-  return getCloudClientDefinition(cloudClientId).loginMethods.flatMap(
-    (method) => {
-      if (method === "qr") {
-        return ["扫码"];
-      }
-      if (method === "cookie") {
-        return ["Cookie"];
-      }
-      if (method === "token" || method === "sson") {
-        return ["Token"];
-      }
-      return [];
+  methods: CloudClientSummary["loginMethods"]
+): Array<"扫码" | "Cookie" | "Token" | "SSON"> {
+  return methods.flatMap((method) => {
+    if (method === "qr") {
+      return ["扫码"];
     }
-  );
+    if (method === "cookie") {
+      return ["Cookie"];
+    }
+    if (method === "sson") {
+      return ["SSON"];
+    }
+    if (method === "token") {
+      return ["Token"];
+    }
+    return [];
+  });
 }

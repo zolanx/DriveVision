@@ -16,6 +16,9 @@ const EXPECTED = [
   { id: "pan115", activation: "toggle", defaultEnabled: true },
   { id: "quark", activation: "toggle", defaultEnabled: true },
   { id: "uc", activation: "toggle", defaultEnabled: true },
+  { id: "guangya", activation: "toggle", defaultEnabled: true },
+  { id: "tianyi", activation: "toggle", defaultEnabled: true },
+  { id: "pan123", activation: "toggle", defaultEnabled: true },
   { id: "douban-wish", activation: "toggle", defaultEnabled: false },
   { id: "tmdb", activation: "required", defaultEnabled: true },
   { id: "douban", activation: "always-on", defaultEnabled: true },
@@ -23,7 +26,7 @@ const EXPECTED = [
 ] as const;
 
 describe("built-in plugin packages", () => {
-  it("contains exactly the seven completed plugins with manifest v2", () => {
+  it("contains exactly the ten completed plugins with manifest v2", () => {
     for (const expected of EXPECTED) {
       const directory = join(builtinRoot, expected.id);
       const raw = JSON.parse(

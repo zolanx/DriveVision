@@ -4,9 +4,9 @@ import {
   groupAccountsByDriveOrder,
   normalizeDriveOrder,
   orderAccountsByDriveOrder,
-  getCloudClientDefinition,
   type DriveOrder,
-  type DriveOrderAccount
+  type DriveOrderAccount,
+  type CloudClientId
 } from "@drivevision/core";
 import {
   ChevronDown,
@@ -16,18 +16,26 @@ import {
 
 export function DriveOrderEditor({
   accounts,
+  clients = [],
   value,
   onChange,
   disabled = false,
   compact = false
 }: {
   accounts: DriveOrderAccount[];
+  clients?: Array<{
+    id: CloudClientId;
+    name: string;
+    mark: string;
+    accent: string;
+  }>;
   value: DriveOrder;
   onChange: (value: DriveOrder) => void;
   disabled?: boolean;
   compact?: boolean;
 }) {
   const groups = groupAccountsByDriveOrder(accounts, value);
+  const clientsById = new Map(clients.map((client) => [client.id, client]));
   if (groups.length === 0) {
     return (
       <div className="drive-order-empty">
@@ -78,7 +86,9 @@ export function DriveOrderEditor({
     <div className={`drive-order-editor${compact ? " is-compact" : ""}`}>
       <div className="drive-order-groups">
         {groups.map((group, groupIndex) => {
-          const definition = getCloudClientDefinition(group.cloudClientId);
+          const definition =
+            clientsById.get(group.cloudClientId) ??
+            fallbackClient(group.cloudClientId);
           return (
             <article className="drive-order-group" key={group.cloudClientId}>
               <header className="drive-order-group-head">
@@ -157,4 +167,13 @@ export function DriveOrderEditor({
       </div>
     </div>
   );
+}
+
+function fallbackClient(cloudClientId: CloudClientId) {
+  return {
+    id: cloudClientId,
+    name: cloudClientId,
+    mark: cloudClientId.slice(0, 2).toUpperCase(),
+    accent: "#64748b"
+  };
 }

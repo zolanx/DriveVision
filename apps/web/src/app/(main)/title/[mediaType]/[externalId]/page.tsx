@@ -6,7 +6,6 @@ import {
   orderAccountsByDriveOrder,
   parseCustomDirectoryRules,
   resolveCustomDirectory,
-  getCloudClientDefinition,
   type MetadataMediaDetail,
   type MediaType,
   type CloudClientId
@@ -15,6 +14,7 @@ import { getSettings } from "@/lib/settings.server";
 import { query } from "@/lib/db.server";
 import { normalizeStoredDriveOrder, readGlobalDriveOrder } from "@/lib/drive-order.server";
 import { getCachedMetadataDetail } from "@/lib/metadata-cache.server";
+import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
 import {
   createMetadataRuntime,
   metadataImageUrl,
@@ -64,6 +64,10 @@ export default async function TitlePage({
     const runtime = createMetadataRuntime(settings, identity.source);
     const canSubscribe =
       mediaType === "movie" || runtime.manifest.capabilities.season;
+    const cloudClients = await loadCloudClientDefinitions();
+    const cloudClientsById = new Map(
+      cloudClients.map((client) => [client.id, client])
+    );
     const [detail, accountsResult, subscriptionsResult] = await Promise.all([
       loadTitleDetail(runtime, settings, mediaType, identity.externalId),
       query<{
@@ -112,7 +116,14 @@ export default async function TitlePage({
         id: account.id,
         cloudClientId: account.cloudClientId,
         displayName: account.displayName,
-        clientName: getCloudClientDefinition(account.cloudClientId).name,
+        clientName:
+          cloudClientsById.get(account.cloudClientId)?.name ??
+          account.cloudClientId,
+        clientMark:
+          cloudClientsById.get(account.cloudClientId)?.mark ??
+          account.cloudClientId.slice(0, 2).toUpperCase(),
+        clientAccent:
+          cloudClientsById.get(account.cloudClientId)?.accent ?? "#64748b",
         free:
           source &&
           source.quota_total !== null &&

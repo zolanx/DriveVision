@@ -1,11 +1,5 @@
 export type MediaType = "movie" | "tv";
-export type CloudClientId =
-  | "pan115"
-  | "quark"
-  | "uc"
-  | "guangya"
-  | "tianyi"
-  | "pan123";
+export type CloudClientId = string;
 export type CredentialType = "cookie" | "token" | "sson";
 export type SubscriptionStatus = "active" | "completed" | "cancelled";
 export type SubscriptionCompletionMode = "automatic" | "manual";

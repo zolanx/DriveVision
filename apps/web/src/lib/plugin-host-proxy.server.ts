@@ -1,5 +1,5 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import {
@@ -53,14 +53,6 @@ const MAX_LOGIN_SESSIONS = 100;
 const MAX_LOGIN_COOKIES = 100;
 const MAX_LOGIN_COOKIE_BYTES = 64 * 1024;
 const HOST_ERROR_CODE = -32000;
-const ALLOWED_REQUEST_HEADERS = new Set([
-  "accept",
-  "accept-language",
-  "content-type",
-  "origin",
-  "referer",
-  "user-agent"
-]);
 const FORBIDDEN_REQUEST_HEADERS = new Set([
   "authorization",
   "connection",
@@ -76,14 +68,68 @@ const FORBIDDEN_REQUEST_HEADERS = new Set([
   "upgrade"
 ]);
 
+const credentialFieldSchema = z
+  .object({
+    field: z.string().trim().min(1).max(128).optional(),
+    fallbackToRaw: z.boolean().optional()
+  })
+  .strict();
+
 const cloudAuthSchema = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("cookie") }).strict(),
-  z.object({ mode: z.literal("bearer") }).strict(),
+  z
+    .object({
+      mode: z.literal("cookie"),
+      name: z.string().trim().min(1).max(128).optional(),
+      field: z.string().trim().min(1).max(128).optional(),
+      fallbackToRaw: z.boolean().optional()
+    })
+    .strict(),
+  z
+    .object({
+      mode: z.literal("bearer"),
+      field: z.string().trim().min(1).max(128).optional(),
+      fallbackToRaw: z.boolean().optional()
+    })
+    .strict(),
   z
     .object({
       mode: z.literal("header"),
       header: z.string().trim().min(1).max(128),
-      prefix: z.string().max(200).optional()
+      prefix: z.string().max(200).optional(),
+      field: z.string().trim().min(1).max(128).optional(),
+      fallbackToRaw: z.boolean().optional()
+    })
+    .strict(),
+  z
+    .object({
+      mode: z.literal("custom"),
+      bearer: credentialFieldSchema.optional(),
+      headers: z
+        .record(
+          z.string().trim().min(1).max(128),
+          credentialFieldSchema.extend({
+            prefix: z.string().max(200).optional()
+          })
+        )
+        .optional(),
+      cookies: z
+        .record(
+          z.string().trim().min(1).max(128),
+          credentialFieldSchema
+        )
+        .optional(),
+      query: z
+        .record(
+          z.string().trim().min(1).max(128),
+          z.string().trim().min(1).max(128)
+        )
+        .optional(),
+      body: z
+        .record(
+          z.string().trim().min(1).max(128),
+          credentialFieldSchema
+        )
+        .optional()
     })
     .strict()
 ]);
@@ -116,6 +162,26 @@ const cloudAccountRequestSchema = z
   })
   .strict();
 
+const cloudCredentialUpdateSchema = z
+  .object({
+    accountId: z.number().int().positive(),
+    credentialType: z.enum(["cookie", "token", "sson"]).optional(),
+    credential: z.string().max(MAX_LOGIN_COOKIE_BYTES).optional(),
+    fields: z
+      .record(
+        z.string().trim().min(1).max(128),
+        z.union([z.string().max(64 * 1024), z.number(), z.boolean(), z.null()])
+      )
+      .optional()
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.credential !== undefined ||
+      (value.fields && Object.keys(value.fields).length > 0),
+    "凭据更新必须提供 credential 或 fields。"
+  );
+
 const cloudAccountListSchema = z
   .object({
     status: z.enum(["connected", "expired", "disabled"]).optional()
@@ -141,6 +207,7 @@ const cloudLoginRequestSchema = z
       )
       .optional(),
     body: z.string().optional(),
+    auth: cloudAuthSchema.optional(),
     timeoutMs: z
       .number()
       .int()
@@ -160,7 +227,7 @@ const cloudLoginCompleteSchema = z
   .object({
     sessionId: z.string().uuid(),
     capabilityId: z.string().trim().min(1).max(128).optional(),
-    externalAccountId: z.string().trim().min(1).max(255),
+    externalAccountId: z.string().trim().min(1).max(255).optional(),
     displayName: z.string().trim().min(1).max(100).optional(),
     credential: z.string().max(MAX_LOGIN_COOKIE_BYTES).optional(),
     quotaTotal: z.number().int().nonnegative().nullable().optional(),
@@ -334,7 +401,7 @@ const auditRecordSchema = z
   })
   .strict();
 
-type CloudAuth = z.infer<typeof cloudAuthSchema>;
+export type CloudAuth = z.infer<typeof cloudAuthSchema>;
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 type HostnameResolver = (
   hostname: string
@@ -385,9 +452,17 @@ interface PluginLoginSession {
   pluginId: string;
   capabilityId: string;
   credentialType: CredentialType;
+  credential: string | null;
   cookies: Map<string, LoginCookie>;
   createdAt: number;
   expiresAt: number;
+}
+
+export interface PluginLoginSessionHandle {
+  sessionId: string;
+  capabilityId: string;
+  credentialType: CredentialType;
+  expiresAt: string;
 }
 
 declare global {
@@ -465,6 +540,9 @@ export async function handlePluginHostCall(
     case "cloudAccounts.request":
       assertCloudClientPermission(input.manifest);
       return requestPluginCloudAccount(input);
+    case "cloudAccounts.updateCredential":
+      assertCloudClientPermission(input.manifest);
+      return updatePluginCloudCredential(input);
     case "cloudAccounts.login.start":
       assertCloudClientPermission(input.manifest);
       return startPluginCloudLogin(input);
@@ -1048,12 +1126,20 @@ export async function requestPluginCloudAccount(
     const credential = decryptCloudCredential(account.credential_encrypted);
     const auth = params.auth ?? { mode: "cookie" as const };
     const headers = buildRequestHeaders(
+      url,
       params.headers,
       auth,
       account.credential_type,
       credential
     );
-    const body = params.body ?? undefined;
+    let body = params.body ?? undefined;
+    if (body && auth.mode === "custom" && auth.body) {
+      body = applyCredentialBodyAuth({
+        body,
+        auth,
+        credential
+      });
+    }
     if (body && Buffer.byteLength(body, "utf8") > MAX_REQUEST_BODY_BYTES) {
       throw new AppError("PLUGIN_INVALID_REQUEST", "插件请求体过大。");
     }
@@ -1080,12 +1166,6 @@ export async function requestPluginCloudAccount(
       );
     }
     status = response.status;
-    if (response.status >= 300 && response.status < 400) {
-      throw new AppError(
-        "PLUGIN_HTTP_BLOCKED",
-        "插件网络请求不允许重定向。"
-      );
-    }
     const setCookies = readSetCookieHeaders(response.headers);
     const responseBody = await readLimitedBody(response, maxBytes);
     if (
@@ -1137,6 +1217,94 @@ export async function requestPluginCloudAccount(
   }
 }
 
+async function updatePluginCloudCredential(
+  input: PluginHostContext & { params: unknown }
+): Promise<unknown> {
+  const params = parseParams(cloudCredentialUpdateSchema, input.params);
+  const capabilityIds = await activeCapabilityIds(
+    input.pluginId,
+    "cloud-client"
+  );
+  const account = await queryOne<CloudAccountRow>(
+    `select id, cloud_client_id, credential_type, display_name, status,
+            quota_total, quota_used, last_checked_at, credential_encrypted
+     from cloud_account
+     where id = $1 and cloud_client_id = any($2::text[])`,
+    [params.accountId, capabilityIds]
+  );
+  if (!account) {
+    throw new AppError("PLUGIN_UNAUTHORIZED", "网盘账号不属于当前插件。");
+  }
+  if (account.status !== "connected") {
+    throw new AppError(
+      "CLOUD_CLIENT_AUTH_EXPIRED",
+      "网盘账号需要重新登录。"
+    );
+  }
+  const credentialType = params.credentialType ?? account.credential_type;
+  if (credentialType !== account.credential_type) {
+    throw new AppError(
+      "PLUGIN_INVALID_REQUEST",
+      "插件不能通过凭据更新改变账号凭据类型。"
+    );
+  }
+  await assertCredentialTypeAllowed(
+    input.pluginId,
+    account.cloud_client_id,
+    credentialType
+  );
+  const current = decryptCloudCredential(account.credential_encrypted);
+  let next = params.credential?.trim() || current;
+  if (params.fields) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(current);
+    } catch (error) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "当前凭据不是可合并的 JSON 对象。",
+        { cause: error }
+      );
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "当前凭据不是可合并的 JSON 对象。"
+      );
+    }
+    const fields = { ...(parsed as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(params.fields)) {
+      if (value === null) {
+        delete fields[key];
+      } else {
+        fields[key] = value;
+      }
+    }
+    next = JSON.stringify(fields);
+  }
+  if (next.length < 8) {
+    throw new AppError("PLUGIN_INVALID_REQUEST", "新的网盘凭据不完整。");
+  }
+  await query(
+    `update cloud_account
+     set credential_encrypted = $2, credential_type = $3, updated_at = now()
+     where id = $1`,
+    [account.id, encryptSecret(next, getEncryptionKey()), credentialType]
+  );
+  await recordPluginAudit({
+    pluginId: input.pluginId,
+    action: "cloud_account.credential_update",
+    actor: "plugin",
+    detail: {
+      accountId: account.id,
+      capabilityId: account.cloud_client_id,
+      credentialType,
+      mode: params.fields ? "merge" : "replace"
+    }
+  });
+  return { updated: true };
+}
+
 async function startPluginCloudLogin(
   input: PluginHostContext & { params: unknown }
 ): Promise<unknown> {
@@ -1164,6 +1332,84 @@ async function startPluginCloudLogin(
       "插件未声明该登录凭据类型。"
     );
   }
+  const session = createLoginSession({
+    pluginId: input.pluginId,
+    capabilityId: capability.id,
+    credentialType
+  });
+  await recordPluginAudit({
+    pluginId: input.pluginId,
+    action: "cloud_account.login_start",
+    actor: "plugin",
+    detail: {
+      capabilityId: capability.id,
+      credentialType
+    }
+  });
+  return loginSessionHandle(session);
+}
+
+export async function beginPluginCloudLoginSession(input: {
+  pluginId: string;
+  capabilityId: string;
+  credentialType: CredentialType;
+  credential: string;
+}): Promise<PluginLoginSessionHandle> {
+  await assertPluginAvailableForLogin(input.pluginId);
+  const capabilityIds = await activeCapabilityIds(
+    input.pluginId,
+    "cloud-client"
+  );
+  if (!capabilityIds.includes(input.capabilityId)) {
+    throw new AppError(
+      "PLUGIN_INVALID_REQUEST",
+      "插件未注册该网盘客户端能力。"
+    );
+  }
+  const session = createLoginSession(input);
+  await recordPluginAudit({
+    pluginId: input.pluginId,
+    action: "cloud_account.login_session_start",
+    actor: "host",
+    detail: {
+      capabilityId: session.capabilityId,
+      credentialType: session.credentialType
+    }
+  });
+  return loginSessionHandle(session);
+}
+
+export function readPluginCloudLoginCredential(input: {
+  pluginId: string;
+  sessionId: string;
+}): string {
+  const session = requireLoginSession(input.sessionId, input.pluginId);
+  return loginCredential(session, undefined);
+}
+
+export async function finishPluginCloudLoginSession(input: {
+  pluginId: string;
+  sessionId: string;
+}): Promise<void> {
+  const session = requireLoginSession(input.sessionId, input.pluginId);
+  loginSessions().delete(session.id);
+  await recordPluginAudit({
+    pluginId: input.pluginId,
+    action: "cloud_account.login_session_finish",
+    actor: "host",
+    detail: {
+      capabilityId: session.capabilityId,
+      credentialType: session.credentialType
+    }
+  });
+}
+
+function createLoginSession(input: {
+  pluginId: string;
+  capabilityId: string;
+  credentialType: CredentialType;
+  credential?: string;
+}): PluginLoginSession {
   cleanupLoginSessions();
   while (loginSessions().size >= MAX_LOGIN_SESSIONS) {
     const oldest = [...loginSessions().values()].sort(
@@ -1178,26 +1424,24 @@ async function startPluginCloudLogin(
   const session: PluginLoginSession = {
     id: randomUUID(),
     pluginId: input.pluginId,
-    capabilityId: capability.id,
-    credentialType,
+    capabilityId: input.capabilityId,
+    credentialType: input.credentialType,
+    credential: input.credential?.trim() || null,
     cookies: new Map(),
     createdAt: now,
     expiresAt: now + LOGIN_SESSION_TTL_MS
   };
   loginSessions().set(session.id, session);
-  await recordPluginAudit({
-    pluginId: input.pluginId,
-    action: "cloud_account.login_start",
-    actor: "plugin",
-    detail: {
-      capabilityId: capability.id,
-      credentialType
-    }
-  });
+  return session;
+}
+
+function loginSessionHandle(
+  session: PluginLoginSession
+): PluginLoginSessionHandle {
   return {
     sessionId: session.id,
-    capabilityId: capability.id,
-    credentialType,
+    capabilityId: session.capabilityId,
+    credentialType: session.credentialType,
     expiresAt: new Date(session.expiresAt).toISOString()
   };
 }
@@ -1233,6 +1477,21 @@ async function loadCloudClientCapabilityOptions(
   return options;
 }
 
+async function assertCredentialTypeAllowed(
+  pluginId: string,
+  capabilityId: string,
+  credentialType: CredentialType
+): Promise<void> {
+  const options = await loadCloudClientCapabilityOptions(pluginId);
+  const option = options.find((item) => item.id === capabilityId);
+  if (!option || !option.credentialTypes.includes(credentialType)) {
+    throw new AppError(
+      "PLUGIN_INVALID_REQUEST",
+      "插件未声明该网盘客户端的凭据类型。"
+    );
+  }
+}
+
 async function requestPluginCloudLogin(
   input: PluginHostContext & { params: unknown }
 ): Promise<PluginHttpResponse> {
@@ -1241,7 +1500,7 @@ async function requestPluginCloudLogin(
     params.sessionId,
     input.pluginId
   );
-  const url = validateRequestUrl(
+  let url = validateRequestUrl(
     params.url,
     input.manifest.permissions.network
   );
@@ -1253,11 +1512,56 @@ async function requestPluginCloudLogin(
       input.dependencies?.resolveHostname
     );
     const headers = buildCallerHeaders(params.headers);
+    const auth = params.auth ?? defaultLoginAuth(session);
     const cookieHeader = loginCookieHeader(session, url);
-    if (cookieHeader) {
-      headers.set("cookie", cookieHeader);
+    if (auth.mode === "cookie") {
+      const mergedCookie = mergeCookieHeaders(
+        session.credential ?? "",
+        cookieHeader
+      );
+      if (mergedCookie) {
+        headers.set("cookie", mergedCookie);
+      }
+    } else {
+      if (cookieHeader) {
+        headers.set("cookie", cookieHeader);
+      }
+      const credential = session.credential?.trim() ?? "";
+      if (!credential && params.auth) {
+        throw new AppError(
+          "PLUGIN_INVALID_REQUEST",
+          "登录会话还没有可用凭据。"
+        );
+      }
+      if (credential) {
+        applyCredentialAuth({
+          url,
+          headers,
+          auth,
+          credential,
+          credentialType: session.credentialType
+        });
+      }
     }
-    const body = params.body ?? undefined;
+    let body = params.body ?? undefined;
+    if (
+      body &&
+      params.auth?.mode === "custom" &&
+      params.auth.body
+    ) {
+      const credential = session.credential?.trim() ?? "";
+      if (!credential) {
+        throw new AppError(
+          "PLUGIN_INVALID_REQUEST",
+          "登录会话还没有可用凭据。"
+        );
+      }
+      body = applyCredentialBodyAuth({
+        body,
+        auth: params.auth,
+        credential
+      });
+    }
     if (body && Buffer.byteLength(body, "utf8") > MAX_REQUEST_BODY_BYTES) {
       throw new AppError("PLUGIN_INVALID_REQUEST", "插件请求体过大。");
     }
@@ -1284,12 +1588,6 @@ async function requestPluginCloudLogin(
       );
     }
     status = response.status;
-    if (response.status >= 300 && response.status < 400) {
-      throw new AppError(
-        "PLUGIN_HTTP_BLOCKED",
-        "插件网络请求不允许重定向。"
-      );
-    }
     const setCookies = readSetCookieHeaders(response.headers);
     const responseBody = await readLimitedBody(response, maxBytes);
     if (setCookies.length > 0) {
@@ -1350,6 +1648,8 @@ async function completePluginCloudLogin(
     );
   }
   const credential = loginCredential(session, params.credential);
+  const externalAccountId =
+    params.externalAccountId ?? credentialFingerprint(credential);
   const requestedName = params.displayName?.trim() || null;
   const fallbackName = `${input.manifest.name}账号 ${new Date().toLocaleString(
     "zh-CN",
@@ -1367,7 +1667,7 @@ async function completePluginCloudLogin(
      where cloud_client_id = $1 and external_account_id = $2
      order by updated_at desc
      limit 1`,
-    [capabilityId, params.externalAccountId]
+    [capabilityId, externalAccountId]
   );
   let accountId: number;
   let displayName: string;
@@ -1413,7 +1713,7 @@ async function completePluginCloudLogin(
        returning id, display_name`,
       [
         capabilityId,
-        params.externalAccountId,
+        externalAccountId,
         requestedName ?? fallbackName,
         session.credentialType,
         encrypted,
@@ -1522,7 +1822,10 @@ function loginCredential(
 ): string {
   if (session.credentialType === "cookie") {
     const fromJar = serializeLoginCookies(session);
-    const credential = fromJar || providedCredential?.trim() || "";
+    const credential = mergeCookieHeaders(
+      session.credential ?? "",
+      fromJar || providedCredential?.trim() || ""
+    );
     if (credential.length < 20) {
       throw new AppError(
         "PLUGIN_INVALID_REQUEST",
@@ -1531,7 +1834,8 @@ function loginCredential(
     }
     return credential;
   }
-  const credential = providedCredential?.trim() ?? "";
+  const credential =
+    session.credential?.trim() || providedCredential?.trim() || "";
   if (credential.length < 8) {
     throw new AppError(
       "PLUGIN_INVALID_REQUEST",
@@ -1539,6 +1843,19 @@ function loginCredential(
     );
   }
   return credential;
+}
+
+function credentialFingerprint(credential: string): string {
+  return `credential:${createHash("sha256")
+    .update(credential)
+    .digest("hex")
+    .slice(0, 32)}`;
+}
+
+function defaultLoginAuth(session: PluginLoginSession): CloudAuth {
+  return session.credentialType === "cookie"
+    ? { mode: "cookie" }
+    : { mode: "bearer" };
 }
 
 function updateLoginCookieJar(
@@ -1822,39 +2139,178 @@ function decryptCloudCredential(encrypted: string): string {
 }
 
 function buildRequestHeaders(
+  url: URL,
   input: Record<string, string> | undefined,
   auth: CloudAuth,
   credentialType: CloudAccountRow["credential_type"],
   credential: string
 ): Headers {
   const headers = buildCallerHeaders(input);
+  applyCredentialAuth({
+    url,
+    headers,
+    auth,
+    credential,
+    credentialType
+  });
+  return headers;
+}
+
+export function applyCredentialAuth(input: {
+  url: URL;
+  headers: Headers;
+  auth: CloudAuth;
+  credential: string;
+  credentialType: CloudAccountRow["credential_type"];
+}): void {
+  const { auth, headers, credentialType, credential } = input;
   if (auth.mode === "cookie") {
-    if (credentialType !== "cookie") {
+    if (
+      credentialType !== "cookie" &&
+      !auth.field &&
+      !auth.fallbackToRaw
+    ) {
       throw new AppError(
         "PLUGIN_INVALID_REQUEST",
         "该网盘账号不是 Cookie 凭据。"
       );
     }
-    headers.set("cookie", credential);
-    return headers;
+    const value = credentialFieldValue(credential, auth);
+    headers.set("cookie", auth.name ? `${auth.name}=${value}` : value);
+    return;
   }
   if (auth.mode === "bearer") {
-    if (credentialType === "cookie") {
+    if (
+      credentialType === "cookie" &&
+      !auth.field &&
+      !auth.fallbackToRaw
+    ) {
       throw new AppError(
         "PLUGIN_INVALID_REQUEST",
         "该网盘账号不是 Token 凭据。"
       );
     }
-    headers.set("authorization", `Bearer ${credential}`);
-    return headers;
+    const value = credentialFieldValue(credential, auth);
+    headers.set("authorization", `Bearer ${value}`);
+    return;
   }
-  const header = auth.header.trim().toLowerCase();
-  if (!isHeaderToken(header) || FORBIDDEN_REQUEST_HEADERS.has(header)) {
-    throw new AppError("PLUGIN_INVALID_REQUEST", "插件认证请求头不合法。");
+  if (auth.mode === "header") {
+    const header = auth.header.trim().toLowerCase();
+    if (!isHeaderToken(header) || FORBIDDEN_REQUEST_HEADERS.has(header)) {
+      throw new AppError("PLUGIN_INVALID_REQUEST", "插件认证请求头不合法。");
+    }
+    const value = credentialFieldValue(credential, auth);
+    const prefix = auth.prefix?.trim();
+    headers.set(header, prefix ? `${prefix} ${value}` : value);
+    return;
   }
-  const prefix = auth.prefix?.trim();
-  headers.set(header, prefix ? `${prefix} ${credential}` : credential);
-  return headers;
+
+  const fields = parseCredentialFields(credential);
+  if (auth.bearer) {
+    headers.set(
+      "authorization",
+      `Bearer ${credentialFieldValue(credential, auth.bearer, fields)}`
+    );
+  }
+  for (const [name, spec] of Object.entries(auth.headers ?? {})) {
+    const header = name.trim().toLowerCase();
+    if (!isHeaderToken(header) || FORBIDDEN_REQUEST_HEADERS.has(header)) {
+      throw new AppError("PLUGIN_INVALID_REQUEST", "插件认证请求头不合法。");
+    }
+    const value = credentialFieldValue(credential, spec, fields);
+    const prefix = spec.prefix?.trim();
+    headers.set(header, prefix ? `${prefix} ${value}` : value);
+  }
+  for (const [name, spec] of Object.entries(auth.cookies ?? {})) {
+    const value = credentialFieldValue(credential, spec, fields);
+    appendCookie(headers, name, value);
+  }
+  for (const [name, field] of Object.entries(auth.query ?? {})) {
+    const value = credentialFieldValue(credential, { field }, fields);
+    input.url.searchParams.set(name, value);
+  }
+}
+
+function applyCredentialBodyAuth(input: {
+  body: string;
+  auth: Extract<CloudAuth, { mode: "custom" }>;
+  credential: string;
+}): string {
+  const specs = Object.entries(input.auth.body ?? {});
+  if (specs.length === 0) {
+    return input.body;
+  }
+  const fields = parseCredentialFields(input.credential);
+  const values = specs.map(([key, spec]) => [
+    key,
+    credentialFieldValue(input.credential, spec, fields)
+  ] as const);
+  const trimmed = input.body.trim();
+  if (trimmed.startsWith("{")) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (error) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "插件认证请求体不是合法 JSON。",
+        { cause: error }
+      );
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new AppError(
+        "PLUGIN_INVALID_REQUEST",
+        "插件认证请求体必须是 JSON 对象。"
+      );
+    }
+    const body = { ...(parsed as Record<string, unknown>) };
+    for (const [key, value] of values) {
+      body[key] = value;
+    }
+    return JSON.stringify(body);
+  }
+  const params = new URLSearchParams(input.body);
+  for (const [key, value] of values) {
+    params.set(key, value);
+  }
+  return params.toString();
+}
+
+function credentialFieldValue(
+  credential: string,
+  spec: { field?: string; fallbackToRaw?: boolean },
+  fields = parseCredentialFields(credential)
+): string {
+  if (!spec.field) {
+    return credential;
+  }
+  const value = fields[spec.field];
+  if (typeof value === "string" && value.trim()) {
+    return value.trim();
+  }
+  if (spec.fallbackToRaw) {
+    return credential;
+  }
+  throw new AppError(
+    "PLUGIN_INVALID_REQUEST",
+    `网盘凭据缺少字段 ${spec.field}。`
+  );
+}
+
+function parseCredentialFields(
+  credential: string
+): Record<string, unknown> {
+  if (!credential.trim().startsWith("{")) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(credential);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 function buildCallerHeaders(
@@ -1881,10 +2337,7 @@ function isAllowedRequestHeader(name: string): boolean {
   if (FORBIDDEN_REQUEST_HEADERS.has(name)) {
     return false;
   }
-  return (
-    ALLOWED_REQUEST_HEADERS.has(name) ||
-    (name.startsWith("x-") && !name.startsWith("x-forwarded-"))
-  );
+  return isHeaderToken(name) && !name.startsWith("x-forwarded-");
 }
 
 function isHeaderToken(value: string): boolean {
@@ -1936,6 +2389,38 @@ function mergeSetCookies(cookieHeader: string, setCookies: string[]): string {
   return [...cookies.entries()]
     .map(([name, value]) => `${name}=${value}`)
     .join("; ");
+}
+
+function mergeCookieHeaders(...values: string[]): string {
+  const cookies = new Map<string, string>();
+  for (const value of values) {
+    for (const part of value.split(";")) {
+      const pair = part.trim();
+      const separator = pair.indexOf("=");
+      if (separator <= 0) {
+        continue;
+      }
+      cookies.set(
+        pair.slice(0, separator).trim(),
+        pair.slice(separator + 1).trim()
+      );
+    }
+  }
+  return [...cookies.entries()]
+    .map(([name, value]) => `${name}=${value}`)
+    .join("; ");
+}
+
+function appendCookie(headers: Headers, name: string, value: string): void {
+  const normalized = name.trim();
+  if (!normalized || /[\r\n;]/.test(normalized) || /[\r\n]/.test(value)) {
+    throw new AppError("PLUGIN_INVALID_REQUEST", "Cookie 认证参数不合法。");
+  }
+  const current = headers.get("cookie");
+  const next = current
+    ? `${current}; ${normalized}=${value}`
+    : `${normalized}=${value}`;
+  headers.set("cookie", next);
 }
 
 function isDeletedCookie(attributes: string[]): boolean {

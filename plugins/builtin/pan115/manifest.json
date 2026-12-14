@@ -16,7 +16,11 @@
     "dataView": "ui/data.html"
   },
   "permissions": {
-    "network": [],
+    "network": [
+      "https://*.115.com",
+      "https://*.115cdn.com",
+      "https://*.anxia.com"
+    ],
     "storage": "none",
     "secrets": false,
     "scheduler": false,

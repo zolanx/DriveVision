@@ -3,7 +3,8 @@
 import {
   normalizeDriveOrder,
   type DriveOrder,
-  type DriveOrderAccount
+  type DriveOrderAccount,
+  type CloudClientId
 } from "@drivevision/core";
 import { LoaderCircle, Save } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -13,9 +14,16 @@ import { useToast } from "@/components/toast";
 
 export function DriveOrderSettings({
   accounts,
+  clients = [],
   initialOrder
 }: {
   accounts: DriveOrderAccount[];
+  clients?: Array<{
+    id: CloudClientId;
+    name: string;
+    mark: string;
+    accent: string;
+  }>;
   initialOrder: DriveOrder;
 }) {
   const router = useRouter();
@@ -64,6 +72,7 @@ export function DriveOrderSettings({
       <div className="drive-order-shell">
         <DriveOrderEditor
           accounts={accounts}
+          clients={clients}
           value={effectiveOrder}
           onChange={setOrder}
           disabled={pending}

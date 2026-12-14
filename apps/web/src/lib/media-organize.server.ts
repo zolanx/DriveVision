@@ -8,6 +8,7 @@ import {
   type CloudClientId
 } from "@drivevision/core";
 import { query, queryOne, withTransaction } from "./db.server";
+import { loadCloudClientDefinitions } from "./cloud-client-registry.server";
 import { createLogger } from "./logger.server";
 import { getSettings } from "./settings.server";
 import {
@@ -108,6 +109,7 @@ export async function listMediaOrganizationFiles(options: {
   page: number;
   pageSize: number;
 }): Promise<MediaOrganizationResult> {
+  await loadCloudClientDefinitions();
   const search = options.search.trim() || null;
   const pageSize = Math.max(1, Math.floor(options.pageSize));
   const summaryRow = await queryOne<MediaOrganizationSummaryRow>(
@@ -335,6 +337,7 @@ export async function deleteMediaOrganizationFile(
 export async function regenerateMediaFileStrm(
   cloudFileId: number
 ): Promise<StrmGenerationSummary> {
+  await loadCloudClientDefinitions();
   if (!Number.isInteger(cloudFileId) || cloudFileId <= 0) {
     throw new AppError("VALIDATION_ERROR", "媒体文件编号不合法。");
   }

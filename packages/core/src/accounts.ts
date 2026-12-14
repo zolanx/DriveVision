@@ -10,10 +10,10 @@ export function planAccountAssignments(input: {
   accounts: CloudAccountSnapshot[];
   targetAccountId: number | null;
   units: TransferUnit[];
-  cloudClientId?: CloudClientId;
+  cloudClientId: CloudClientId;
   accountOrder?: number[];
 }): AccountAssignment[] {
-  const cloudClientId = input.cloudClientId ?? "quark";
+  const cloudClientId = input.cloudClientId;
   if (input.units.length === 0) {
     return [];
   }

@@ -1,22 +1,25 @@
 import {
   constantTimeEqual,
-  createCloudDriveClient,
-  decryptSecret,
   hmacValue,
   isCloudClientStrmAvailable,
+  type CloudDriveAdapter,
   type CloudStreamSource,
   type CloudClientId
 } from "@drivevision/core";
 import { Pool } from "pg";
+import { loadCloudClientDefinitions } from "./cloud-client-registry.server";
+import { createWebCloudDriveClient } from "./plugin-cloud-drive.server";
+import { getCloudAccountCredential } from "./cloud-accounts.server";
+import { applyCredentialAuth } from "./plugin-host-proxy.server";
 
 type StrmPlaybackMode = "original" | "transcode";
 
 interface StrmStreamRow {
   id: number;
+  account_id: number;
   cloudClientId: CloudClientId;
   remote_file_id: string;
   remote_path: string;
-  credential_encrypted: string;
   state: "present" | "missing" | "deleted";
 }
 
@@ -28,10 +31,10 @@ interface CachedStreamEntry {
 
 interface StrmStreamRowQueryResult {
   id: string | number;
+  account_id: string | number;
   cloudClientId: CloudClientId;
   remote_file_id: string;
   remote_path: string;
-  credential_encrypted: string;
   state: "present" | "missing" | "deleted";
 }
 
@@ -303,8 +306,9 @@ async function resolveStreamEntry(
   playbackMode: StrmPlaybackMode
 ): Promise<CachedStreamEntry> {
   const query = await getPool().query<StrmStreamRowQueryResult>(
-    `select pf.id, pa.cloud_client_id as "cloudClientId", pf.remote_file_id, pf.remote_path,
-            pa.credential_encrypted, pf.state
+    `select pf.id, pa.id as account_id,
+            pa.cloud_client_id as "cloudClientId",
+            pf.remote_file_id, pf.remote_path, pf.state
      from cloud_file pf
      join cloud_account pa on pa.id = pf.cloud_account_id
      where pf.id = $1`,
@@ -316,23 +320,26 @@ async function resolveStreamEntry(
   }
   const file: StrmStreamRow = {
     ...row,
-    id: Number(row.id)
+    id: Number(row.id),
+    account_id: Number(row.account_id)
   };
+  await loadCloudClientDefinitions();
   if (!isCloudClientStrmAvailable(file.cloudClientId)) {
     throw new StrmPlaybackError(422, "当前网盘暂不支持 STRM 播放。");
   }
 
-  const client = createCloudDriveClient({
-    cloudClientId: file.cloudClientId,
-    cookie: decryptSecret(
-      file.credential_encrypted,
-      getCredentialEncryptionKey()
-    )
+  const client = createWebCloudDriveClient({
+    capabilityId: file.cloudClientId,
+    accountId: file.account_id
   });
   const source = await resolveStreamSource(client, file, playbackMode);
+  const authenticatedSource = await applyStreamAuth(
+    source,
+    file.account_id
+  );
   const entry: CachedStreamEntry = {
     file,
-    source,
+    source: authenticatedSource,
     expiresAt: Date.now() + SOURCE_CACHE_TTL_MS
   };
   storeCacheEntry(cacheKey(cloudFileId, playbackMode), entry);
@@ -352,7 +359,7 @@ function storeCacheEntry(key: string, entry: CachedStreamEntry): void {
 }
 
 async function resolveStreamSource(
-  client: ReturnType<typeof createCloudDriveClient>,
+  client: CloudDriveAdapter,
   file: StrmStreamRow,
   playbackMode: StrmPlaybackMode
 ): Promise<CloudStreamSource> {
@@ -372,6 +379,31 @@ async function resolveStreamSource(
     }
   }
   return client.getStreamSource(file.remote_file_id);
+}
+
+async function applyStreamAuth(
+  source: CloudStreamSource,
+  accountId: number
+): Promise<CloudStreamSource> {
+  if (!source.auth) {
+    return source;
+  }
+  const account = await getCloudAccountCredential(accountId);
+  const headers = new Headers(source.headers);
+  const url = new URL(source.url);
+  applyCredentialAuth({
+    url,
+    headers,
+    auth: source.auth,
+    credential: account.credential,
+    credentialType: account.credentialType
+  });
+  return {
+    ...source,
+    url: url.toString(),
+    headers: Object.fromEntries(headers.entries()),
+    auth: undefined
+  };
 }
 
 async function getStrmPlaybackMode(): Promise<StrmPlaybackMode> {

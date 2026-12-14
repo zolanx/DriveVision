@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dedupeCandidates,
   normalizePanSouItems,
@@ -7,8 +7,15 @@ import {
   parseSize,
   selectCandidatePool
 } from "../src/pansou";
+import {
+  clearTestCloudClients,
+  registerTestCloudClients
+} from "./cloud-client-fixtures";
 
 describe("PanSou normalization", () => {
+  beforeEach(registerTestCloudClients);
+  afterEach(clearTestCloudClients);
+
   it("keeps supported cloud-drive links, normalizes and deduplicates", () => {
     const items = normalizePanSouItems([
       {
@@ -155,8 +162,7 @@ describe("PanSou normalization", () => {
     expect(results.map((candidate) => candidate.cloudClientId)).toEqual(["quark"]);
     const request = fetchImpl.mock.calls[0]?.[1] as RequestInit | undefined;
     expect(JSON.parse(String(request?.body))).toMatchObject({
-      kw: "目标剧",
-      cloud_types: ["quark"]
+      kw: "目标剧"
     });
   });
 });

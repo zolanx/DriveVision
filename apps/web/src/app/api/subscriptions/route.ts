@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   AppError,
   assertValidSeasonNumbers,
-  getCloudClientDefinition,
   isCloudClientId,
   metadataProviderRegistry,
   SYSTEM_SUBSCRIPTION_SOURCE,
@@ -15,6 +14,7 @@ import { getSettings } from "@/lib/settings.server";
 import { syncEpisodes } from "@/lib/media.server";
 import { getCatalogEntries } from "@/lib/catalog.server";
 import { driveOrderSchema } from "@/lib/drive-order.server";
+import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
 import { createLogger, logFailure } from "@/lib/logger.server";
 import {
   getCachedMetadataDetail,
@@ -46,6 +46,7 @@ export async function POST(request: Request) {
   const subscriberName = session.sub.trim() || "管理员";
   const logger = createLogger("subscription");
   try {
+    const cloudClients = await loadCloudClientDefinitions();
     const input = await parseJson(request, (value) => createSchema.parse(value));
     const mediaType = input.mediaType as MediaType;
     assertValidSeasonNumbers(mediaType, input.seasonNumbers);
@@ -72,11 +73,13 @@ export async function POST(request: Request) {
       ) {
         throw new AppError("NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。");
       }
-      const definition = getCloudClientDefinition(account.cloud_client_id);
-      if (!definition.available) {
+      const definition = cloudClients.find(
+        (item) => item.id === account.cloud_client_id
+      );
+      if (!definition || !definition.available) {
         throw new AppError(
           "NO_COMPATIBLE_CLOUD_ACCOUNT",
-          `${definition.name}账号暂不支持转存。`
+          `${definition?.name ?? account.cloud_client_id}账号暂不支持转存。`
         );
       }
     }

@@ -1,5 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JyingClient } from "../src/jying";
+import {
+  clearTestCloudClients,
+  registerTestCloudClients
+} from "./cloud-client-fixtures";
 
 function jsonResponse(payload: unknown, init: ResponseInit = {}): Response {
   return new Response(JSON.stringify(payload), {
@@ -10,6 +14,9 @@ function jsonResponse(payload: unknown, init: ResponseInit = {}): Response {
 }
 
 describe("JyingClient", () => {
+  beforeEach(registerTestCloudClients);
+  afterEach(clearTestCloudClients);
+
   it("queries matching movies and normalizes supported resources", async () => {
     const fetchImpl = vi
       .fn()

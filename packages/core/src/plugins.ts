@@ -75,11 +75,28 @@ export interface PluginCloudClientCapabilities {
   strm: boolean;
 }
 
+export interface PluginCloudClientQrClient {
+  id: string;
+  label: string;
+  help?: string;
+}
+
+export interface PluginCloudClientCredentialHint {
+  label?: string;
+  placeholder?: string;
+  help?: string;
+}
+
 export interface PluginCloudClientDescriptor {
   available: boolean;
   loginMethods: CloudClientLoginMethod[];
   credentialTypes: CloudClientCredentialType[];
   shareHosts: string[];
+  shareUrlPatterns?: string[];
+  qrClients?: PluginCloudClientQrClient[];
+  credentialHints?: Partial<
+    Record<CloudClientCredentialType, PluginCloudClientCredentialHint>
+  >;
   capabilities: PluginCloudClientCapabilities;
   mark?: string;
   accent?: string;
@@ -161,6 +178,11 @@ export interface PluginCloudClientCapability extends PluginCapabilityBase {
   loginMethods: CloudClientLoginMethod[];
   credentialTypes: CloudClientCredentialType[];
   shareHosts: string[];
+  shareUrlPatterns?: string[];
+  qrClients?: PluginCloudClientQrClient[];
+  credentialHints?: Partial<
+    Record<CloudClientCredentialType, PluginCloudClientCredentialHint>
+  >;
   capabilities: PluginCloudClientCapabilities;
   mark?: string;
   accent?: string;
@@ -321,6 +343,74 @@ const pluginCloudClientCapabilitySchema = z
       .array(z.string().trim().min(1).max(253))
       .min(1)
       .max(50),
+    shareUrlPatterns: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(500)
+          .refine(
+            (value) => {
+              try {
+                new RegExp(value);
+                return true;
+              } catch {
+                return false;
+              }
+            },
+            "分享 URL 规则必须是合法正则表达式。"
+          )
+      )
+      .max(20)
+      .optional(),
+    qrClients: z
+      .array(
+        z
+          .object({
+            id: z
+              .string()
+              .trim()
+              .regex(
+                /^[a-z0-9][a-z0-9_.-]{0,63}$/,
+                "扫码客户端 ID 不合法。"
+              ),
+            label: z.string().trim().min(1).max(80),
+            help: z.string().trim().max(500).optional()
+          })
+          .strict()
+      )
+      .max(10)
+      .optional(),
+    credentialHints: z
+      .object({
+        cookie: z
+          .object({
+            label: z.string().trim().min(1).max(80).optional(),
+            placeholder: z.string().trim().max(300).optional(),
+            help: z.string().trim().max(1_000).optional()
+          })
+          .strict()
+          .optional(),
+        token: z
+          .object({
+            label: z.string().trim().min(1).max(80).optional(),
+            placeholder: z.string().trim().max(300).optional(),
+            help: z.string().trim().max(1_000).optional()
+          })
+          .strict()
+          .optional(),
+        sson: z
+          .object({
+            label: z.string().trim().min(1).max(80).optional(),
+            placeholder: z.string().trim().max(300).optional(),
+            help: z.string().trim().max(1_000).optional()
+          })
+          .strict()
+          .optional()
+      })
+      .strict()
+      .optional(),
     capabilities: z
       .object({
         shareLink: z.boolean(),
@@ -431,6 +521,9 @@ export const RESERVED_BUILTIN_CAPABILITY_IDS = [
   "pan115",
   "quark",
   "uc",
+  "guangya",
+  "tianyi",
+  "pan123",
   "tmdb",
   "douban",
   "wecom_robot",
