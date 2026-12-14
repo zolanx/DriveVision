@@ -3,7 +3,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { generateText } from "ai";
 import { AppError } from "@drivevision/core";
 
-const MODEL_TEST_TIMEOUT_MS = 20_000;
+const MODEL_TEST_TIMEOUT_MS = 90_000;
 
 export interface ModelConnectionTarget {
   baseUrl: string;
@@ -47,7 +47,7 @@ export async function testModelConnection(
     if (controller.signal.aborted) {
       throw new AppError(
         "MODEL_CONNECTION_TIMEOUT",
-        "模型连接超时，请检查 Base URL 和网络。",
+        `模型连接超时（${MODEL_TEST_TIMEOUT_MS / 1_000} 秒）。免费模型首次响应可能较慢，可重试或切换到更快的免费模型。`,
         { cause: error, retryable: true }
       );
     }

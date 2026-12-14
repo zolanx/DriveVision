@@ -23,6 +23,14 @@ type ModelCatalogEntry = Omit<ModelConfigView, "apiKeyConfigured">;
 
 export const BUILTIN_MODELS = [
   {
+    id: "kilo-nvidia-nemotron-3-5-lightning-free",
+    name: "NVIDIA Nemotron 3.5 Lightning",
+    baseUrl: KILO_GATEWAY_BASE_URL,
+    modelId: "nvidia/nemotron-3.5-lightning:free",
+    builtIn: true,
+    free: true
+  },
+  {
     id: "kilo-auto-free",
     name: "Kilo Auto Free",
     baseUrl: KILO_GATEWAY_BASE_URL,
@@ -48,7 +56,8 @@ export const BUILTIN_MODELS = [
   }
 ] as const satisfies readonly ModelCatalogEntry[];
 
-export const DEFAULT_MODEL_CONFIG_ID = "kilo-auto-free";
+export const DEFAULT_MODEL_CONFIG_ID =
+  "kilo-nvidia-nemotron-3-5-lightning-free";
 
 export const BUILTIN_MODEL_IDS = new Set<string>(
   BUILTIN_MODELS.map((model) => model.id)
