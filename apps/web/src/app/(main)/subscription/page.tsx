@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import {
+  isAppError,
   mediaTypeLabel,
   orderAccountsByDriveOrder,
   parseCustomDirectoryRules,
@@ -18,57 +19,76 @@ import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
 import {
   createMetadataRuntime,
   metadataImageUrl,
-  resolveMetadataRequestIdentity,
+  resolveMetadataIdentity,
   type MetadataRuntime
 } from "@/lib/metadata.server";
+import {
+  firstSearchValue,
+  libraryDetailHref,
+  mediaDetailHref,
+  parseMediaIdentitySearch,
+  type MediaRouteIdentity
+} from "@/lib/media-routes";
+import {
+  getSubscriptionOptions,
+  type SubscriptionOptionsResult
+} from "@/lib/subscription-options.server";
+import { getCrossSourceStatus } from "@/lib/subscription-status.server";
 import { EmptyState } from "@/components/empty-state";
 import { SubscribePanel } from "@/components/subscribe-panel";
 
-export const metadata = { title: "订阅设置" };
+export const metadata = { title: "订阅详情" };
 
-export default async function TitlePage({
-  params,
+export default async function SubscriptionPage({
   searchParams
 }: {
-  params: Promise<{ mediaType: string; externalId: string }>;
-  searchParams: Promise<{ source?: string; from?: string; month?: string }>;
+  searchParams: Promise<{
+    media_source?: string | string[];
+    media_type?: string | string[];
+    media_id?: string | string[];
+    from?: string | string[];
+    month?: string | string[];
+  }>;
 }) {
-  const [
-    { mediaType: rawType, externalId: rawId },
-    { source: rawSource, from: rawFrom, month: rawMonth }
-  ] = await Promise.all([params, searchParams]);
-  if (rawType !== "movie" && rawType !== "tv") {
+  const search = await searchParams;
+  const parsed = parseMediaIdentitySearch(search);
+  if (parsed.status !== "valid") {
     return <EmptyState title="页面不存在" description="页面地址无效。" />;
   }
-  const mediaType = rawType as MediaType;
-  const externalId = rawId.trim();
-  if (!externalId) {
-    return <EmptyState title="页面不存在" description="页面地址无效。" />;
-  }
-  const source = rawSource?.trim();
+  const routeIdentity = parsed.identity;
+  const mediaType = routeIdentity.mediaType as MediaType;
+  const externalId = routeIdentity.externalId;
+  const rawFrom = firstSearchValue(search.from);
+  const rawMonth = firstSearchValue(search.month);
   const backLink = resolveBackLink({
-    mediaType,
-    externalId,
-    source,
+    identity: routeIdentity,
     from: rawFrom,
     month: rawMonth
   });
 
   try {
     const settings = await getSettings();
-    const identity = await resolveMetadataRequestIdentity({
+    const identity = resolveMetadataIdentity(settings, {
       mediaType,
-      metadataSource: rawSource,
+      metadataSource: routeIdentity.metadataSource,
       externalId
     });
     const runtime = createMetadataRuntime(settings, identity.source);
     const canSubscribe =
-      mediaType === "movie" || runtime.manifest.capabilities.season;
+      mediaType === "movie" ||
+      Boolean(runtime.client.resolveCanonical) ||
+      Boolean(runtime.client.resolveSubscription) ||
+      runtime.manifest.capabilities.season;
     const cloudClients = await loadCloudClientDefinitions();
     const cloudClientsById = new Map(
       cloudClients.map((client) => [client.id, client])
     );
-    const [detail, accountsResult, subscriptionsResult] = await Promise.all([
+    const [
+      detail,
+      accountsResult,
+      crossSourceStatus,
+      subscriptionOptionsOutcome
+    ] = await Promise.all([
       loadTitleDetail(runtime, settings, mediaType, identity.externalId),
       query<{
         id: number;
@@ -84,20 +104,66 @@ export default async function TitlePage({
          where ca.status = 'connected' and pi.enabled = true
          order by ca.created_at, ca.id`
       ),
-      query<SubscriptionRow>(
-        `select season_number, status, target_cloud_account_id, drive_order
-         from subscription
-         where metadata_source = $1 and external_id = $2 and media_type = $3
-           and status in ('active', 'completed')
-         order by season_number`,
-        [runtime.source, identity.externalId, mediaType]
+      getCrossSourceStatus(
+        settings,
+        {
+          metadataSource: identity.source,
+          externalId: identity.externalId,
+          mediaType
+        },
+        { lookup: true }
+      ),
+      loadSubscriptionOptionsOutcome(
+        settings,
+        {
+          source: identity.source,
+          externalId: identity.externalId,
+          mediaType
+        },
+        canSubscribe && mediaType === "tv"
       )
     ]);
     const backdropUrl = metadataImageUrl(runtime, detail.backdropPath, "original");
     const posterUrl = metadataImageUrl(runtime, detail.posterPath, "medium");
 
-    const activeSeasons = subscriptionsResult.rows.filter((row) => row.status === "active");
-    const currentTarget = activeSeasons[0]?.target_cloud_account_id ?? null;
+    const subscriptionStatusBySeason = new Map<
+      number,
+      "active" | "completed"
+    >();
+    for (const row of crossSourceStatus.subscriptions) {
+      const sourceSeasons =
+        row.sourceSeasonNumbers.length > 0
+          ? row.sourceSeasonNumbers
+          : [row.seasonNumber];
+      for (const seasonNumber of sourceSeasons) {
+        const existing = subscriptionStatusBySeason.get(seasonNumber);
+        if (!existing || (existing === "completed" && row.status === "active")) {
+          subscriptionStatusBySeason.set(seasonNumber, row.status);
+        }
+      }
+    }
+    const allSubscriptions = [...subscriptionStatusBySeason.entries()]
+      .map(([seasonNumber, status]) => ({
+        season_number: seasonNumber,
+        status
+      }))
+      .sort((left, right) => left.season_number - right.season_number);
+    const subscriptionOptions = subscriptionOptionsOutcome.options;
+    const seasonsWarning =
+      subscriptionOptions?.warning ?? subscriptionOptionsOutcome.error;
+    const panelSeasons = subscriptionOptions?.seasons ?? [];
+    const displaySeasons =
+      subscriptionOptions && subscriptionOptions.seasons.length > 0
+        ? subscriptionOptions.seasons
+        : detail.seasons;
+    const currentSubscription =
+      crossSourceStatus.subscriptions.find(
+        (row) => row.status === "active"
+      ) ??
+      crossSourceStatus.subscriptions[0] ??
+      null;
+    const currentTarget =
+      currentSubscription?.targetCloudAccountId ?? null;
     const accountItems = accountsResult.rows.map((account) => ({
       id: account.id,
       cloudClientId: account.cloudClientId,
@@ -132,10 +198,13 @@ export default async function TitlePage({
             : null
       };
     });
-    const currentDriveOrder = activeSeasons[0]
-      ? activeSeasons[0].drive_order === null
+    const currentDriveOrder = currentSubscription
+      ? currentSubscription.driveOrder === null
         ? null
-        : normalizeStoredDriveOrder(activeSeasons[0].drive_order, accountItems)
+        : normalizeStoredDriveOrder(
+            currentSubscription.driveOrder,
+            accountItems
+          )
       : null;
     let targetDirectory = "未匹配目录";
     try {
@@ -202,9 +271,9 @@ export default async function TitlePage({
                 {detail.status ? <span>{detail.status}</span> : null}
               </div>
               <p>{detail.overview || "暂无简介。"}</p>
-              {subscriptionsResult.rows.length > 0 ? (
+              {allSubscriptions.length > 0 ? (
                 <div className="row wrap">
-                  {subscriptionsResult.rows.map((row) => (
+                  {allSubscriptions.map((row) => (
                     <span
                       key={row.season_number}
                       className={`badge ${row.status === "active" ? "badge-success" : "badge-muted"}`}
@@ -228,17 +297,32 @@ export default async function TitlePage({
               <p className="muted">
                 电影预计上映日期：{detail.releaseDate || "未定"}。订阅后将在上映时自动参与巡检。
               </p>
-            ) : detail.seasons.length > 0 ? (
+            ) : displaySeasons.length > 0 ? (
               <div className="list">
-                {detail.seasons.map((season) => (
+                {displaySeasons.map((season) => (
                   <div className="list-row" key={season.seasonNumber}>
                     <div className="list-row-main">
                       <div className="list-row-title">{season.title}</div>
                       <div className="list-row-sub">
-                        {season.episodeCount} 集 · {season.airDate || "待定"}
+                        {season.episodeCount > 0
+                          ? `${season.episodeCount} 集`
+                          : "集数待定"}
+                        {season.airDate ? ` · ${season.airDate}` : ""}
                       </div>
                     </div>
-                    <span className="badge badge-muted">第 {season.seasonNumber} 季</span>
+                    <div className="row">
+                      {subscriptionStatusBySeason.has(season.seasonNumber) ? (
+                        <span className="badge badge-success">
+                          {subscriptionStatusBySeason.get(season.seasonNumber) ===
+                          "active"
+                            ? "订阅中"
+                            : "已完成"}
+                        </span>
+                      ) : null}
+                      <span className="badge badge-muted">
+                        第 {season.seasonNumber} 季
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -252,13 +336,14 @@ export default async function TitlePage({
                 metadataSource={runtime.source}
                 externalId={identity.externalId}
                 mediaType={mediaType}
-                seasons={detail.seasons.map((season) => ({
+                seasons={panelSeasons.map((season) => ({
                   seasonNumber: season.seasonNumber,
                   episodeCount: season.episodeCount,
                   airDate: season.airDate
                 }))}
+                seasonsWarning={seasonsWarning}
                 accounts={orderedAccounts}
-                activeSeasons={activeSeasons.map((season) => ({
+                activeSeasons={allSubscriptions.map((season) => ({
                   seasonNumber: season.season_number,
                   status: season.status
                 }))}
@@ -271,8 +356,7 @@ export default async function TitlePage({
                 <div className="meta-label">订阅设置</div>
                 <h2>暂不支持直接订阅</h2>
                 <p className="muted">
-                  该元数据源只提供剧集级信息，没有分集数据。请使用 TMDB
-                  搜索订阅，或安装豆瓣想看插件自动转换后订阅。
+                  该元数据源不提供订阅季解析，请更换数据源后重试。
                 </p>
               </>
             )}
@@ -290,13 +374,6 @@ export default async function TitlePage({
       </>
     );
   }
-}
-
-interface SubscriptionRow {
-  season_number: number;
-  status: "active" | "completed";
-  target_cloud_account_id: number | null;
-  drive_order: unknown;
 }
 
 type TitleDetail = Pick<
@@ -329,16 +406,38 @@ async function loadTitleDetail(
   ).data;
 }
 
-function withSource(path: string, source: string | undefined): string {
-  return source
-    ? `${path}?${new URLSearchParams({ source })}`
-    : path;
+async function loadSubscriptionOptionsOutcome(
+  settings: Awaited<ReturnType<typeof getSettings>>,
+  identity: {
+    source: string;
+    externalId: string;
+    mediaType: MediaType;
+  },
+  enabled: boolean
+): Promise<{
+  options: SubscriptionOptionsResult | null;
+  error: string | null;
+}> {
+  if (!enabled) {
+    return { options: null, error: null };
+  }
+  try {
+    return {
+      options: await getSubscriptionOptions(settings, identity),
+      error: null
+    };
+  } catch (error) {
+    return {
+      options: null,
+      error: isAppError(error)
+        ? error.message
+        : "季信息暂时无法解析，请稍后重试。"
+    };
+  }
 }
 
 function resolveBackLink(input: {
-  mediaType: MediaType;
-  externalId: string;
-  source: string | undefined;
+  identity: MediaRouteIdentity;
   from: string | undefined;
   month: string | undefined;
 }): { href: string; label: string } {
@@ -355,18 +454,12 @@ function resolveBackLink(input: {
       };
     case "media":
       return {
-        href: withSource(
-          `/media/${input.mediaType}/${encodeURIComponent(input.externalId)}`,
-          input.source
-        ),
+        href: mediaDetailHref(input.identity),
         label: "返回作品详情"
       };
     case "library":
       return {
-        href: withSource(
-          `/library/${input.mediaType}/${encodeURIComponent(input.externalId)}`,
-          input.source
-        ),
+        href: libraryDetailHref(input.identity),
         label: "返回媒体详情"
       };
     default:

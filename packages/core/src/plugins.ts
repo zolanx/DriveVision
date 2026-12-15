@@ -952,6 +952,25 @@ export interface PluginSubscriptionResult {
   subscriptionId: number;
 }
 
+export interface PluginSubscriptionFromMetadataInput {
+  metadataSource: string;
+  externalId: string;
+  mediaType: MediaType;
+  subscriber: PluginSubscriptionSubscriber;
+}
+
+export interface PluginSubscriptionFromMetadataResult {
+  status: "subscribed" | "existing";
+  subscriptionId: number;
+  metadataSource: string;
+  externalId: string;
+  mediaType: MediaType;
+  seasonNumber: number;
+  seasonNumbers: number[];
+  title: string;
+  year: number | null;
+}
+
 export interface PluginSubscriptionService {
   find(input: PluginSubscriptionIdentity): Promise<number | null>;
   ensureMovie(
@@ -965,6 +984,9 @@ export interface PluginSubscriptionService {
       episodes: MetadataEpisode[];
     }
   ): Promise<PluginSubscriptionResult>;
+  ensureFromMetadata(
+    input: PluginSubscriptionFromMetadataInput
+  ): Promise<PluginSubscriptionFromMetadataResult>;
 }
 
 export interface PluginNotification {

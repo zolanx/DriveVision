@@ -1,12 +1,11 @@
 import { z } from "zod";
 import { requireApiSession } from "@/lib/auth.server";
 import { fail, ok, parseJson } from "@/lib/api.server";
-import { query } from "@/lib/db.server";
 import { driveOrderSchema } from "@/lib/drive-order.server";
-import { AppError } from "@drivevision/core";
 import { createLogger, logFailure } from "@/lib/logger.server";
 import { getSettings } from "@/lib/settings.server";
 import { resolveMetadataIdentity } from "@/lib/metadata.server";
+import { updateSubscriptionOrder } from "@/lib/subscription-write.server";
 
 const schema = z
   .object({
@@ -17,7 +16,8 @@ const schema = z
   });
 
 export async function PATCH(request: Request) {
-  await requireApiSession();
+  const session = await requireApiSession();
+  const actor = session.sub.trim() || "管理员";
   const logger = createLogger("subscription");
   try {
     const input = await parseJson(request, (value) => schema.parse(value));
@@ -27,23 +27,16 @@ export async function PATCH(request: Request) {
       metadataSource: input.metadataSource,
       externalId: input.externalId
     });
-    const result = await query<{ season_number: number }>(
-      `update subscription
-       set drive_order = $1::jsonb
-       where metadata_source = $2 and external_id = $3
-         and media_type = $4 and status = 'active'
-       returning season_number`,
-      [
-        input.driveOrder ? JSON.stringify(input.driveOrder) : null,
-        identity.source,
-        identity.externalId,
-        input.mediaType
-      ]
-    );
-    if (result.rowCount === 0) {
-      throw new AppError("VALIDATION_ERROR", "没有可修改的活跃订阅。");
-    }
-    const updatedSeasons = result.rows.map((row) => row.season_number);
+    const { updatedSeasons } = await updateSubscriptionOrder({
+      settings,
+      identity: {
+        source: identity.source,
+        externalId: identity.externalId,
+        mediaType: input.mediaType
+      },
+      driveOrder: input.driveOrder,
+      actor
+    });
     await logger.info(
       input.driveOrder
         ? "订阅巡检顺序已更新。"

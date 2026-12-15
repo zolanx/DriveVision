@@ -1,5 +1,6 @@
 import "server-only";
 import {
+  canonicalSeasonsForSourceSeason,
   customDirectoryName,
   isAired,
   metadataIdentityKey,
@@ -8,6 +9,7 @@ import {
   type SubscriptionCompletionMode
 } from "@drivevision/core";
 import { query } from "./db.server";
+import { loadStoredMediaLinks } from "./media-links.server";
 
 export interface SubscriptionSeasonSummary {
   seasonNumber: number;
@@ -146,6 +148,19 @@ export async function getCatalogEntries(
        and ($2::text is null or mi.metadata_source = $2)
        and ($3::text is null or mi.external_id = $3)
        and ($4::text is null or mi.media_type = $4)
+       and not exists (
+         select 1
+         from media_external_link link
+         join media_item canonical
+           on canonical.metadata_source = link.canonical_metadata_source
+          and canonical.media_type = link.media_type
+          and canonical.external_id = link.canonical_external_id
+         where link.metadata_source = mi.metadata_source
+           and link.media_type = mi.media_type
+           and link.external_id = mi.external_id
+           and link.link_status = 'linked'
+           and canonical.id <> mi.id
+       )
      order by mi.updated_at desc
      limit $5`,
     [
@@ -263,6 +278,21 @@ async function getSubscribedCatalogEntries(
 
   const keySet = new Set(keys.map(catalogKey));
   const tvKeys = keys.filter((row) => row.media_type === "tv");
+  const storedLinks = await loadStoredMediaLinks(
+    keys
+      .filter((row) => row.metadata_source !== "tmdb")
+      .map((row) => ({
+        metadataSource: row.metadata_source,
+        mediaType: row.media_type,
+        externalId: row.external_id
+      }))
+  );
+  const linksByMedia = new Map(
+    [...storedLinks.values()].map((link) => [
+      identityKey(link.metadataSource, link.mediaType, link.externalId),
+      link
+    ])
+  );
   const [subscriptions, media, details, episodes, coverage] =
     await Promise.all([
       query<SubscriptionRow>(
@@ -350,8 +380,55 @@ async function getSubscribedCatalogEntries(
       )
     ]);
 
+  const canonicalSubscriptionsByKey = groupBy(
+    subscriptions.rows.filter((row) => row.metadata_source === "tmdb"),
+    rowKey
+  );
+  const visibleSubscriptions = subscriptions.rows.filter((row) => {
+    if (row.metadata_source === "tmdb") {
+      return true;
+    }
+    const link = linksByMedia.get(rowKey(row));
+    if (
+      !link ||
+      link.linkStatus !== "linked" ||
+      !link.canonicalExternalId
+    ) {
+      return true;
+    }
+    const canonicalRows =
+      canonicalSubscriptionsByKey.get(
+        identityKey(
+          "tmdb",
+          row.media_type,
+          link.canonicalExternalId
+        )
+      ) ?? [];
+    if (canonicalRows.length === 0) {
+      return true;
+    }
+    if (row.media_type === "movie") {
+      return false;
+    }
+    const mappedCanonicalSeasons = canonicalSeasonsForSourceSeason(
+      link.seasonMappings,
+      row.season_number
+    );
+    return (
+      mappedCanonicalSeasons.length === 0 ||
+      !canonicalRows.some((canonicalRow) =>
+        mappedCanonicalSeasons.includes(canonicalRow.season_number)
+      )
+    );
+  });
+  const visibleSubscriptionKeySet = new Set(
+    visibleSubscriptions.map(rowKey)
+  );
+  const visibleKeys = keys.filter((key) =>
+    visibleSubscriptionKeySet.has(catalogKey(key))
+  );
   const subscriptionsByMedia = groupBy(
-    subscriptions.rows.filter((row) => keySet.has(rowKey(row))),
+    visibleSubscriptions.filter((row) => keySet.has(rowKey(row))),
     rowKey
   );
   const mediaByKey = new Map(
@@ -365,7 +442,7 @@ async function getSubscribedCatalogEntries(
   );
   const coverageByMedia = groupBy(coverage.rows, rowKey);
 
-  return keys.flatMap((key) => {
+  return visibleKeys.flatMap((key) => {
     const mapKey = catalogKey(key);
     const subs = subscriptionsByMedia.get(mapKey) ?? [];
     const mediaRow = mediaByKey.get(mapKey);

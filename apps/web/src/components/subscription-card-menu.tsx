@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { useToast } from "@/components/toast";
+import { subscriptionDetailHref } from "@/lib/media-routes";
 
 export function SubscriptionCardMenu({
   metadataSource,
@@ -170,9 +171,14 @@ export function SubscriptionCardMenu({
           >
             <PopoverPrimitive.Close asChild>
               <Link
-                href={`/title/${mediaType}/${encodeURIComponent(
-                  externalId
-                )}?source=${encodeURIComponent(metadataSource)}&from=subscriptions`}
+                href={subscriptionDetailHref(
+                  {
+                    metadataSource,
+                    mediaType,
+                    externalId
+                  },
+                  { from: "subscriptions" }
+                )}
                 className="subscription-menu-item"
               >
                 <Settings2 size={17} />

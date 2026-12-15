@@ -3,18 +3,47 @@ import { LibraryBig, Search } from "lucide-react";
 import { getCatalogEntries } from "@/lib/catalog.server";
 import { metadataImageUrlForSource } from "@/lib/metadata.server";
 import { getSettings } from "@/lib/settings.server";
+import {
+  firstSearchValue,
+  libraryDetailHref,
+  parseMediaIdentitySearch
+} from "@/lib/media-routes";
 import { EmptyState } from "@/components/empty-state";
 import { LibraryEntries } from "@/components/library-entries";
+import { LibraryDetail } from "./library-detail";
 
 export const metadata = { title: "媒体库" };
 
 export default async function LibraryPage({
   searchParams
 }: {
-  searchParams: Promise<{ q?: string }>;
+  searchParams: Promise<{
+    q?: string | string[];
+    media_source?: string | string[];
+    media_type?: string | string[];
+    media_id?: string | string[];
+  }>;
 }) {
-  const { q = "" } = await searchParams;
-  const query = q.trim();
+  const search = await searchParams;
+  const parsed = parseMediaIdentitySearch(search);
+  if (parsed.status === "valid") {
+    return <LibraryDetail identity={parsed.identity} />;
+  }
+  if (parsed.status === "invalid") {
+    return (
+      <EmptyState
+        icon={<LibraryBig size={25} />}
+        title="页面不存在"
+        description="页面地址无效。"
+        action={
+          <Link href="/library" className="button-secondary">
+            返回媒体库
+          </Link>
+        }
+      />
+    );
+  }
+  const query = (firstSearchValue(search.q) ?? "").trim();
   const [entries, settings] = await Promise.all([
     getCatalogEntries({ q: query }),
     getSettings()
@@ -69,9 +98,11 @@ export default async function LibraryPage({
             );
             return {
               key: `${entry.metadataSource}-${entry.mediaType}-${entry.externalId}`,
-              href: `/library/${entry.mediaType}/${encodeURIComponent(
-                entry.externalId
-              )}?source=${encodeURIComponent(entry.metadataSource)}`,
+              href: libraryDetailHref({
+                metadataSource: entry.metadataSource,
+                mediaType: entry.mediaType,
+                externalId: entry.externalId
+              }),
               title: entry.title,
               year: entry.year,
               label: entry.directoryName,

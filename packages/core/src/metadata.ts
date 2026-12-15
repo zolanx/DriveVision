@@ -142,6 +142,46 @@ export interface MetadataConfigField {
 
 export interface MetadataClientContext {
   fetchImpl?: typeof fetch;
+  resolveMetadataClient?: (source: string) => MetadataClient;
+}
+
+export interface MetadataSubscriptionResolutionInput {
+  mediaType: MediaType;
+  externalId: string;
+  seasonNumbers?: readonly number[];
+}
+
+export interface MetadataSubscriptionSeason {
+  seasonNumber: number;
+  title: string;
+  episodeCount: number;
+  airDate: string | null;
+  episodes: MetadataEpisode[];
+}
+
+export interface MetadataSubscriptionResolution {
+  mediaType: MediaType;
+  externalId: string;
+  title: string;
+  year: number | null;
+  seasons: MetadataSubscriptionSeason[];
+}
+
+export interface MetadataSeasonMapping {
+  sourceSeasonNumber: number;
+  canonicalSeasonNumbers: number[];
+}
+
+export interface MetadataCanonicalResolution {
+  mediaType: MediaType;
+  externalId: string;
+  canonicalSource: string;
+  canonicalExternalId: string;
+  canonicalMediaType: MediaType;
+  title: string;
+  year: number | null;
+  seasonMappings: MetadataSeasonMapping[];
+  matchMethod?: "tmdb_id" | "title_year";
 }
 
 export interface MetadataClient {
@@ -163,6 +203,12 @@ export interface MetadataClient {
     externalId: string,
     seasonNumber: number
   ): Promise<MetadataEpisode[]>;
+  resolveSubscription?(
+    input: MetadataSubscriptionResolutionInput
+  ): Promise<MetadataSubscriptionResolution>;
+  resolveCanonical?(
+    input: MetadataSubscriptionResolutionInput
+  ): Promise<MetadataCanonicalResolution>;
   imageUrl?(
     path: string | null,
     size?: MetadataImageSize

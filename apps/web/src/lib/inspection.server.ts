@@ -78,6 +78,7 @@ import {
   getSettings,
   type AppSettings
 } from "./settings.server";
+import { resolveMediaIdentity } from "./media-links.server";
 import {
   getCachedMetadataDetail,
   getCachedMetadataSeason
@@ -403,6 +404,25 @@ export async function triggerInspection(
   target?: InspectionTarget
 ): Promise<RunSummary> {
   await loadCloudClientDefinitions();
+  let effectiveTarget = target;
+  if (target) {
+    const settings = await getSettings();
+    const resolution = await resolveMediaIdentity(settings, {
+      metadataSource: target.metadataSource,
+      mediaType: target.mediaType,
+      externalId: target.externalId
+    });
+    if (
+      resolution.linkStatus === "linked" &&
+      resolution.canonicalIdentity
+    ) {
+      effectiveTarget = {
+        metadataSource: resolution.canonicalIdentity.metadataSource,
+        externalId: resolution.canonicalIdentity.externalId,
+        mediaType: resolution.canonicalIdentity.mediaType
+      };
+    }
+  }
   const summary = await withTransaction(async (client) => {
     await client.query("select pg_advisory_xact_lock($1)", [RUN_LOCK_KEY]);
     const existing = await client.query<{ id: number; status: string }>(
@@ -418,20 +438,25 @@ export async function triggerInspection(
     const run = await client.query<{ id: number }>(
       `insert into inspection_run (trigger, scope, status)
        values ($1, $2, 'queued') returning id`,
-      [trigger, target ? "target" : "all"]
+      [trigger, effectiveTarget ? "target" : "all"]
     );
     const runId = run.rows[0]?.id;
     if (!runId) {
       throw new AppError("INTERNAL_ERROR", "巡检运行创建失败。");
     }
-    const tasks = target
+    const tasks = effectiveTarget
       ? await client.query(
           `insert into inspection_task (run_id, subscription_id, status)
            select $1, id, 'pending' from subscription
            where status = 'active'
              and metadata_source = $2 and external_id = $3
              and media_type = $4`,
-          [runId, target.metadataSource, target.externalId, target.mediaType]
+          [
+            runId,
+            effectiveTarget.metadataSource,
+            effectiveTarget.externalId,
+            effectiveTarget.mediaType
+          ]
         )
       : await client.query(
           `insert into inspection_task (run_id, subscription_id, status)
@@ -450,14 +475,14 @@ export async function triggerInspection(
   });
   const logger = createTaskLogger("inspection", summary.runId);
   await logger.info(
-    target
+    effectiveTarget
       ? summary.tasks > 0
         ? `单订阅巡检已创建，共 ${summary.tasks} 个订阅待处理。`
         : "单订阅巡检已创建；该作品没有活跃订阅。"
       : summary.tasks > 0
         ? `巡检已创建，共 ${summary.tasks} 个订阅待处理。`
         : "巡检已创建；当前没有活跃订阅。",
-    { trigger, target: target ?? null, tasks: summary.tasks }
+    { trigger, target: effectiveTarget ?? null, tasks: summary.tasks }
   );
   if (summary.status === "queued") {
     void runInspection(summary.runId).catch((error) => {

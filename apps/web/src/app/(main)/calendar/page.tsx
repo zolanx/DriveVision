@@ -10,6 +10,7 @@ import {
   getSubscriptionCalendarMonth,
   type CalendarEvent
 } from "@/lib/calendar.server";
+import { subscriptionDetailHref } from "@/lib/media-routes";
 import { EmptyState } from "@/components/empty-state";
 
 export const metadata = { title: "日历" };
@@ -212,12 +213,17 @@ function CalendarEventLink({ event }: { event: CalendarEvent }) {
 }
 
 function titleHref(event: CalendarEvent): string {
-  const query = new URLSearchParams({
-    source: event.metadataSource,
-    from: "calendar",
-    month: event.date.slice(0, 7)
-  });
-  return `/title/${event.mediaType}/${encodeURIComponent(event.externalId)}?${query}`;
+  return subscriptionDetailHref(
+    {
+      metadataSource: event.metadataSource,
+      mediaType: event.mediaType,
+      externalId: event.externalId
+    },
+    {
+      from: "calendar",
+      month: event.date.slice(0, 7)
+    }
+  );
 }
 
 function eventKey(event: CalendarEvent): string {

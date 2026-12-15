@@ -2,7 +2,6 @@ import { createWorkerServer } from "@drivevision/plugin-sdk";
 
 const PLUGIN_ID = "douban-wish";
 const DOUBAN_SOURCE = "douban";
-const TMDB_SOURCE = "tmdb";
 const RECORD_COLLECTION = "records";
 const RSS_BASE_URL = "https://www.douban.com/feed/people";
 const USER_AGENT =
@@ -269,10 +268,15 @@ async function processWishItem(context, item) {
       source: PLUGIN_ID,
       name: item.userName?.trim() || item.userId
     };
-    const subscription =
-      identity.mediaType === "movie"
-        ? await ensureMovieSubscription(context, identity, doubanId, subscriber)
-        : await ensureTvSubscription(context, identity, subscriber);
+    const subscription = await context.host.call(
+      "subscriptions.ensureFromMetadata",
+      {
+        metadataSource: DOUBAN_SOURCE,
+        externalId: doubanId,
+        mediaType: identity.mediaType,
+        subscriber
+      }
+    );
 
     await setRecord(context, key, {
       ...base,
@@ -364,155 +368,6 @@ async function fetchDoubanIdentity(context, item) {
       throw detailError;
     }
   }
-}
-
-async function ensureMovieSubscription(
-  context,
-  detail,
-  doubanId,
-  subscriber
-) {
-  const result = await context.host.call("subscriptions.ensureMovie", {
-    metadataSource: DOUBAN_SOURCE,
-    externalId: doubanId,
-    mediaType: "movie",
-    seasonNumber: 0,
-    title: detail.title,
-    year: detail.year,
-    subscriber
-  });
-  return {
-    ...result,
-    metadataSource: DOUBAN_SOURCE,
-    externalId: doubanId,
-    mediaType: "movie",
-    seasonNumber: 0,
-    title: detail.title
-  };
-}
-
-async function ensureTvSubscription(context, doubanDetail, subscriber) {
-  const resolved = await resolveTmdbSeries(context, doubanDetail);
-  const { detail, seasonNumber } = resolved;
-  const season = detail.seasons.find(
-    (candidate) => candidate.seasonNumber === seasonNumber
-  );
-  if (!season || season.episodeCount <= 0) {
-    throw new Error(
-      `TMDB 中没有《${detail.title}》第 ${seasonNumber} 季的有效集数。`
-    );
-  }
-  const episodes = await context.host.call("metadata.season", {
-    source: TMDB_SOURCE,
-    externalId: detail.externalId,
-    seasonNumber
-  });
-  if (!Array.isArray(episodes) || episodes.length === 0) {
-    throw new Error(
-      `TMDB 没有返回《${detail.title}》第 ${seasonNumber} 季的分集数据。`
-    );
-  }
-
-  const result = await context.host.call("subscriptions.ensureTv", {
-    metadataSource: TMDB_SOURCE,
-    externalId: detail.externalId,
-    mediaType: "tv",
-    seasonNumber,
-    title: detail.title,
-    year: detail.year,
-    subscriber,
-    episodes
-  });
-  return {
-    ...result,
-    metadataSource: TMDB_SOURCE,
-    externalId: detail.externalId,
-    mediaType: "tv",
-    seasonNumber,
-    title: detail.title
-  };
-}
-
-async function resolveTmdbSeries(context, doubanDetail) {
-  const doubanSeason = parseDoubanSeasonNumber(
-    doubanDetail.title,
-    doubanDetail.originalTitle
-  );
-  const query =
-    stripSeasonQualifier(doubanDetail.title) ||
-    doubanDetail.title.trim() ||
-    doubanDetail.originalTitle;
-  const candidates = await context.host.call("metadata.search", {
-    source: TMDB_SOURCE,
-    query,
-    page: 1
-  });
-  const candidate = pickMetadataCandidate(
-    {
-      title: doubanDetail.title,
-      originalTitle: doubanDetail.originalTitle,
-      year: doubanDetail.year,
-      mediaType: "tv",
-      seasonNumber: doubanSeason
-    },
-    candidates
-  );
-  if (!candidate) {
-    throw new Error(`未能在 TMDB 唯一匹配《${doubanDetail.title}》。`);
-  }
-  const detail = await context.host.call("metadata.detail", {
-    source: TMDB_SOURCE,
-    mediaType: "tv",
-    externalId: candidate.externalId
-  });
-  return {
-    detail,
-    seasonNumber: selectSeasonNumber(doubanDetail, detail, doubanSeason)
-  };
-}
-
-function selectSeasonNumber(doubanDetail, tmdbDetail, parsedSeason) {
-  const seasons = (tmdbDetail.seasons ?? []).filter(
-    (season) => season.episodeCount > 0
-  );
-  if (parsedSeason !== null) {
-    const season = seasons.find(
-      (candidate) => candidate.seasonNumber === parsedSeason
-    );
-    if (!season) {
-      throw new Error(
-        `TMDB 中没有《${tmdbDetail.title}》第 ${parsedSeason} 季。`
-      );
-    }
-    if (
-      doubanDetail.year &&
-      season.airDate &&
-      Number(season.airDate.slice(0, 4)) &&
-      Math.abs(Number(season.airDate.slice(0, 4)) - doubanDetail.year) > 1
-    ) {
-      throw new Error(
-        `《${doubanDetail.title}》与 TMDB 第 ${parsedSeason} 季首播年份不一致。`
-      );
-    }
-    return parsedSeason;
-  }
-
-  const yearMatched = doubanDetail.year
-    ? seasons.filter(
-        (season) =>
-          season.airDate &&
-          Number(season.airDate.slice(0, 4)) === doubanDetail.year
-      )
-    : [];
-  if (yearMatched.length === 1) {
-    return yearMatched[0].seasonNumber;
-  }
-  if (seasons.length === 1) {
-    return seasons[0].seasonNumber;
-  }
-  throw new Error(
-    `无法从豆瓣标题识别《${doubanDetail.title}》的季号，已跳过自动订阅。`
-  );
 }
 
 async function fetchDoubanInterests(context, userId) {
@@ -663,169 +518,6 @@ function isWithinSyncDays(pubDate, now, days) {
   }
   const age = now.getTime() - pubDate.getTime();
   return age >= 0 && age <= days * 24 * 60 * 60 * 1_000;
-}
-
-function parseDoubanSeasonNumber(...values) {
-  for (const value of values) {
-    if (!value) {
-      continue;
-    }
-    const chinese = value.match(
-      /第\s*([0-9]{1,2}|[一二三四五六七八九十百]{1,3})\s*季/
-    );
-    if (chinese?.[1]) {
-      const season = parseSeasonValue(chinese[1]);
-      if (season !== null) {
-        return season;
-      }
-    }
-    const english = value.match(/\bseason\s*([0-9]{1,2})\b/i);
-    if (english?.[1]) {
-      const season = Number(english[1]);
-      if (season > 0 && season <= 99) {
-        return season;
-      }
-    }
-    const short = value.match(/\bS([0-9]{1,2})\b/);
-    if (short?.[1]) {
-      const season = Number(short[1]);
-      if (season > 0 && season <= 99) {
-        return season;
-      }
-    }
-  }
-  return null;
-}
-
-function pickMetadataCandidate(input, candidates) {
-  const targetNames = compactTitleNames([input.title, input.originalTitle]);
-  if (targetNames.size === 0) {
-    return null;
-  }
-  const scored = [];
-  for (const candidate of candidates) {
-    if (candidate.mediaType !== input.mediaType) {
-      continue;
-    }
-    const candidateNames = compactTitleNames([
-      candidate.title,
-      candidate.originalTitle
-    ]);
-    if (!overlaps(targetNames, candidateNames)) {
-      continue;
-    }
-    if (input.year && candidate.year) {
-      const yearDelta = Math.abs(input.year - candidate.year);
-      const requiresYearMatch =
-        input.mediaType === "movie" ||
-        input.seasonNumber === null ||
-        input.seasonNumber <= 1;
-      if (requiresYearMatch && yearDelta > 1) {
-        continue;
-      }
-    }
-    const yearScore =
-      input.year && candidate.year
-        ? input.year === candidate.year
-          ? 20
-          : Math.abs(input.year - candidate.year) <= 1
-            ? 10
-            : 0
-        : 0;
-    scored.push({ candidate, score: 100 + yearScore });
-  }
-  scored.sort(
-    (left, right) =>
-      right.score - left.score ||
-      right.candidate.popularity - left.candidate.popularity
-  );
-  const best = scored[0];
-  if (!best) {
-    return null;
-  }
-  const tied = scored.filter(
-    (entry) =>
-      entry.score === best.score &&
-      entry.candidate.externalId !== best.candidate.externalId
-  );
-  return tied.length > 0 ? null : best.candidate;
-}
-
-function compactTitleNames(values) {
-  const names = new Set();
-  for (const value of values) {
-    if (!value?.trim()) {
-      continue;
-    }
-    const stripped = stripSeasonQualifier(value);
-    for (const candidate of [stripped, value]) {
-      const compact = compactTitle(candidate);
-      if (compact.length >= 1) {
-        names.add(compact);
-      }
-    }
-  }
-  return names;
-}
-
-function compactTitle(value) {
-  return value
-    .normalize("NFKC")
-    .toLocaleLowerCase()
-    .replace(/[（(][^）)]*[）)]/g, " ")
-    .replace(/[^\p{L}\p{N}]+/gu, "");
-}
-
-function overlaps(left, right) {
-  for (const value of left) {
-    if (right.has(value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function stripSeasonQualifier(value) {
-  return value
-    .replace(/第\s*[0-9一二三四五六七八九十百]+\s*季/gi, " ")
-    .replace(/\bseason\s*\d+\b/gi, " ")
-    .replace(/\bS\d{1,2}\b/gi, " ")
-    .replace(/全\s*\d*\s*季/gi, " ")
-    .replace(/[（(]\s*(?:已完结|全集|全季)\s*[）)]/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function parseSeasonValue(value) {
-  if (/^\d+$/.test(value)) {
-    const number = Number(value);
-    return number > 0 && number <= 99 ? number : null;
-  }
-  const digits = {
-    一: 1,
-    二: 2,
-    三: 3,
-    四: 4,
-    五: 5,
-    六: 6,
-    七: 7,
-    八: 8,
-    九: 9,
-    十: 10,
-    百: 100
-  };
-  if (value === "十") {
-    return 10;
-  }
-  if (value.includes("十")) {
-    const [tensText, onesText] = value.split("十");
-    const tens = tensText ? digits[tensText] : 1;
-    const ones = onesText ? digits[onesText] : 0;
-    const number = (tens ?? 0) * 10 + (ones ?? 0);
-    return number > 0 && number <= 99 ? number : null;
-  }
-  const number = digits[value];
-  return number && number <= 99 ? number : null;
 }
 
 function extractTag(body, tag) {

@@ -10,9 +10,11 @@ import {
 import { purgeExpiredPluginData } from "./lib/plugin-runtime.server";
 import { tickPluginSchedules } from "./lib/plugin-scheduler.server";
 import { ensureBuiltInPluginRows } from "./lib/plugin-catalog.server";
+import { reconcileLegacyCrossSourceData } from "./lib/media-reconciliation.server";
 
 type SchedulerState = typeof globalThis & {
   driveVisionScheduler?: ReturnType<typeof setInterval>;
+  driveVisionCrossSourceReconcileAt?: number;
 };
 
 export async function registerScheduler() {
@@ -30,6 +32,22 @@ export async function registerScheduler() {
 
   async function tick() {
     try {
+      const reconcileAt = globalState.driveVisionCrossSourceReconcileAt ?? 0;
+      if (Date.now() - reconcileAt >= 15 * 60_000) {
+        globalState.driveVisionCrossSourceReconcileAt = Date.now();
+        void reconcileLegacyCrossSourceData()
+          .then((result) => {
+            if (result.processed > 0) {
+              void logger.info("跨源数据协调已完成。", result);
+            }
+          })
+          .catch((error) => {
+            console.error(
+              "Cross-source reconciliation failed",
+              errorDetails(error)
+            );
+          });
+      }
       const resumable = await queryOne<{ id: number }>(
         `select id
          from inspection_run

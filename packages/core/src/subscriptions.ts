@@ -47,7 +47,9 @@ export function computeEpisodeCoverage(input: EpisodeCoverageInput): EpisodeCove
 }
 
 export function isSeriesFinished(metadataStatus: string): boolean {
-  return ["Ended", "Canceled", "Cancelled"].includes(metadataStatus);
+  return ["Ended", "Canceled", "Cancelled", "已完结", "已取消"].includes(
+    metadataStatus
+  );
 }
 
 export function subscriptionShouldComplete(input: {
@@ -84,6 +86,42 @@ export function subscriptionShouldComplete(input: {
   return result.aired.length > 0 && result.missing.length === 0;
 }
 
+export interface FullLibraryInput {
+  mediaType: MediaType;
+  metadataStatus: string;
+  episodes: AiredEpisode[];
+  coverage: CoverageEntry[];
+  ignoredSeasonNumbers?: readonly number[];
+  today?: Date;
+}
+
+export function isFullyIngested(input: FullLibraryInput): boolean {
+  const coveredKeys = new Set(
+    input.coverage
+      .filter((entry) => entry.state === "ingested" || entry.state === "ahead")
+      .map((entry) => `${entry.seasonNumber}:${entry.episodeNumber}`)
+  );
+  if (input.mediaType === "movie") {
+    return coveredKeys.has("0:0");
+  }
+  if (!isSeriesFinished(input.metadataStatus)) {
+    return false;
+  }
+  const ignoredSeasons = new Set(input.ignoredSeasonNumbers ?? []);
+  const regularAired = input.episodes.filter((episode) => {
+    if (episode.seasonNumber <= 0 || ignoredSeasons.has(episode.seasonNumber)) {
+      return false;
+    }
+    return isAired(episode.airDate, input.today ?? new Date());
+  });
+  return (
+    regularAired.length > 0 &&
+    regularAired.every((episode) =>
+      coveredKeys.has(`${episode.seasonNumber}:${episode.episodeNumber}`)
+    )
+  );
+}
+
 export function assertValidSeasonNumbers(mediaType: MediaType, seasonNumbers: number[]): void {
   if (mediaType === "movie") {
     if (seasonNumbers.length !== 1 || seasonNumbers[0] !== 0) {
@@ -102,6 +140,76 @@ export function assertValidSeasonNumbers(mediaType: MediaType, seasonNumbers: nu
   if (new Set(seasonNumbers).size !== seasonNumbers.length) {
     throw new AppError("VALIDATION_ERROR", "电视剧季号不能重复。");
   }
+}
+
+export interface SeasonSubscriptionToggle {
+  seasonNumber: number;
+  subscribed: boolean;
+}
+
+export interface SubscriptionReconciliationPlan {
+  create: number[];
+  remove: number[];
+  unchanged: number[];
+}
+
+export function assertValidSeasonToggles(
+  toggles: readonly SeasonSubscriptionToggle[]
+): void {
+  if (toggles.length === 0) {
+    throw new AppError("VALIDATION_ERROR", "至少需要提供一个订阅季开关。");
+  }
+  if (
+    toggles.some(
+      (toggle) =>
+        !Number.isInteger(toggle.seasonNumber) ||
+        toggle.seasonNumber < 1 ||
+        toggle.seasonNumber > 100
+    )
+  ) {
+    throw new AppError("VALIDATION_ERROR", "订阅季号不合法。");
+  }
+  if (
+    new Set(toggles.map((toggle) => toggle.seasonNumber)).size !==
+    toggles.length
+  ) {
+    throw new AppError("VALIDATION_ERROR", "订阅季号不能重复。");
+  }
+}
+
+export function planSubscriptionReconciliation(input: {
+  mediaType: MediaType;
+  existingSeasons: readonly number[];
+  desired: readonly SeasonSubscriptionToggle[];
+}): SubscriptionReconciliationPlan {
+  if (input.mediaType !== "tv") {
+    throw new AppError("VALIDATION_ERROR", "电影订阅不支持按季对账。");
+  }
+  assertValidSeasonToggles(input.desired);
+  const existing = new Set(
+    input.existingSeasons.filter(
+      (seasonNumber) => Number.isInteger(seasonNumber) && seasonNumber > 0
+    )
+  );
+  const create: number[] = [];
+  const remove: number[] = [];
+  const unchanged: number[] = [];
+  for (const toggle of input.desired) {
+    const isSubscribed = existing.has(toggle.seasonNumber);
+    if (toggle.subscribed && !isSubscribed) {
+      create.push(toggle.seasonNumber);
+    } else if (!toggle.subscribed && isSubscribed) {
+      remove.push(toggle.seasonNumber);
+    } else {
+      unchanged.push(toggle.seasonNumber);
+    }
+  }
+  const ascending = (left: number, right: number) => left - right;
+  return {
+    create: create.sort(ascending),
+    remove: remove.sort(ascending),
+    unchanged: unchanged.sort(ascending)
+  };
 }
 
 export function activeSubscriptionKey(input: {

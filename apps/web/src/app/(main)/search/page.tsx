@@ -13,6 +13,11 @@ import {
   resolveSearchMetadataSources,
   type MetadataRuntime
 } from "@/lib/metadata.server";
+import { mediaDetailHref } from "@/lib/media-routes";
+import {
+  getCrossSourceStatusMap,
+  subscriptionStatusKey
+} from "@/lib/subscription-status.server";
 import { EmptyState } from "@/components/empty-state";
 import {
   SearchResults,
@@ -63,7 +68,12 @@ export default async function SearchPage({
         runtimes.map((runtime) => runtime.client.search!(query))
       );
       const collected: MetadataMediaSummary[] = [];
-      const groups: SearchSourceTab[] = [];
+      const groups: Array<{
+        source: string;
+        label: string;
+        runtime: MetadataRuntime;
+        items: MetadataMediaSummary[];
+      }> = [];
       searchOutcomes.forEach((outcome, index) => {
         const runtime = runtimes[index]!;
         if (outcome.status === "rejected") {
@@ -86,20 +96,71 @@ export default async function SearchPage({
         groups.push({
           source: runtime.source,
           label: runtime.manifest.name,
-          items: items.map((item) => ({
-            key: `${item.source}-${item.mediaType}-${item.externalId}`,
-            href: mediaHref(item, query),
-            title: item.title,
-            year: item.year,
-            mediaType: item.mediaType,
-            posterUrl: metadataImageUrl(runtime, item.posterPath, "small"),
-            rating: item.voteAverage > 0 ? item.voteAverage.toFixed(1) : null
-          }))
+          runtime,
+          items
         });
         collected.push(...items);
       });
       results = collected;
-      sourceGroups = groups;
+      const statusMap = await getCrossSourceStatusMap(
+        settings,
+        collected.map((item) => ({
+          metadataSource: item.source,
+          mediaType: item.mediaType,
+          externalId: item.externalId,
+          title: item.title,
+          originalTitle: item.originalTitle,
+          year: item.year
+        })),
+        { lookup: true }
+      );
+      sourceGroups = groups.map((group) => ({
+        source: group.source,
+        label: group.label,
+        items: group.items.map((item) => {
+          const status = statusMap.get(
+              subscriptionStatusKey({
+                metadataSource: item.source,
+                mediaType: item.mediaType,
+                externalId: item.externalId
+              })
+            );
+          const subscribedSeasons = status?.subscribedSeasons ?? [];
+          return {
+            key: `${item.source}-${item.mediaType}-${item.externalId}`,
+            href: mediaDetailHref(
+              {
+                metadataSource: item.source,
+                mediaType: item.mediaType,
+                externalId: item.externalId
+              },
+              { from: "search", q: query || null }
+            ),
+            title: item.title,
+            year: item.year,
+            mediaType: item.mediaType,
+            posterUrl: metadataImageUrl(
+              group.runtime,
+              item.posterPath,
+              "small"
+            ),
+            rating:
+              item.voteAverage > 0
+                ? item.voteAverage.toFixed(1)
+                : null,
+            metadataSource: item.source,
+            externalId: item.externalId,
+            subscribed: status?.subscribed ?? false,
+            fullyIngested: status?.fullyIngested ?? false,
+            subscribedSeasons,
+            canSubscribe:
+              item.mediaType === "movie" ||
+              Boolean(group.runtime.client.resolveCanonical) ||
+              Boolean(group.runtime.client.resolveSubscription) ||
+              group.runtime.manifest.capabilities.season
+          };
+        })
+      }));
       if (unavailable.length > 0) {
         searchNotice = `以下搜索数据源暂不可用：${[
           ...new Set(unavailable)
@@ -145,15 +206,4 @@ export default async function SearchPage({
       )}
     </>
   );
-}
-
-function mediaHref(item: MetadataMediaSummary, searchQuery: string): string {
-  const query = new URLSearchParams({
-    source: item.source,
-    from: "search"
-  });
-  if (searchQuery) {
-    query.set("q", searchQuery);
-  }
-  return `/media/${item.mediaType}/${encodeURIComponent(item.externalId)}?${query}`;
 }

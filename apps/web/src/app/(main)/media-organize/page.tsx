@@ -8,6 +8,7 @@ import {
   type MediaFileStrmState,
   type MediaOrganizationSummary
 } from "@/lib/media-organize.server";
+import { libraryDetailHref } from "@/lib/media-routes";
 import { EmptyState } from "@/components/empty-state";
 import { MediaFileActions } from "@/components/media-file-actions";
 import { Pagination } from "@/components/pagination";
@@ -144,9 +145,11 @@ export default async function MediaOrganizePage({
                 <div className="table-row media-file-row" key={file.id}>
                   <div className="media-file-cell">
                     <Link
-                      href={`/library/${file.mediaType}/${encodeURIComponent(
-                        file.externalId
-                      )}?source=${encodeURIComponent(file.metadataSource)}`}
+                      href={libraryDetailHref({
+                        metadataSource: file.metadataSource,
+                        mediaType: file.mediaType,
+                        externalId: file.externalId
+                      })}
                       className="list-row-title media-file-title"
                     >
                       {displayTitle}

@@ -15,6 +15,7 @@ import {
   metadataImageUrl,
   type MetadataRuntime
 } from "@/lib/metadata.server";
+import { mediaDetailHref } from "@/lib/media-routes";
 import { PosterRow } from "@/components/poster-row";
 import { EmptyState } from "@/components/empty-state";
 
@@ -235,9 +236,12 @@ function failureMessage(error: unknown): string {
 }
 
 function mediaHref(item: MetadataDiscoverGroup["items"][number]): string {
-  const query = new URLSearchParams({
-    source: item.source,
-    from: "discover"
-  });
-  return `/media/${item.mediaType}/${encodeURIComponent(item.externalId)}?${query}`;
+  return mediaDetailHref(
+    {
+      metadataSource: item.source,
+      mediaType: item.mediaType,
+      externalId: item.externalId
+    },
+    { from: "discover" }
+  );
 }

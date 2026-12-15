@@ -2,34 +2,65 @@ import { z } from "zod";
 import {
   AppError,
   assertValidSeasonNumbers,
+  assertValidSeasonToggles,
   isCloudClientId,
-  metadataProviderRegistry,
   SYSTEM_SUBSCRIPTION_SOURCE,
+  type DriveOrder,
+  type SeasonSubscriptionToggle,
   type MediaType
 } from "@drivevision/core";
 import { requireApiSession } from "@/lib/auth.server";
 import { fail, ok, parseJson } from "@/lib/api.server";
-import { withTransaction, queryOne } from "@/lib/db.server";
+import { queryOne } from "@/lib/db.server";
 import { getSettings } from "@/lib/settings.server";
-import { syncEpisodes } from "@/lib/media.server";
 import { getCatalogEntries } from "@/lib/catalog.server";
 import { driveOrderSchema } from "@/lib/drive-order.server";
 import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
-import { createLogger, logFailure } from "@/lib/logger.server";
-import {
-  getCachedMetadataDetail,
-  getCachedMetadataSeason
-} from "@/lib/metadata-cache.server";
 import { resolveMetadataIdentity } from "@/lib/metadata.server";
+import {
+  createSubscriptionsForSeasons,
+  reconcileSubscriptionSeasons
+} from "@/lib/subscription-write.server";
+import { createLogger, logFailure } from "@/lib/logger.server";
 
-const createSchema = z
+const seasonToggleSchema = z.object({
+  seasonNumber: z.number().int().min(1).max(100),
+  subscribed: z.boolean()
+});
+
+const requestSchema = z
   .object({
     metadataSource: z.string().trim().min(1).max(64),
     externalId: z.string().trim().min(1).max(200),
     mediaType: z.enum(["movie", "tv"]),
-    seasonNumbers: z.array(z.number().int().min(0)).min(1).max(100),
+    seasonNumbers: z
+      .array(z.number().int().min(0))
+      .min(1)
+      .max(100)
+      .optional(),
+    seasons: z.array(seasonToggleSchema).min(1).max(100).optional(),
     targetCloudAccountId: z.number().int().positive().nullable().optional(),
     driveOrder: driveOrderSchema.nullable().optional()
+  })
+  .superRefine((value, context) => {
+    if (!value.seasonNumbers && !value.seasons) {
+      context.addIssue({
+        code: "custom",
+        message: "请提供 seasonNumbers 或 seasons。"
+      });
+    }
+    if (value.seasonNumbers && value.seasons) {
+      context.addIssue({
+        code: "custom",
+        message: "seasonNumbers 和 seasons 不能同时提供。"
+      });
+    }
+    if (value.seasons && value.mediaType !== "tv") {
+      context.addIssue({
+        code: "custom",
+        message: "电影订阅不支持按季对账。"
+      });
+    }
   });
 
 export async function GET() {
@@ -43,17 +74,29 @@ export async function GET() {
 
 export async function POST(request: Request) {
   const session = await requireApiSession();
-  const subscriberName = session.sub.trim() || "管理员";
+  const actor = session.sub.trim() || "管理员";
+  const subscriberName = actor;
   const logger = createLogger("subscription");
   try {
     const cloudClients = await loadCloudClientDefinitions();
-    const input = await parseJson(request, (value) => createSchema.parse(value));
+    const input = await parseJson(request, (value) =>
+      requestSchema.parse(value)
+    );
     const mediaType = input.mediaType as MediaType;
-    assertValidSeasonNumbers(mediaType, input.seasonNumbers);
+    if (input.seasonNumbers) {
+      assertValidSeasonNumbers(mediaType, input.seasonNumbers);
+    }
+    if (input.seasons) {
+      assertValidSeasonToggles(input.seasons);
+    }
 
-    const targetId = input.targetCloudAccountId ?? null;
-    const driveOrder = input.driveOrder ?? null;
-    if (targetId !== null) {
+    const targetId = input.seasonNumbers
+      ? input.targetCloudAccountId ?? null
+      : null;
+    const driveOrder = input.seasonNumbers
+      ? input.driveOrder ?? null
+      : null;
+    if (input.seasonNumbers && targetId !== null) {
       const account = await queryOne<{
         id: number;
         cloud_client_id: string;
@@ -90,128 +133,62 @@ export async function POST(request: Request) {
       metadataSource: input.metadataSource,
       externalId: input.externalId
     });
-    if (
-      mediaType === "tv" &&
-      !metadataProviderRegistry.require(identity.source).manifest.capabilities
-        .season
-    ) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        "该元数据源不提供分集数据，暂不支持直接订阅剧集。"
-      );
-    }
-    const detail = (
-      await getCachedMetadataDetail(
+
+    if (input.seasons) {
+      const result = await reconcileSubscriptionSeasons({
         settings,
+        identity: {
+          source: identity.source,
+          externalId: identity.externalId,
+          mediaType
+        },
+        seasons: input.seasons as SeasonSubscriptionToggle[],
+        subscriberName,
+        actor
+      });
+      await logger.info("订阅开关状态已更新。", {
+        metadataSource: identity.source,
+        externalId: identity.externalId,
         mediaType,
-        identity.externalId,
-        { source: identity.source }
-      )
-    ).data;
-    if (mediaType === "tv") {
-      const availableSeasons = new Set(detail.seasons.map((season) => season.seasonNumber));
-      const invalid = input.seasonNumbers.find((season) => !availableSeasons.has(season));
-      if (invalid !== undefined) {
-        throw new AppError("VALIDATION_ERROR", `第 ${invalid} 季不存在。`);
-      }
+        createdSeasons: result.createdSeasons,
+        removedSeasons: result.removedSeasons,
+        unchangedSeasons: result.unchangedSeasons
+      });
+      return ok(result);
     }
 
-    const episodeSets = await Promise.all(
-      mediaType === "tv"
-        ? input.seasonNumbers.map(async (seasonNumber) => ({
-            seasonNumber,
-            episodes: (
-              await getCachedMetadataSeason(
-                settings,
-                identity.externalId,
-                seasonNumber,
-                { source: identity.source }
-              )
-            ).data
-          }))
-        : []
-    );
-
-    const result = await withTransaction(async (client) => {
-      const duplicates = await client.query<{ season_number: number }>(
-        `select season_number from subscription
-         where metadata_source = $1 and external_id = $2
-           and media_type = $3 and status = 'active'
-           and season_number = any($4::int[])`,
-        [
-          identity.source,
-          identity.externalId,
-          mediaType,
-          input.seasonNumbers
-        ]
-      );
-      if (duplicates.rowCount && duplicates.rowCount > 0) {
-        throw new AppError("DUPLICATE_SUBSCRIPTION", "该作品季已存在活跃订阅，请修改现有订阅。", {
-          details: { seasonNumbers: duplicates.rows.map((row) => row.season_number) }
-        });
-      }
-
-      const mediaItem = await client.query<{ id: number }>(
-        `select id from media_item
-         where metadata_source = $1 and external_id = $2 and media_type = $3`,
-        [identity.source, identity.externalId, mediaType]
-      );
-      const mediaItemId = mediaItem.rows[0]?.id ?? null;
-
-      for (const episodeSet of episodeSets) {
-        await syncEpisodes(
-          client,
-          identity,
-          episodeSet.episodes,
-          mediaItemId
-        );
-      }
-      const created = [];
-      for (const seasonNumber of input.seasonNumbers) {
-        const inserted = await client.query(
-          `insert into subscription (
-             metadata_source, external_id, media_item_id,
-             media_type, season_number, title, year,
-             target_cloud_account_id, drive_order,
-             subscriber_source, subscriber_name, status
-           ) values (
-             $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb,
-             $10, $11, 'active'
-           )
-           returning *`,
-          [
-            identity.source,
-            identity.externalId,
-            mediaItemId,
-            mediaType,
-            seasonNumber,
-            detail.title,
-            detail.year,
-            targetId,
-            driveOrder ? JSON.stringify(driveOrder) : null,
-            SYSTEM_SUBSCRIPTION_SOURCE,
-            subscriberName
-          ]
-        );
-        created.push(inserted.rows[0]);
-      }
-      return { subscriptions: created };
-    });
-
-    await logger.info(`已创建订阅《${detail.title}》。`, {
-      metadataSource: identity.source,
-      externalId: identity.externalId,
-      mediaType,
-      seasonNumbers: input.seasonNumbers,
+    const seasonNumbers = input.seasonNumbers ?? [];
+    const result = await createSubscriptionsForSeasons({
+      settings,
+      identity: {
+        source: identity.source,
+        externalId: identity.externalId,
+        mediaType
+      },
+      seasonNumbers,
       targetCloudAccountId: targetId,
-      driveOrder
+      driveOrder: driveOrder as DriveOrder | null,
+      subscriberSource: SYSTEM_SUBSCRIPTION_SOURCE,
+      subscriberName,
+      actor
     });
+    await logger.info(
+      `已创建订阅《${result.subscriptions[0]?.title ?? identity.externalId}》。`,
+      {
+        metadataSource: identity.source,
+        externalId: identity.externalId,
+        mediaType,
+        seasonNumbers,
+        targetCloudAccountId: targetId,
+        driveOrder
+      }
+    );
     return ok(result);
   } catch (error) {
     if (isUniqueViolation(error)) {
       const duplicate = new AppError(
         "DUPLICATE_SUBSCRIPTION",
-        "该作品季已存在活跃订阅，请修改现有订阅。"
+        "该作品季已存在订阅，请修改现有订阅。"
       );
       await logFailure({
         scope: "subscription",

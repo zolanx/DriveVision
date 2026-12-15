@@ -5,11 +5,12 @@ import {
 } from "@drivevision/core";
 import { requireApiSession } from "@/lib/auth.server";
 import { fail, ok, parseJson } from "@/lib/api.server";
-import { query, queryOne } from "@/lib/db.server";
+import { queryOne } from "@/lib/db.server";
 import { createLogger, logFailure } from "@/lib/logger.server";
 import { getSettings } from "@/lib/settings.server";
 import { resolveMetadataIdentity } from "@/lib/metadata.server";
 import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
+import { updateSubscriptionTarget } from "@/lib/subscription-write.server";
 
 const schema = z
   .object({
@@ -20,7 +21,8 @@ const schema = z
   });
 
 export async function PATCH(request: Request) {
-  await requireApiSession();
+  const session = await requireApiSession();
+  const actor = session.sub.trim() || "管理员";
   const logger = createLogger("subscription");
   try {
     const cloudClients = await loadCloudClientDefinitions();
@@ -61,23 +63,16 @@ export async function PATCH(request: Request) {
         );
       }
     }
-    const result = await query(
-      `update subscription
-       set target_cloud_account_id = $1
-       where metadata_source = $2 and external_id = $3
-         and media_type = $4 and status = 'active'
-       returning id, season_number`,
-      [
-        input.targetCloudAccountId,
-        identity.source,
-        identity.externalId,
-        input.mediaType
-      ]
-    );
-    if (result.rowCount === 0) {
-      throw new AppError("VALIDATION_ERROR", "没有可修改的活跃订阅。");
-    }
-    const updatedSeasons = result.rows.map((row) => row.season_number);
+    const { updatedSeasons } = await updateSubscriptionTarget({
+      settings,
+      identity: {
+        source: identity.source,
+        externalId: identity.externalId,
+        mediaType: input.mediaType
+      },
+      targetCloudAccountId: input.targetCloudAccountId,
+      actor
+    });
     await logger.info("订阅目标账号已更新。", {
       metadataSource: identity.source,
       externalId: identity.externalId,

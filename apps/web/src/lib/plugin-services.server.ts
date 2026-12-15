@@ -1,21 +1,23 @@
 import "server-only";
 import {
   AppError,
-  type MetadataEpisode,
   type PluginMetadataService,
   type PluginSubscriptionIdentity,
+  type PluginSubscriptionFromMetadataInput,
   type PluginSubscriptionResult,
   type PluginSubscriptionService,
-  type PluginSubscriptionSubscriber
+  type PluginSubscriptionFromMetadataResult
 } from "@drivevision/core";
-import { queryOne, withTransaction } from "./db.server";
 import {
   getCachedMetadataDetail,
   getCachedMetadataSeason
 } from "./metadata-cache.server";
-import { createMetadataRuntime } from "./metadata.server";
-import { syncEpisodes } from "./media.server";
-import type { AppSettings } from "./settings.server";
+import { createMetadataRuntime, resolveMetadataIdentity } from "./metadata.server";
+import { getSettings, type AppSettings } from "./settings.server";
+import {
+  ensureSubscriptionFromMetadata,
+  findPluginSubscription
+} from "./subscription-write.server";
 
 export function createPluginMetadataService(
   settings: AppSettings
@@ -52,95 +54,26 @@ export function createPluginSubscriptionService(): PluginSubscriptionService {
   return {
     find: findExistingSubscription,
     async ensureMovie(input) {
-      const existing = await findExistingSubscription(input);
-      if (existing) {
-        return { status: "existing", subscriptionId: existing };
-      }
-      const inserted = await queryOne<{ id: number }>(
-        `insert into subscription (
-           metadata_source, external_id, media_type, season_number,
-           title, year, target_cloud_account_id, drive_order,
-           subscriber_source, subscriber_name, status
-         ) values ($1, $2, 'movie', 0, $3, $4, null, null, $5, $6, 'active')
-         on conflict do nothing
-         returning id`,
-        [
-          input.metadataSource,
-          input.externalId,
-          input.title,
-          input.year,
-          input.subscriber.source,
-          input.subscriber.name
-        ]
-      );
-      if (inserted) {
-        return { status: "subscribed", subscriptionId: inserted.id };
-      }
-      const concurrent = await findExistingSubscription(input);
-      if (concurrent) {
-        return { status: "existing", subscriptionId: concurrent };
-      }
-      throw new AppError("INTERNAL_ERROR", "电影订阅创建失败。");
+      const result = await ensureFromMetadata({
+        metadataSource: input.metadataSource,
+        externalId: input.externalId,
+        mediaType: "movie",
+        subscriber: input.subscriber
+      });
+      return toPluginSubscriptionResult(result);
     },
     async ensureTv(input) {
-      const existing = await findExistingSubscription(input);
-      if (existing) {
-        return { status: "existing", subscriptionId: existing };
-      }
-      const result = await withTransaction(async (client) => {
-        const mediaItem = await client.query<{ id: number }>(
-          `select id from media_item
-           where metadata_source = $1 and external_id = $2 and media_type = 'tv'`,
-          [input.metadataSource, input.externalId]
-        );
-        await syncEpisodes(
-          client,
-          { source: input.metadataSource, externalId: input.externalId },
-          input.episodes,
-          mediaItem.rows[0]?.id ?? null
-        );
-        const inserted = await client.query<{ id: number }>(
-          `insert into subscription (
-             metadata_source, external_id, media_type, season_number,
-             title, year, target_cloud_account_id, drive_order,
-             subscriber_source, subscriber_name, status
-           ) values ($1, $2, 'tv', $3, $4, $5, null, null, $6, $7, 'active')
-           on conflict do nothing
-           returning id`,
-          [
-            input.metadataSource,
-            input.externalId,
-            input.seasonNumber,
-            input.title,
-            input.year,
-            input.subscriber.source,
-            input.subscriber.name
-          ]
-        );
-        if (inserted.rows[0]) {
-          return {
-            status: "subscribed" as const,
-            subscriptionId: inserted.rows[0].id
-          };
-        }
-        const concurrent = await client.query<{ id: number }>(
-          `select id from subscription
-           where metadata_source = $1 and external_id = $2
-             and media_type = 'tv' and season_number = $3
-             and status in ('active', 'completed')
-           order by case when status = 'active' then 0 else 1 end, id
-           limit 1`,
-          [input.metadataSource, input.externalId, input.seasonNumber]
-        );
-        if (concurrent.rows[0]) {
-          return {
-            status: "existing" as const,
-            subscriptionId: concurrent.rows[0].id
-          };
-        }
-        throw new AppError("INTERNAL_ERROR", "剧集订阅创建失败。");
+      const result = await ensureFromMetadata({
+        metadataSource: input.metadataSource,
+        externalId: input.externalId,
+        mediaType: "tv",
+        subscriber: input.subscriber,
+        seasonNumbers: [input.seasonNumber]
       });
-      return result;
+      return toPluginSubscriptionResult(result);
+    },
+    async ensureFromMetadata(input) {
+      return ensureFromMetadata(input);
     }
   };
 }
@@ -148,19 +81,58 @@ export function createPluginSubscriptionService(): PluginSubscriptionService {
 async function findExistingSubscription(
   input: PluginSubscriptionIdentity
 ): Promise<number | null> {
-  const row = await queryOne<{ id: number }>(
-    `select id from subscription
-     where metadata_source = $1 and external_id = $2
-       and media_type = $3 and season_number = $4
-       and status in ('active', 'completed')
-     order by case when status = 'active' then 0 else 1 end, id
-     limit 1`,
-    [
-      input.metadataSource,
-      input.externalId,
-      input.mediaType,
-      input.seasonNumber
-    ]
-  );
-  return row?.id ?? null;
+  const settings = await getSettings();
+  const identity = resolvePluginIdentity(settings, input);
+  return findPluginSubscription({
+    settings,
+    identity: {
+      metadataSource: identity.source,
+      externalId: identity.externalId,
+      mediaType: input.mediaType
+    },
+    seasonNumber: input.seasonNumber
+  });
+}
+
+async function ensureFromMetadata(
+  input: PluginSubscriptionFromMetadataInput & {
+    seasonNumbers?: readonly number[];
+  }
+): Promise<PluginSubscriptionFromMetadataResult> {
+  const settings = await getSettings();
+  const identity = resolvePluginIdentity(settings, input);
+  return ensureSubscriptionFromMetadata({
+    settings,
+    identity: {
+      source: identity.source,
+      externalId: identity.externalId,
+      mediaType: input.mediaType
+    },
+    subscriberSource: input.subscriber.source,
+    subscriberName: input.subscriber.name,
+    seasonNumbers: input.seasonNumbers
+  });
+}
+
+function resolvePluginIdentity(
+  settings: AppSettings,
+  input: Pick<
+    PluginSubscriptionIdentity,
+    "metadataSource" | "externalId" | "mediaType"
+  >
+) {
+  return resolveMetadataIdentity(settings, {
+    mediaType: input.mediaType,
+    metadataSource: input.metadataSource,
+    externalId: input.externalId
+  });
+}
+
+function toPluginSubscriptionResult(
+  result: PluginSubscriptionFromMetadataResult
+): PluginSubscriptionResult {
+  return {
+    status: result.status,
+    subscriptionId: result.subscriptionId
+  };
 }

@@ -3,15 +3,25 @@ import Link from "next/link";
 import { ArrowLeft, Settings2, Star, StarHalf, UserRound } from "lucide-react";
 import type { MediaType, MetadataCreditPerson } from "@drivevision/core";
 import { getSettings } from "@/lib/settings.server";
-import { query } from "@/lib/db.server";
 import { getCachedMetadataDetail } from "@/lib/metadata-cache.server";
 import {
   createMetadataRuntime,
   metadataImageUrl,
-  resolveMetadataRequestIdentity,
+  resolveMetadataIdentity,
   type MetadataRuntime
 } from "@/lib/metadata.server";
+import {
+  firstSearchValue,
+  parseMediaIdentitySearch,
+  subscriptionDetailHref
+} from "@/lib/media-routes";
+import {
+  getOpenConflictsForWork
+} from "@/lib/media-links.server";
+import { getCrossSourceStatus } from "@/lib/subscription-status.server";
 import { EmptyState } from "@/components/empty-state";
+import { SubscriptionHeart } from "@/components/subscription-controls";
+import { MediaLinkControls } from "@/components/media-link-controls";
 
 export const metadata = { title: "作品详情" };
 
@@ -19,37 +29,39 @@ const regionNames = new Intl.DisplayNames(["zh-CN"], { type: "region" });
 const numberFormat = new Intl.NumberFormat("zh-CN");
 
 export default async function MediaDetailPage({
-  params,
   searchParams
 }: {
-  params: Promise<{ mediaType: string; externalId: string }>;
-  searchParams: Promise<{ source?: string; from?: string; q?: string }>;
+  searchParams: Promise<{
+    media_source?: string | string[];
+    media_type?: string | string[];
+    media_id?: string | string[];
+    from?: string | string[];
+    q?: string | string[];
+  }>;
 }) {
-  const [{ mediaType: rawType, externalId: rawId }, search] = await Promise.all([
-    params,
-    searchParams
-  ]);
-  if (rawType !== "movie" && rawType !== "tv") {
+  const search = await searchParams;
+  const parsed = parseMediaIdentitySearch(search);
+  if (parsed.status !== "valid") {
     return <EmptyState title="页面不存在" description="页面地址无效。" />;
   }
-  const mediaType = rawType as MediaType;
-  const externalId = rawId.trim();
-  if (!externalId) {
-    return <EmptyState title="页面不存在" description="页面地址无效。" />;
-  }
-  const searchHref = search.q
-    ? `/search?q=${encodeURIComponent(search.q)}`
+  const { identity: routeIdentity } = parsed;
+  const mediaType = routeIdentity.mediaType as MediaType;
+  const externalId = routeIdentity.externalId;
+  const searchQuery = firstSearchValue(search.q)?.trim() ?? "";
+  const from = firstSearchValue(search.from);
+  const searchHref = searchQuery
+    ? `/search?q=${encodeURIComponent(searchQuery)}`
     : "/search";
   const backLink =
-    search.from === "discover"
+    from === "discover"
       ? { href: "/discover", label: "返回推荐" }
       : { href: searchHref, label: "返回搜索" };
 
   try {
     const settings = await getSettings();
-    const identity = await resolveMetadataRequestIdentity({
+    const identity = resolveMetadataIdentity(settings, {
       mediaType,
-      metadataSource: search.source,
+      metadataSource: routeIdentity.metadataSource,
       externalId
     });
     const runtime = createMetadataRuntime(settings, identity.source);
@@ -58,17 +70,25 @@ export default async function MediaDetailPage({
         source: runtime.source
       })
     ).data;
-    const subscriptions = await query<{
-      season_number: number;
-      status: "active" | "completed";
-    }>(
-      `select season_number, status
-       from subscription
-       where metadata_source = $1 and external_id = $2 and media_type = $3
-         and status in ('active', 'completed')
-       order by season_number`,
-      [runtime.source, identity.externalId, mediaType]
+    const sourceIdentity = {
+      metadataSource: runtime.source,
+      mediaType,
+      externalId: identity.externalId
+    };
+    const status = await getCrossSourceStatus(
+      settings,
+      {
+        ...sourceIdentity,
+        title: detail.title,
+        originalTitle: detail.originalTitle,
+        year: detail.year
+      },
+      { lookup: true }
     );
+    const conflicts = await getOpenConflictsForWork({
+      canonicalIdentity: status.canonicalIdentity,
+      sourceIdentity
+    });
     const backdropUrl = metadataImageUrl(runtime, detail.backdropPath, "original");
     const posterUrl = metadataImageUrl(runtime, detail.posterPath, "medium");
     const credits = detail.credits;
@@ -76,12 +96,19 @@ export default async function MediaDetailPage({
     const writers = credits?.writers ?? [];
     const cast = credits?.cast ?? [];
     const canSubscribe =
-      mediaType === "movie" || runtime.manifest.capabilities.season;
-    const hasSubscription = subscriptions.rows.length > 0;
-    const subscribeHref = subscriptionHref(
-      runtime.source,
-      mediaType,
-      identity.externalId
+      mediaType === "movie" ||
+      Boolean(runtime.client.resolveCanonical) ||
+      Boolean(runtime.client.resolveSubscription) ||
+      runtime.manifest.capabilities.season;
+    const hasSubscription = status.subscribed;
+    const subscribedSeasonSet = new Set(status.subscribedSeasons);
+    const subscribeHref = subscriptionDetailHref(
+      {
+        metadataSource: runtime.source,
+        mediaType,
+        externalId: identity.externalId
+      },
+      { from: "media" }
     );
 
     return (
@@ -160,23 +187,50 @@ export default async function MediaDetailPage({
               </div>
               <div className="media-detail-actions">
                 {canSubscribe ? (
-                  <Link href={subscribeHref} className="button">
-                    <Settings2 size={15} />
-                    {hasSubscription ? "管理订阅" : "订阅"}
-                  </Link>
+                  <>
+                    <SubscriptionHeart
+                      metadataSource={runtime.source}
+                      externalId={identity.externalId}
+                      mediaType={mediaType}
+                      title={detail.title}
+                      subscribed={hasSubscription}
+                      fullyIngested={status.fullyIngested}
+                    />
+                    {hasSubscription ? (
+                      <Link
+                        href={subscribeHref}
+                        className="button-secondary"
+                      >
+                        <Settings2 size={15} />
+                        管理订阅
+                      </Link>
+                    ) : null}
+                  </>
                 ) : (
                   <span className="badge badge-muted">
                     该数据源暂不支持直接订阅
                   </span>
                 )}
-                {subscriptions.rows.length > 0 ? (
+                {hasSubscription ? (
                   <span className="badge badge-success">
                     {mediaType === "movie"
                       ? "已订阅"
-                      : `已订阅 ${subscriptions.rows.length} 季`}
+                      : `已订阅 ${status.subscribedSeasons.length} 季`}
                   </span>
                 ) : null}
+                {status.fullyIngested ? (
+                  <span className="badge badge-success">已完成入库</span>
+                ) : null}
               </div>
+              {status.isCanonical ? null : (
+                <MediaLinkControls
+                  identity={sourceIdentity}
+                  linkStatus={status.linkStatus}
+                  canonicalIdentity={status.canonicalIdentity}
+                  seasonMappings={status.seasonMappings}
+                  conflicts={conflicts}
+                />
+              )}
             </div>
           </div>
         </section>
@@ -221,9 +275,14 @@ export default async function MediaDetailPage({
                           {season.airDate ? ` · ${season.airDate}` : ""}
                         </div>
                       </div>
-                      <span className="badge badge-muted">
-                        第 {season.seasonNumber} 季
-                      </span>
+                      <div className="row">
+                        {subscribedSeasonSet.has(season.seasonNumber) ? (
+                          <span className="badge badge-success">已订阅</span>
+                        ) : null}
+                        <span className="badge badge-muted">
+                          第 {season.seasonNumber} 季
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -386,15 +445,6 @@ function RatingStars({ value }: { value: number }) {
       })}
     </div>
   );
-}
-
-function subscriptionHref(
-  source: string,
-  mediaType: MediaType,
-  externalId: string
-): string {
-  const params = new URLSearchParams({ source, from: "media" });
-  return `/title/${mediaType}/${encodeURIComponent(externalId)}?${params}`;
 }
 
 function countryLabel(code: string): string {

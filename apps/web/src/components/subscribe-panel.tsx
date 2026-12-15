@@ -40,6 +40,7 @@ export function SubscribePanel({
   externalId,
   mediaType,
   seasons,
+  seasonsWarning,
   accounts,
   activeSeasons,
   currentTarget,
@@ -50,6 +51,7 @@ export function SubscribePanel({
   externalId: string;
   mediaType: MediaType;
   seasons: SeasonOption[];
+  seasonsWarning?: string | null;
   accounts: Array<{
     id: number;
     cloudClientId: CloudClientId;
@@ -96,7 +98,10 @@ export function SubscribePanel({
     useState<Feedback>(null);
   const [cancelFeedback, setCancelFeedback] = useState<Feedback>(null);
 
-  const hasActive = activeSeasons.length > 0;
+  const hasSubscriptions = activeSeasons.length > 0;
+  const hasActive = activeSeasons.some(
+    (season) => season.status === "active"
+  );
   const effectiveDriveOrder = normalizeDriveOrder(driveOrder, accounts);
 
   function toggleSeason(seasonNumber: number) {
@@ -300,7 +305,7 @@ export function SubscribePanel({
     <div className="subscribe-settings">
       <header className="subscribe-head">
         <div className="meta-label">订阅设置</div>
-        <h2>{hasActive ? "管理订阅" : "创建订阅"}</h2>
+        <h2>{hasSubscriptions ? "管理订阅" : "创建订阅"}</h2>
         <p>
           账号和顺序分开保存，只影响后续巡检，不会迁移已有文件。
         </p>
@@ -431,6 +436,12 @@ export function SubscribePanel({
         ) : null}
       </section>
 
+      {seasonsWarning ? (
+        <div className="notice-box" role="status">
+          {seasonsWarning}
+        </div>
+      ) : null}
+
       {hasChoices ? (
         <section className="subscribe-block">
           <div className="subscribe-block-head">
@@ -438,9 +449,9 @@ export function SubscribePanel({
               <Check size={16} />
             </span>
             <div>
-              <h3>{hasActive ? "添加订阅季" : "选择订阅季"}</h3>
+              <h3>{hasSubscriptions ? "添加订阅季" : "选择订阅季"}</h3>
               <p>
-                {hasActive
+                {hasSubscriptions
                   ? "新订阅季使用上方当前的账号和顺序设置。"
                   : "可一次选择多季；电影直接订阅。"}
               </p>
@@ -485,9 +496,15 @@ export function SubscribePanel({
             <FeedbackToast feedback={createFeedback} />
           </div>
         </section>
-      ) : (
-        <div className="subscribe-block-note">全部可选季均已订阅</div>
-      )}
+      ) : !seasonsWarning ? (
+        <div className="subscribe-block-note">
+          {mediaType === "movie"
+            ? "电影已订阅"
+            : seasons.length === 0
+              ? "暂无可订阅的季"
+              : "全部可选季均已订阅"}
+        </div>
+      ) : null}
 
       {hasActive ? (
         <section className="subscribe-block">
@@ -521,7 +538,7 @@ export function SubscribePanel({
         </section>
       ) : null}
 
-      {hasActive ? (
+      {hasSubscriptions ? (
         <section className="subscribe-block is-danger">
           <div className="subscribe-block-head">
             <span className="subscribe-block-icon" aria-hidden="true">
@@ -534,8 +551,16 @@ export function SubscribePanel({
           </div>
           <div className="subscribe-current-list">
             {activeSeasons.map((season) => (
-              <span className="badge badge-success" key={season.seasonNumber}>
+              <span
+                className={`badge ${
+                  season.status === "active"
+                    ? "badge-success"
+                    : "badge-muted"
+                }`}
+                key={season.seasonNumber}
+              >
                 {mediaType === "movie" ? "电影" : `第 ${season.seasonNumber} 季`}
+                {season.status === "completed" ? " · 已完成" : ""}
               </span>
             ))}
           </div>

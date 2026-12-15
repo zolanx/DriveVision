@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   assertValidSeasonNumbers,
   computeEpisodeCoverage,
+  isFullyIngested,
   isSeriesFinished,
+  planSubscriptionReconciliation,
   subscriptionSubscriberLabel,
   subscriptionShouldComplete
 } from "../src/subscriptions";
@@ -87,10 +89,82 @@ describe("subscription completion", () => {
 
   it("recognizes cancelled shows and validates season inputs", () => {
     expect(isSeriesFinished("Canceled")).toBe(true);
+    expect(isSeriesFinished("已完结")).toBe(true);
+    expect(isSeriesFinished("已取消")).toBe(true);
+    expect(isSeriesFinished("连载中")).toBe(false);
     expect(() => assertValidSeasonNumbers("movie", [0])).not.toThrow();
     expect(() => assertValidSeasonNumbers("tv", [2, 1])).not.toThrow();
     expect(() => assertValidSeasonNumbers("tv", [])).toThrow();
     expect(() => assertValidSeasonNumbers("movie", [1])).toThrow();
+  });
+});
+
+describe("full library ingestion", () => {
+  it("treats a movie as fully ingested when its coverage exists", () => {
+    expect(
+      isFullyIngested({
+        mediaType: "movie",
+        metadataStatus: "Released",
+        episodes: [],
+        coverage: [{ seasonNumber: 0, episodeNumber: 0, state: "ingested" }]
+      })
+    ).toBe(true);
+    expect(
+      isFullyIngested({
+        mediaType: "movie",
+        metadataStatus: "Released",
+        episodes: [],
+        coverage: []
+      })
+    ).toBe(false);
+  });
+
+  it("requires a finished series and all aired regular episodes covered", () => {
+    const base = {
+      mediaType: "tv" as const,
+      metadataStatus: "Ended",
+      episodes: [
+        { seasonNumber: 1, episodeNumber: 1, airDate: "2026-01-01" },
+        { seasonNumber: 1, episodeNumber: 2, airDate: "2026-01-08" },
+        { seasonNumber: 1, episodeNumber: 3, airDate: "2099-01-01" }
+      ],
+      coverage: [
+        { seasonNumber: 1, episodeNumber: 1, state: "ingested" as const },
+        { seasonNumber: 1, episodeNumber: 2, state: "ahead" as const }
+      ],
+      today: new Date("2026-02-01T00:00:00Z")
+    };
+    expect(isFullyIngested(base)).toBe(true);
+    expect(
+      isFullyIngested({ ...base, metadataStatus: "Returning Series" })
+    ).toBe(false);
+    expect(
+      isFullyIngested({
+        ...base,
+        coverage: base.coverage.slice(0, 1)
+      })
+    ).toBe(false);
+  });
+
+  it("excludes specials and ignored seasons from full ingestion", () => {
+    const base = {
+      mediaType: "tv" as const,
+      metadataStatus: "Ended",
+      episodes: [
+        { seasonNumber: 0, episodeNumber: 1, airDate: "2025-01-01" },
+        { seasonNumber: 1, episodeNumber: 1, airDate: "2026-01-01" },
+        { seasonNumber: 2, episodeNumber: 1, airDate: "2026-02-01" }
+      ],
+      coverage: [
+        { seasonNumber: 1, episodeNumber: 1, state: "ingested" as const }
+      ],
+      ignoredSeasonNumbers: [2],
+      today: new Date("2026-03-01T00:00:00Z")
+    };
+    expect(isFullyIngested(base)).toBe(true);
+    expect(
+      isFullyIngested({ ...base, ignoredSeasonNumbers: [] })
+    ).toBe(false);
   });
 });
 
@@ -107,5 +181,46 @@ describe("subscription subscriber labels", () => {
     expect(
       subscriptionSubscriberLabel(DOUBAN_WISH_PLUGIN_ID, "阿北")
     ).toBe("豆瓣想看[阿北]");
+  });
+});
+
+describe("subscription reconciliation", () => {
+  it("plans creates, removals, and unchanged seasons", () => {
+    expect(
+      planSubscriptionReconciliation({
+        mediaType: "tv",
+        existingSeasons: [1, 2],
+        desired: [
+          { seasonNumber: 1, subscribed: true },
+          { seasonNumber: 2, subscribed: false },
+          { seasonNumber: 3, subscribed: true },
+          { seasonNumber: 4, subscribed: false }
+        ]
+      })
+    ).toEqual({
+      create: [3],
+      remove: [2],
+      unchanged: [1, 4]
+    });
+  });
+
+  it("rejects movie reconciliation and duplicate toggles", () => {
+    expect(() =>
+      planSubscriptionReconciliation({
+        mediaType: "movie",
+        existingSeasons: [],
+        desired: [{ seasonNumber: 1, subscribed: true }]
+      })
+    ).toThrow();
+    expect(() =>
+      planSubscriptionReconciliation({
+        mediaType: "tv",
+        existingSeasons: [],
+        desired: [
+          { seasonNumber: 1, subscribed: true },
+          { seasonNumber: 1, subscribed: false }
+        ]
+      })
+    ).toThrow();
   });
 });

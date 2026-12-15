@@ -115,7 +115,10 @@ export function createMetadataRuntime(
     return {
       source,
       manifest: provider.manifest,
-      client: provider.createClient(config)
+      client: provider.createClient(config, {
+        resolveMetadataClient: (targetSource) =>
+          createMetadataRuntime(settings, targetSource).client
+      })
     };
   } catch (error) {
     if (isAppError(error)) {

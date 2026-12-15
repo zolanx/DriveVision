@@ -4,13 +4,13 @@ const CAPABILITY = {
   id: "douban",
   type: "metadata-provider",
   label: "豆瓣",
-  description: "豆瓣电影与剧集元数据源。",
+  description: "豆瓣电影与剧集元数据源，支持豆瓣身份订阅解析。",
   capabilities: {
     discover: true,
     discoverAll: false,
     search: true,
     detail: true,
-    season: false,
+    season: true,
     healthCheck: false
   }
 };

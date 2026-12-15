@@ -47,6 +47,7 @@ export async function getSubscriptionCalendarMonth(
         and s.media_type = 'tv'
         and s.season_number = e.season_number
         and s.status = 'active'
+        and s.metadata_source = 'tmdb'
        where e.air_date >= $1::date
          and e.air_date < $2::date
        order by e.air_date, s.title, e.season_number, e.episode_number`,
@@ -81,6 +82,7 @@ export async function getSubscriptionCalendarMonth(
          ) cache_row on true
          where s.media_type = 'movie'
            and s.status = 'active'
+           and s.metadata_source = 'tmdb'
        )
        select release_date::text as air_date,
               metadata_source, external_id,
@@ -97,7 +99,7 @@ export async function getSubscriptionCalendarMonth(
     queryOne<{ count: number }>(
       `select count(*)::int as count
        from subscription
-       where status = 'active'`
+       where status = 'active' and metadata_source = 'tmdb'`
     )
   ]);
 

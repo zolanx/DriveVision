@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { isValidCronExpression } from "./cron";
-import type { MetadataMediaSummary } from "./metadata";
+import type { MetadataMediaSummary, MetadataSeason } from "./metadata";
 import { stripSeasonQualifier } from "./search-query";
 import type { MediaType } from "./types";
 
@@ -243,6 +243,51 @@ export function pickMetadataCandidate(
       entry.candidate.externalId !== best.candidate.externalId
   );
   return tied.length > 0 ? null : best.candidate;
+}
+
+export function selectDoubanTmdbSeasonNumber(input: {
+  title: string;
+  year: number | null;
+  parsedSeason: number | null;
+  tmdbSeasons: readonly MetadataSeason[];
+}): number {
+  const seasons = input.tmdbSeasons.filter(
+    (season) => season.seasonNumber > 0 && season.episodeCount > 0
+  );
+  if (input.parsedSeason !== null) {
+    const season = seasons.find(
+      (candidate) => candidate.seasonNumber === input.parsedSeason
+    );
+    if (!season) {
+      throw new Error(`TMDB 中没有《${input.title}》第 ${input.parsedSeason} 季。`);
+    }
+    if (
+      input.year &&
+      season.airDate &&
+      Number(season.airDate.slice(0, 4)) &&
+      Math.abs(Number(season.airDate.slice(0, 4)) - input.year) > 1
+    ) {
+      throw new Error(
+        `《${input.title}》与 TMDB 第 ${input.parsedSeason} 季首播年份不一致。`
+      );
+    }
+    return input.parsedSeason;
+  }
+
+  const yearMatched = input.year
+    ? seasons.filter(
+        (season) =>
+          season.airDate &&
+          Number(season.airDate.slice(0, 4)) === input.year
+      )
+    : [];
+  if (yearMatched.length === 1) {
+    return yearMatched[0]!.seasonNumber;
+  }
+  if (seasons.length === 1) {
+    return seasons[0]!.seasonNumber;
+  }
+  throw new Error(`无法从豆瓣标题识别《${input.title}》的季号。`);
 }
 
 function compactTitleNames(values: Array<string | null | undefined>): Set<string> {

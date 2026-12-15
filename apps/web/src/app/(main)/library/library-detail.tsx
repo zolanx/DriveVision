@@ -3,53 +3,102 @@ import Link from "next/link";
 import { ArrowLeft, HardDrive, PlayCircle } from "lucide-react";
 import {
   isAired,
+  type CanonicalSeasonMapping,
   type MediaType
 } from "@drivevision/core";
-import { getCatalogEntry, getEpisodeStates } from "@/lib/catalog.server";
+import {
+  getCatalogEntry,
+  getEpisodeStates,
+  type CatalogEntry,
+  type EpisodeState
+} from "@/lib/catalog.server";
 import { getSettings } from "@/lib/settings.server";
+import {
+  getOpenConflictsForWork,
+  resolveMediaIdentity,
+  type MediaIdentityResolution
+} from "@/lib/media-links.server";
+import {
+  subscriptionDetailHref,
+  type MediaRouteIdentity
+} from "@/lib/media-routes";
 import { EmptyState } from "@/components/empty-state";
 import { LibraryDelete } from "@/components/library-delete";
 import { LibraryMaintenance } from "@/components/library-maintenance";
-import {
-  metadataImageUrlForSource,
-  resolveMetadataRequestIdentity
-} from "@/lib/metadata.server";
+import { metadataImageUrlForSource } from "@/lib/metadata.server";
 
-export const metadata = { title: "媒体详情" };
-
-export default async function LibraryDetailPage({
-  params,
-  searchParams
+export async function LibraryDetail({
+  identity
 }: {
-  params: Promise<{ mediaType: string; externalId: string }>;
-  searchParams: Promise<{ source?: string }>;
+  identity: MediaRouteIdentity;
 }) {
-  const [{ mediaType: rawType, externalId: rawId }, { source }] = await Promise.all([
-    params,
-    searchParams
-  ]);
-  if (rawType !== "movie" && rawType !== "tv") {
-    return <EmptyState title="页面不存在" description="页面地址无效。" />;
-  }
-  const mediaType = rawType as MediaType;
-  const identity = await resolveMetadataRequestIdentity({
-    mediaType,
-    externalId: rawId,
-    metadataSource: source
+  const mediaType = identity.mediaType;
+  const settings = await getSettings();
+  const requestIdentity = {
+    metadataSource: identity.metadataSource,
+    externalId: identity.externalId,
+    mediaType
+  };
+  const resolution = await resolveMediaIdentity(settings, requestIdentity, {
+    lookup: true,
+    persist: true
   });
-  const [entry, episodeStates, settings] = await Promise.all([
-    getCatalogEntry({
-      metadataSource: identity.source,
-      externalId: identity.externalId,
+  const conflicts = await getOpenConflictsForWork({
+    canonicalIdentity: resolution.canonicalIdentity,
+    sourceIdentity: requestIdentity
+  });
+  let dataIdentity = requestIdentity;
+  let entry: CatalogEntry | null = null;
+  let episodeStates: EpisodeState[] = [];
+  if (
+    resolution.linkStatus === "linked" &&
+    resolution.canonicalIdentity &&
+    conflicts.length === 0 &&
+    (mediaType === "movie" || resolution.seasonMappings.length > 0)
+  ) {
+    const canonicalIdentity = {
+      metadataSource: resolution.canonicalIdentity.metadataSource,
+      externalId: resolution.canonicalIdentity.externalId,
       mediaType
-    }),
-    getEpisodeStates({
-      metadataSource: identity.source,
-      externalId: identity.externalId,
+    };
+    const canonicalEntry = await getCatalogEntry(canonicalIdentity);
+    if (canonicalEntry) {
+      const canonicalEpisodes =
+        mediaType === "tv"
+          ? await getEpisodeStates(canonicalIdentity)
+          : [];
+      entry = mapCanonicalEntryForSource(canonicalEntry, resolution);
+      episodeStates = mapCanonicalEpisodesForSource(
+        canonicalEpisodes,
+        resolution.seasonMappings
+      );
+      dataIdentity = canonicalIdentity;
+    }
+  }
+  if (!entry) {
+    entry = await getCatalogEntry(requestIdentity);
+    episodeStates =
+      mediaType === "tv"
+        ? await getEpisodeStates(requestIdentity)
+        : [];
+    dataIdentity = requestIdentity;
+  }
+  if (!entry && resolution.canonicalIdentity) {
+    const canonicalIdentity = {
+      metadataSource: resolution.canonicalIdentity.metadataSource,
+      externalId: resolution.canonicalIdentity.externalId,
       mediaType
-    }),
-    getSettings()
-  ]);
+    };
+    const canonicalEntry = await getCatalogEntry(canonicalIdentity);
+    if (canonicalEntry) {
+      entry = canonicalEntry;
+      episodeStates =
+        mediaType === "tv"
+          ? await getEpisodeStates(canonicalIdentity)
+          : [];
+      dataIdentity = canonicalIdentity;
+    }
+  }
   if (!entry) {
     return (
       <>
@@ -61,7 +110,12 @@ export default async function LibraryDetailPage({
           title="媒体库中没有该作品"
           description="订阅后需要完成一次文件入库，媒体库条目才会创建。"
           action={
-            <Link href={titleHref(identity.source, mediaType, identity.externalId)} className="button">
+            <Link
+              href={subscriptionDetailHref(identity, {
+                from: "library"
+              })}
+              className="button"
+            >
               创建订阅
             </Link>
           }
@@ -164,19 +218,25 @@ export default async function LibraryDetailPage({
             </div>
             <p>{entry.overview || "暂无简介。"}</p>
             <div className="row wrap">
-              <Link href={titleHref(entry.metadataSource, entry.mediaType, entry.externalId)} className="button-secondary">
+              <Link
+                href={subscriptionDetailHref(
+                  identity,
+                  { from: "library" }
+                )}
+                className="button-secondary"
+              >
                 <PlayCircle size={15} />
                 订阅设置
               </Link>
               <LibraryMaintenance
                 mediaType={entry.mediaType}
-                metadataSource={entry.metadataSource}
-                externalId={entry.externalId}
+                metadataSource={dataIdentity.metadataSource}
+                externalId={dataIdentity.externalId}
               />
               <LibraryDelete
                 mediaType={entry.mediaType}
-                metadataSource={entry.metadataSource}
-                externalId={entry.externalId}
+                metadataSource={dataIdentity.metadataSource}
+                externalId={dataIdentity.externalId}
                 title={entry.title}
                 hasActiveSubscription={entry.subscriptionStatus === "active"}
               />
@@ -347,6 +407,117 @@ export default async function LibraryDetailPage({
   );
 }
 
+function mapCanonicalEntryForSource(
+  entry: CatalogEntry,
+  resolution: MediaIdentityResolution
+): CatalogEntry {
+  if (
+    entry.mediaType === "movie" ||
+    resolution.linkStatus !== "linked" ||
+    !resolution.canonicalIdentity ||
+    resolution.seasonMappings.length === 0
+  ) {
+    return entry;
+  }
+  const seasons = resolution.seasonMappings.map((mapping) => {
+    const matched = entry.seasons.filter((season) =>
+      mapping.canonicalSeasonNumbers.includes(season.seasonNumber)
+    );
+    const current =
+      matched.find((season) => season.subscriptionStatus === "active") ??
+      matched.find((season) => season.subscriptionStatus === "completed") ??
+      matched[0] ??
+      null;
+    const subscriptionStatus = matched.some(
+      (season) => season.subscriptionStatus === "active"
+    )
+      ? ("active" as const)
+      : matched.some((season) => season.subscriptionStatus === "completed")
+        ? ("completed" as const)
+        : current?.subscriptionStatus ?? null;
+    return {
+      seasonNumber: mapping.sourceSeasonNumber,
+      subscriptionStatus,
+      completionMode: current?.completionMode ?? null,
+      targetAccountId: current?.targetAccountId ?? null,
+      targetAccountName: current?.targetAccountName ?? null,
+      subscriberSource: current?.subscriberSource ?? null,
+      subscriberName: current?.subscriberName ?? null,
+      totalEpisodes: sumBy(matched, (season) => season.totalEpisodes),
+      airedEpisodes: sumBy(matched, (season) => season.airedEpisodes),
+      coveredEpisodes: sumBy(matched, (season) => season.coveredEpisodes),
+      coveredAiredEpisodes: sumBy(
+        matched,
+        (season) => season.coveredAiredEpisodes
+      ),
+      ignoredEpisodes: sumBy(matched, (season) => season.ignoredEpisodes),
+      ignoredAiredEpisodes: sumBy(
+        matched,
+        (season) => season.ignoredAiredEpisodes
+      )
+    };
+  });
+  return {
+    ...entry,
+    seasons,
+    subscriptionStatus: seasons.some(
+      (season) => season.subscriptionStatus === "active"
+    )
+      ? "active"
+      : seasons.some(
+            (season) => season.subscriptionStatus === "completed"
+          )
+        ? "completed"
+        : null
+  };
+}
+
+function mapCanonicalEpisodesForSource(
+  episodes: EpisodeState[],
+  mappings: CanonicalSeasonMapping[]
+): EpisodeState[] {
+  const mapped = new Map<string, EpisodeState>();
+  for (const episode of episodes) {
+    for (const mapping of mappings) {
+      if (!mapping.canonicalSeasonNumbers.includes(episode.season_number)) {
+        continue;
+      }
+      const key = `${mapping.sourceSeasonNumber}:${episode.episode_number}`;
+      const candidate: EpisodeState = {
+        ...episode,
+        season_number: mapping.sourceSeasonNumber
+      };
+      const existing = mapped.get(key);
+      if (
+        !existing ||
+        episodeStateRank(candidate.state) > episodeStateRank(existing.state)
+      ) {
+        mapped.set(key, candidate);
+      }
+    }
+  }
+  return [...mapped.values()].sort(
+    (left, right) =>
+      left.season_number - right.season_number ||
+      left.episode_number - right.episode_number
+  );
+}
+
+function episodeStateRank(state: EpisodeState["state"]): number {
+  const ranks: Record<EpisodeState["state"], number> = {
+    covered: 4,
+    ahead: 3,
+    missing: 2,
+    unaired: 1,
+    ignored: 0
+  };
+  return ranks[state];
+}
+
+function sumBy<T>(items: T[], pick: (item: T) => number): number {
+  return items.reduce((sum, item) => sum + pick(item), 0);
+}
+
 function MovieState({ entry }: { entry: NonNullable<Awaited<ReturnType<typeof getCatalogEntry>>> }) {
   const season = entry.seasons[0];
   const covered = (season?.coveredEpisodes ?? 0) > 0;
@@ -366,13 +537,4 @@ function MovieState({ entry }: { entry: NonNullable<Awaited<ReturnType<typeof ge
       </div>
     </div>
   );
-}
-
-function titleHref(
-  source: string,
-  mediaType: MediaType,
-  externalId: string
-): string {
-  const query = new URLSearchParams({ source, from: "library" });
-  return `/title/${mediaType}/${encodeURIComponent(externalId)}?${query}`;
 }

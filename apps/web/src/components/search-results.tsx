@@ -3,7 +3,11 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import type { MediaType } from "@drivevision/core";
+import {
+  resolveSearchCardState,
+  type MediaType
+} from "@drivevision/core";
+import { SubscriptionHeart } from "@/components/subscription-controls";
 
 export interface SearchResultItem {
   key: string;
@@ -13,6 +17,12 @@ export interface SearchResultItem {
   mediaType: MediaType;
   posterUrl: string | null;
   rating: string | null;
+  metadataSource: string;
+  externalId: string;
+  subscribed: boolean;
+  fullyIngested: boolean;
+  subscribedSeasons: number[];
+  canSubscribe: boolean;
 }
 
 export interface SearchSourceTab {
@@ -79,10 +89,18 @@ export function SearchResults({ groups }: { groups: SearchSourceTab[] }) {
 }
 
 function SearchResultCard({ item }: { item: SearchResultItem }) {
+  const cardState = resolveSearchCardState({
+    fullyIngested: item.fullyIngested,
+    subscribed: item.subscribed
+  });
   return (
     <article className="search-poster-card">
-      <Link href={item.href}>
-        <div className="search-poster-frame">
+      <div className="search-poster-frame">
+        <Link
+          href={item.href}
+          className="search-poster-cover-link"
+          aria-label={`查看《${item.title}》详情`}
+        >
           {item.posterUrl ? (
             <Image
               src={item.posterUrl}
@@ -95,18 +113,45 @@ function SearchResultCard({ item }: { item: SearchResultItem }) {
           ) : (
             <div className="poster-placeholder">{item.title.slice(0, 1)}</div>
           )}
-          <span className="search-poster-type">
-            {item.mediaType === "movie" ? "电影" : "电视剧"}
+        </Link>
+        <span className="search-poster-type">
+          {item.mediaType === "movie" ? "电影" : "电视剧"}
+        </span>
+        {item.rating ? (
+          <span
+            className="search-poster-rating"
+            title={`${item.rating} / 10`}
+          >
+            {item.rating}
           </span>
-          {item.rating ? (
-            <span
-              className="search-poster-rating"
-              title={`${item.rating} / 10`}
-            >
-              {item.rating}
-            </span>
-          ) : null}
-        </div>
+        ) : null}
+        {item.mediaType === "tv" &&
+        cardState === "subscribed" &&
+        item.subscribedSeasons.length > 0 ? (
+          <span
+            className="search-poster-seasons"
+            title={item.subscribedSeasons
+              .map((season) => `S${season}`)
+              .join(" · ")}
+          >
+            {item.subscribedSeasons
+              .map((season) => `S${season}`)
+              .join(" · ")}
+          </span>
+        ) : null}
+        {item.canSubscribe ? (
+          <SubscriptionHeart
+            metadataSource={item.metadataSource}
+            externalId={item.externalId}
+            mediaType={item.mediaType}
+            title={item.title}
+            subscribed={item.subscribed}
+            fullyIngested={cardState === "completed"}
+            className="search-poster-heart"
+          />
+        ) : null}
+      </div>
+      <Link href={item.href} className="search-poster-caption">
         <h2 className="search-poster-title">{item.title}</h2>
         <div className="search-poster-meta">{item.year ?? "年份未知"}</div>
       </Link>

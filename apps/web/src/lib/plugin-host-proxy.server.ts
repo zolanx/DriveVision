@@ -392,6 +392,15 @@ const subscriptionEnsureTvSchema = subscriptionIdentitySchema
   })
   .strict();
 
+const subscriptionEnsureFromMetadataSchema = z
+  .object({
+    metadataSource: z.string().trim().min(1).max(64),
+    externalId: z.string().trim().min(1).max(200),
+    mediaType: z.enum(["movie", "tv"]),
+    subscriber: subscriptionSubscriberSchema
+  })
+  .strict();
+
 const notificationEmitSchema = z
   .object({
     severity: z.enum(["info", "warning", "error"]).optional(),
@@ -540,6 +549,8 @@ export async function handlePluginHostCall(
       return ensureHostMovieSubscription(input);
     case "subscriptions.ensureTv":
       return ensureHostTvSubscription(input);
+    case "subscriptions.ensureFromMetadata":
+      return ensureHostSubscriptionFromMetadata(input);
     case "notifications.emit":
       return emitHostNotification(input);
     case "audit.record":
@@ -846,6 +857,15 @@ async function ensureHostTvSubscription(
   const params = parseParams(subscriptionEnsureTvSchema, input.params);
   assertSubscriptionSource(input.manifest, params.metadataSource);
   return createPluginSubscriptionService().ensureTv(params);
+}
+
+async function ensureHostSubscriptionFromMetadata(
+  input: PluginHostContext & { params: unknown }
+): Promise<unknown> {
+  assertSubscriptionsPermission(input.manifest);
+  const params = parseParams(subscriptionEnsureFromMetadataSchema, input.params);
+  assertSubscriptionSource(input.manifest, params.metadataSource);
+  return createPluginSubscriptionService().ensureFromMetadata(params);
 }
 
 async function emitHostNotification(

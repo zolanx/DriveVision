@@ -47,14 +47,11 @@ export interface NavigationTrail {
 }
 
 export function navigationTrail(pathname: string): NavigationTrail {
-  if (pathname.startsWith("/media/")) {
+  if (pathname === "/media") {
     return { group: "发现", label: "作品详情" };
   }
-  if (pathname.startsWith("/title/")) {
+  if (pathname === "/subscription") {
     return { group: "订阅", label: "订阅设置" };
-  }
-  if (pathname.startsWith("/library/")) {
-    return { group: "存储", label: "媒体详情" };
   }
   if (pathname.startsWith("/tasks/")) {
     return { group: "系统", label: "任务详情" };

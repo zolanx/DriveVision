@@ -3,6 +3,7 @@ export * from "./builtin-plugins";
 export * from "./cloud-clients";
 export * from "./cloud-drive";
 export * from "./cron";
+export * from "./cross-source";
 export * from "./crypto";
 export * from "./custom-directory";
 export * from "./custom-directory-presets";

@@ -8,6 +8,7 @@ import {
 import { getCatalogEntries, type CatalogEntry } from "@/lib/catalog.server";
 import { getSettings, type AppSettings } from "@/lib/settings.server";
 import { metadataImageUrlForSource } from "@/lib/metadata.server";
+import { subscriptionDetailHref } from "@/lib/media-routes";
 import { requireSession } from "@/lib/auth.server";
 import { EmptyState } from "@/components/empty-state";
 import { SubscriptionCardMenu } from "@/components/subscription-card-menu";
@@ -317,9 +318,12 @@ function subscriberLabels(entry: CatalogEntry, currentAccountName: string): stri
 }
 
 function titleHref(entry: CatalogEntry): string {
-  const query = new URLSearchParams({
-    source: entry.metadataSource,
-    from: "subscriptions"
-  });
-  return `/title/${entry.mediaType}/${encodeURIComponent(entry.externalId)}?${query}`;
+  return subscriptionDetailHref(
+    {
+      metadataSource: entry.metadataSource,
+      mediaType: entry.mediaType,
+      externalId: entry.externalId
+    },
+    { from: "subscriptions" }
+  );
 }
