@@ -13,7 +13,10 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  SubscriptionCancelDialog,
+  type CancelableSeason
+} from "@/components/subscription-cancel-dialog";
 import { useToast } from "@/components/toast";
 import {
   libraryDetailHref,
@@ -25,13 +28,15 @@ export function SubscriptionCardMenu({
   externalId,
   mediaType,
   title,
-  active
+  active,
+  seasons
 }: {
   metadataSource: string;
   externalId: string;
   mediaType: MediaType;
   title: string;
   active: boolean;
+  seasons: CancelableSeason[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -81,7 +86,7 @@ export function SubscriptionCardMenu({
     }
   }
 
-  async function cancelSubscriptions() {
+  async function cancelSubscriptions(seasonNumbers: number[]) {
     setCancelPending(true);
     try {
       const response = await fetch("/api/subscriptions/cancel", {
@@ -90,7 +95,8 @@ export function SubscriptionCardMenu({
         body: JSON.stringify({
           metadataSource,
           externalId,
-          mediaType
+          mediaType,
+          seasonNumbers
         })
       });
       const payload = (await response.json()) as {
@@ -103,7 +109,11 @@ export function SubscriptionCardMenu({
         return;
       }
       setCancelConfirmOpen(false);
-      toast.success("订阅已取消。");
+      toast.success(
+        seasonNumbers.length < seasons.length
+          ? `已取消 ${seasonNumbers.length} 季订阅。`
+          : "订阅已取消。"
+      );
       router.refresh();
     } catch {
       toast.error("网络请求失败，请稍后重试。");
@@ -203,13 +213,12 @@ export function SubscriptionCardMenu({
           </PopoverPrimitive.Content>
         </PopoverPrimitive.Portal>
       </PopoverPrimitive.Root>
-      <ConfirmDialog
+      <SubscriptionCancelDialog
         open={cancelConfirmOpen}
         onOpenChange={setCancelConfirmOpen}
-        title="取消订阅"
-        description="将从数据库永久删除当前作品的全部订阅记录和关联巡检任务。已入库文件与覆盖记录会保留，此操作不可撤销。"
-        confirmLabel="取消订阅"
-        destructive
+        title={`取消《${title}》的订阅`}
+        mediaType={mediaType}
+        seasons={seasons}
         onConfirm={cancelSubscriptions}
       />
     </>

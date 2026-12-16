@@ -102,6 +102,17 @@ function TvSubscriptionCard({
   );
   const covered = entry.seasons.reduce((sum, season) => sum + season.coveredAiredEpisodes, 0);
   const subscribedSeasons = entry.seasons.filter((season) => season.subscriptionStatus);
+  const cancelableSeasons = entry.seasons.flatMap((season) =>
+    season.subscriptionStatus === "active" ||
+    season.subscriptionStatus === "completed"
+      ? [
+          {
+            seasonNumber: season.seasonNumber,
+            status: season.subscriptionStatus
+          }
+        ]
+      : []
+  );
   const progress = aired > 0 ? Math.min(100, (covered / aired) * 100) : 0;
   const posterUrl = metadataImageUrlForSource(
     settings,
@@ -170,6 +181,7 @@ function TvSubscriptionCard({
         mediaType={entry.mediaType}
         title={entry.title}
         active={active}
+        seasons={cancelableSeasons}
       />
     </div>
   );
@@ -194,6 +206,17 @@ function SubscriptionCard({
     0
   );
   const covered = entry.seasons.reduce((sum, season) => sum + season.coveredAiredEpisodes, 0);
+  const cancelableSeasons = entry.seasons.flatMap((season) =>
+    season.subscriptionStatus === "active" ||
+    season.subscriptionStatus === "completed"
+      ? [
+          {
+            seasonNumber: season.seasonNumber,
+            status: season.subscriptionStatus
+          }
+        ]
+      : []
+  );
   const posterUrl = metadataImageUrlForSource(
     settings,
     entry.metadataSource,
@@ -277,6 +300,7 @@ function SubscriptionCard({
         mediaType={entry.mediaType}
         title={entry.title}
         active={active}
+        seasons={cancelableSeasons}
       />
     </div>
   );

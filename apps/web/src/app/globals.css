@@ -1095,10 +1095,6 @@ img {
 .subscribe-block {
   display: grid;
   gap: 12px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface-inset);
 }
 
 .subscribe-block.is-danger {
@@ -6801,6 +6797,17 @@ button.settings-source-card-main {
   font-size: 13px;
   line-height: 1.5;
   white-space: pre-line;
+}
+
+.confirm-dialog-body {
+  margin-top: 12px;
+}
+
+.season-cancel-list {
+  display: grid;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
 }
 
 .confirm-dialog-actions {

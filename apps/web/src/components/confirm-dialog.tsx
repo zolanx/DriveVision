@@ -13,8 +13,10 @@ export function ConfirmDialog({
   cancelLabel = "取消",
   destructive = false,
   confirmDisabled = false,
+  cancelDisabled = confirmDisabled,
   closeOnConfirm = true,
   error,
+  children,
   onConfirm,
   container
 }: {
@@ -26,8 +28,10 @@ export function ConfirmDialog({
   cancelLabel?: string;
   destructive?: boolean;
   confirmDisabled?: boolean;
+  cancelDisabled?: boolean;
   closeOnConfirm?: boolean;
   error?: string | null;
+  children?: ReactNode;
   onConfirm: () => void;
   container?: HTMLElement | null;
 }) {
@@ -49,6 +53,9 @@ export function ConfirmDialog({
               </AlertDialog.Description>
             </div>
           </div>
+          {children ? (
+            <div className="confirm-dialog-body">{children}</div>
+          ) : null}
           {error ? (
             <p className="form-feedback is-error" role="alert">
               {error}
@@ -59,7 +66,7 @@ export function ConfirmDialog({
               <button
                 type="button"
                 className="button-secondary"
-                disabled={confirmDisabled}
+                disabled={cancelDisabled}
               >
                 {cancelLabel}
               </button>

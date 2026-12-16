@@ -11,8 +11,13 @@ const schema = z
     metadataSource: z.string().trim().min(1).max(64),
     externalId: z.string().trim().min(1).max(200),
     mediaType: z.enum(["movie", "tv"]),
-    seasonNumber: z.number().int().min(0).optional()
-  });
+    seasonNumber: z.number().int().min(0).optional(),
+    seasonNumbers: z.array(z.number().int().min(0)).min(1).max(100).optional()
+  })
+  .refine(
+    (value) => !(value.seasonNumber !== undefined && value.seasonNumbers),
+    { message: "seasonNumber 和 seasonNumbers 不能同时提供。" }
+  );
 
 export async function POST(request: Request) {
   const session = await requireApiSession();
@@ -33,7 +38,9 @@ export async function POST(request: Request) {
         externalId: identity.externalId,
         mediaType: input.mediaType
       },
-      seasonNumber: input.seasonNumber,
+      seasonNumbers:
+        input.seasonNumbers ??
+        (input.seasonNumber !== undefined ? [input.seasonNumber] : undefined),
       actor
     });
     await logger.info("订阅已删除。", {

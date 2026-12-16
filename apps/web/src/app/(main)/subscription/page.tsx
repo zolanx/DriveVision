@@ -5,8 +5,6 @@ import {
   isAppError,
   mediaTypeLabel,
   orderAccountsByDriveOrder,
-  parseCustomDirectoryRules,
-  resolveCustomDirectory,
   type CanonicalSeasonMapping,
   type MetadataMediaDetail,
   type MediaType,
@@ -216,22 +214,11 @@ export default async function SubscriptionPage({
     const hasIgnoredSubscriptions = crossSourceStatus.subscriptions.some(
       (row) => row.status === "completed" && row.completionMode === "manual"
     );
-    let targetDirectory = "未匹配目录";
-    try {
-      targetDirectory = `/${resolveCustomDirectory(
-        parseCustomDirectoryRules(settings.customDirectoryRules),
-        {
-          mediaType: detail.mediaType,
-          genreIds: detail.genreIds,
-          originalLanguage: detail.originalLanguage,
-          countries: detail.countries,
-          releaseYear: detail.year,
-          restricted: detail.restricted
-        }
-      ).path}`;
-    } catch {
-      targetDirectory = "未匹配目录";
-    }
+    const genreLabel =
+      detail.genres
+        .map((genre) => genre.name)
+        .filter(Boolean)
+        .join("、") || "未分类";
     const subscriptionSettings = canSubscribe ? (
       <SubscribePanel
         metadataSource={runtime.source}
@@ -251,13 +238,12 @@ export default async function SubscriptionPage({
         currentTarget={currentTarget}
       />
     ) : (
-      <>
-        <div className="meta-label">订阅设置</div>
+      <div className="subscribe-settings">
         <h2>暂不支持直接订阅</h2>
         <p className="muted">
           该元数据源不提供订阅季解析，请更换数据源后重试。
         </p>
-      </>
+      </div>
     );
 
     return (
@@ -299,13 +285,11 @@ export default async function SubscriptionPage({
               )}
             </div>
             <div className="detail-copy">
-              <div className="meta-label">订阅设置</div>
+              <div className="meta-label">{genreLabel}</div>
               <h1>{detail.title}</h1>
               <div className="detail-meta">
                 <span>{detail.year ?? "未知年份"}</span>
                 <span>{mediaTypeLabel(mediaType, detail.genreIds)}</span>
-                <span>目标目录 {targetDirectory}</span>
-                {detail.status ? <span>{detail.status}</span> : null}
               </div>
               <p>{detail.overview || "暂无简介。"}</p>
               {allSubscriptions.length > 0 ? (
@@ -331,6 +315,10 @@ export default async function SubscriptionPage({
                 hasSubscriptions={allSubscriptions.length > 0}
                 hasActive={hasActiveSubscriptions}
                 hasIgnored={hasIgnoredSubscriptions}
+                seasons={allSubscriptions.map((row) => ({
+                  seasonNumber: row.season_number,
+                  status: row.status
+                }))}
               />
             </div>
           </div>
@@ -367,6 +355,7 @@ type TitleDetail = Pick<
   | "posterPath"
   | "backdropPath"
   | "genreIds"
+  | "genres"
   | "status"
   | "releaseDate"
   | "seasons"

@@ -340,9 +340,13 @@ export async function ensureSubscriptionFromMetadata(input: {
 export async function cancelSubscriptions(input: {
   settings: AppSettings;
   identity: SubscriptionWriteIdentity;
-  seasonNumber?: number;
+  seasonNumbers?: number[];
   actor: string;
 }): Promise<{ deletedSeasons: number[] }> {
+  const requestedSeasons =
+    input.seasonNumbers && input.seasonNumbers.length > 0
+      ? [...new Set(input.seasonNumbers)].sort((left, right) => left - right)
+      : undefined;
   const resolution = await resolveMediaIdentity(
     input.settings,
     toCrossSourceIdentity(input.identity),
@@ -361,12 +365,11 @@ export async function cancelSubscriptions(input: {
       if (input.identity.mediaType === "movie") {
         canonicalSeasons = [0];
       } else if (resolution.isCanonical) {
-        canonicalSeasons =
-          input.seasonNumber === undefined ? null : [input.seasonNumber];
-      } else if (input.seasonNumber !== undefined) {
-        canonicalSeasons = canonicalSeasonsForSourceSeason(
+        canonicalSeasons = requestedSeasons ?? null;
+      } else if (requestedSeasons) {
+        canonicalSeasons = canonicalSeasonsForSourceSeasons(
           resolution.seasonMappings,
-          input.seasonNumber
+          requestedSeasons
         );
       } else if (resolution.seasonMappings.length > 0) {
         canonicalSeasons = canonicalSeasonsForSourceSeasons(
@@ -392,7 +395,7 @@ export async function cancelSubscriptions(input: {
             {
               reason: "cancel_from_source",
               requestIdentity: input.identity,
-              requestedSeasonNumber: input.seasonNumber ?? null
+              requestedSeasonNumbers: requestedSeasons ?? null
             }
           );
           deletedCanonicalSeasons.push(
@@ -404,7 +407,7 @@ export async function cancelSubscriptions(input: {
         const removedSourceSeasons = await deleteLegacySourceSubscriptions(
           client,
           input.identity,
-          input.seasonNumber === undefined ? null : [input.seasonNumber],
+          requestedSeasons ?? null,
           input.actor
         );
         deletedRequestSourceSeasons.push(...removedSourceSeasons);
@@ -436,7 +439,7 @@ export async function cancelSubscriptions(input: {
       const found = await deleteLegacySourceSubscriptions(
         client,
         input.identity,
-        input.seasonNumber === undefined ? null : [input.seasonNumber],
+        requestedSeasons ?? null,
         input.actor
       );
       deletedRequestSourceSeasons.push(...found);

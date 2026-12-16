@@ -2098,12 +2098,12 @@ async function completeReconnectPluginCloudLogin(input: {
     [input.reconnectAccountId]
   );
   if (!target) {
-    throw new AppError("VALIDATION_ERROR", "目标网盘账号不存在。");
+    throw new AppError("VALIDATION_ERROR", "目标入库账号不存在。");
   }
   if (target.cloud_client_id !== input.capabilityId) {
     throw new AppError(
       "PLUGIN_UNAUTHORIZED",
-      "目标网盘账号不属于当前网盘客户端。"
+      "目标入库账号不属于当前网盘客户端。"
     );
   }
   if (target.status !== "expired") {

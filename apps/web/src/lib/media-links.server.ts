@@ -439,7 +439,7 @@ export async function resolveLinkConflict(input: {
       (!Number.isSafeInteger(targetCloudAccountId) ||
         targetCloudAccountId <= 0)
     ) {
-      throw new AppError("VALIDATION_ERROR", "目标网盘账号无效。");
+      throw new AppError("VALIDATION_ERROR", "目标入库账号无效。");
     }
     if (targetCloudAccountId !== null) {
       const account = await queryOne<{ id: number }>(
@@ -447,7 +447,7 @@ export async function resolveLinkConflict(input: {
         [targetCloudAccountId]
       );
       if (!account) {
-        throw new AppError("VALIDATION_ERROR", "目标网盘账号不存在。");
+        throw new AppError("VALIDATION_ERROR", "目标入库账号不存在。");
       }
     }
     const state = await withTransaction(async (client) => {

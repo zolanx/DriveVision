@@ -10,6 +10,10 @@ import {
 } from "lucide-react";
 import type { MediaType } from "@drivevision/core";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  SubscriptionCancelDialog,
+  type CancelableSeason
+} from "@/components/subscription-cancel-dialog";
 import { useToast } from "@/components/toast";
 
 type PendingAction = "ignore" | "restore" | "cancel" | null;
@@ -21,7 +25,8 @@ export function SubscriptionActions({
   title,
   hasSubscriptions,
   hasActive,
-  hasIgnored
+  hasIgnored,
+  seasons
 }: {
   metadataSource: string;
   externalId: string;
@@ -30,6 +35,7 @@ export function SubscriptionActions({
   hasSubscriptions: boolean;
   hasActive: boolean;
   hasIgnored: boolean;
+  seasons: CancelableSeason[];
 }) {
   const router = useRouter();
   const toast = useToast();
@@ -37,7 +43,11 @@ export function SubscriptionActions({
   const [ignoreConfirmOpen, setIgnoreConfirmOpen] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
 
-  async function post(path: string, failureMessage: string) {
+  async function post(
+    path: string,
+    failureMessage: string,
+    seasonNumbers?: number[]
+  ) {
     setPending(path.includes("restore") ? "restore" : path.includes("cancel") ? "cancel" : "ignore");
     try {
       const response = await fetch(path, {
@@ -46,7 +56,8 @@ export function SubscriptionActions({
         body: JSON.stringify({
           metadataSource,
           externalId,
-          mediaType
+          mediaType,
+          ...(seasonNumbers ? { seasonNumbers } : {})
         })
       });
       const payload = (await response.json()) as {
@@ -80,10 +91,20 @@ export function SubscriptionActions({
     }
   }
 
-  async function cancelSubscriptions() {
-    if (await post("/api/subscriptions/cancel", "取消订阅失败。")) {
+  async function cancelSubscriptions(seasonNumbers: number[]) {
+    if (
+      await post(
+        "/api/subscriptions/cancel",
+        "取消订阅失败。",
+        seasonNumbers
+      )
+    ) {
       setCancelConfirmOpen(false);
-      toast.success("订阅已取消，已入库文件与覆盖记录已保留。");
+      toast.success(
+        seasonNumbers.length < seasons.length
+          ? `已取消 ${seasonNumbers.length} 季订阅，已入库文件与覆盖记录已保留。`
+          : "订阅已取消，已入库文件与覆盖记录已保留。"
+      );
     }
   }
 
@@ -146,13 +167,12 @@ export function SubscriptionActions({
         confirmLabel="忽略剩余"
         onConfirm={ignoreRemaining}
       />
-      <ConfirmDialog
+      <SubscriptionCancelDialog
         open={cancelConfirmOpen}
         onOpenChange={setCancelConfirmOpen}
         title={`取消《${title}》的订阅`}
-        description="将从数据库永久删除当前作品的全部订阅记录和关联巡检任务。已入库文件与覆盖记录会保留，此操作不可撤销。"
-        confirmLabel="取消订阅"
-        destructive
+        mediaType={mediaType}
+        seasons={seasons}
         onConfirm={cancelSubscriptions}
       />
     </>

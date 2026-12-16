@@ -1498,7 +1498,7 @@ async function planResourcesStage(
       );
       if (!targetAccount) {
         return stageFailure(
-          new AppError("NO_COMPATIBLE_CLOUD_ACCOUNT", "目标网盘账号不存在或不可用。")
+          new AppError("NO_COMPATIBLE_CLOUD_ACCOUNT", "目标入库账号不存在或不可用。")
         );
       }
       cloudClientIds = [targetAccount.cloudClientId];
@@ -1671,7 +1671,7 @@ async function searchAndPlanCloudClientStage(input: {
       !targetAccount
     ) {
       return stageFailure(
-        new AppError("NO_COMPATIBLE_CLOUD_ACCOUNT", "目标网盘账号不存在或不可用。")
+        new AppError("NO_COMPATIBLE_CLOUD_ACCOUNT", "目标入库账号不存在或不可用。")
       );
     }
     const compatibleAccounts = targetAccount

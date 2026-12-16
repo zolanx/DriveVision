@@ -179,7 +179,6 @@ export function SubscribePanel({
   return (
     <div className="subscribe-settings">
       <header className="subscribe-head">
-        <div className="meta-label">订阅设置</div>
         <h2>{hasSubscriptions ? "管理订阅" : "创建订阅"}</h2>
         <p>目标账号只影响后续巡检，不会迁移已有文件。</p>
       </header>
@@ -190,8 +189,8 @@ export function SubscribePanel({
             <Target size={16} />
           </span>
           <div>
-            <h3>目标网盘账号</h3>
-            <p>指定一个账号只写入该账号；不指定时按全局网盘与账号顺序择优。</p>
+            <h3>目标入库账号</h3>
+            <p>指定入库账号；不指定时按全局网盘与账号顺序择优；只影响后续巡检。</p>
           </div>
         </div>
         <div className="field">
