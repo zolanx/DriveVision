@@ -622,10 +622,6 @@ async function qrPoll(context, sessionId) {
         })
       }
     );
-    await context.host.call("cloudAccounts.login.state.set", {
-      sessionId,
-      state: null
-    });
     return { status: "success", accountId: completed.accountId };
   }
   const error = stringOf(payload.error);
@@ -681,6 +677,18 @@ async function guarded(handler) {
   try {
     return await handler();
   } catch (error) {
+    if (error instanceof PluginSdkError) {
+      const hostCode =
+        error.data && typeof error.data === "object" && "code" in error.data
+          ? error.data.code
+          : null;
+      if (
+        hostCode === "CLOUD_CLIENT_ACCOUNT_MISMATCH" ||
+        hostCode === "CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE"
+      ) {
+        throw error;
+      }
+    }
     if (error instanceof CloudError) {
       throw new PluginSdkError(-32000, error.message, {
         code: error.code

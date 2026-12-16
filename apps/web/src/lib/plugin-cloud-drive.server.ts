@@ -17,6 +17,7 @@ import {
 } from "./plugin-runtime-package.server";
 import {
   beginPluginCloudLoginSession,
+  bindPluginCloudLoginReconnectAccount,
   finishPluginCloudLoginSession
 } from "./plugin-host-proxy.server";
 
@@ -44,18 +45,28 @@ export interface PluginLoginVerifyInput {
   credential: string;
   credentialType: CredentialType;
   displayName?: string | null;
+  reconnectAccountId?: number;
 }
 
 export async function pluginCloudLoginStart(
   capabilityId: string,
-  client?: string
+  client?: string,
+  options: { reconnectAccountId?: number } = {}
 ): Promise<PluginLoginStartResult> {
-  return callPlugin<PluginLoginStartResult>(
+  const result = await callPlugin<PluginLoginStartResult>(
     capabilityId,
     "cloudClient.login.start",
     { capabilityId, client: client ?? null },
     LOGIN_TIMEOUT_MS
   );
+  if (options.reconnectAccountId !== undefined) {
+    bindPluginCloudLoginReconnectAccount({
+      sessionId: result.sessionId,
+      capabilityId,
+      reconnectAccountId: options.reconnectAccountId
+    });
+  }
+  return result;
 }
 
 export async function pluginCloudLoginPoll(
@@ -78,7 +89,8 @@ export async function pluginCloudLoginVerify(
     pluginId: runtime.pluginId,
     capabilityId: input.capabilityId,
     credentialType: input.credentialType,
-    credential: input.credential
+    credential: input.credential,
+    reconnectAccountId: input.reconnectAccountId
   });
   try {
     return await callRuntimePlugin<{ accountId: number }>(

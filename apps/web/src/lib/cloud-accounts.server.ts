@@ -292,6 +292,7 @@ export async function saveCloudAccount(input: {
   credential: string;
   credentialType?: CredentialType;
   displayName?: string | null;
+  reconnectAccountId?: number;
 }): Promise<CloudAccountSummary> {
   if (!isCloudClientId(input.cloudClientId)) {
     throw new AppError("VALIDATION_ERROR", "不支持的网盘客户端。");
@@ -310,6 +311,12 @@ export async function saveCloudAccount(input: {
     );
   }
   await assertCloudClientEnabled(input.cloudClientId);
+  if (input.reconnectAccountId !== undefined) {
+    await assertCloudAccountReconnectTarget({
+      accountId: input.reconnectAccountId,
+      cloudClientId: input.cloudClientId
+    });
+  }
   const credentialType =
     input.credentialType ?? definition.credentialTypes[0];
   if (
@@ -341,11 +348,20 @@ export async function saveCloudAccount(input: {
       capabilityId: input.cloudClientId,
       credential,
       credentialType,
-      displayName: input.displayName?.trim() || null
+      displayName:
+        input.reconnectAccountId === undefined
+          ? input.displayName?.trim() || null
+          : null,
+      reconnectAccountId: input.reconnectAccountId
     });
     accountId = result.accountId;
   } catch (error) {
-    if (isAppError(error) && error.code === "CLOUD_CLIENT_AUTH_EXPIRED") {
+    if (
+      isAppError(error) &&
+      (error.code === "CLOUD_CLIENT_AUTH_EXPIRED" ||
+        error.code === "CLOUD_CLIENT_ACCOUNT_MISMATCH" ||
+        error.code === "CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE")
+    ) {
       throw error;
     }
     throw new AppError(
@@ -355,6 +371,42 @@ export async function saveCloudAccount(input: {
     );
   }
   return requireCloudAccount(accountId, "网盘账号保存后无法读取。");
+}
+
+export async function assertCloudAccountReconnectTarget(input: {
+  accountId: number;
+  cloudClientId: CloudClientId;
+}): Promise<{ id: number; displayName: string }> {
+  const account = await queryOne<{
+    id: number;
+    cloud_client_id: CloudClientId;
+    display_name: string;
+    status: CloudAccountStatus;
+  }>(
+    `select id, cloud_client_id, display_name, status
+     from cloud_account
+     where id = $1`,
+    [input.accountId]
+  );
+  if (!account) {
+    throw new AppError("VALIDATION_ERROR", "网盘账号不存在。");
+  }
+  if (account.cloud_client_id !== input.cloudClientId) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "所选网盘账号与登录客户端不一致。"
+    );
+  }
+  if (account.status !== "expired") {
+    throw new AppError(
+      "CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE",
+      "该网盘账号当前无需重新登录。"
+    );
+  }
+  return {
+    id: account.id,
+    displayName: account.display_name
+  };
 }
 
 function normalizeSubmittedCredential(

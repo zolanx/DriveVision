@@ -19,7 +19,8 @@ const createSchema = z.object({
     .transform((value) => value as CloudClientId),
   credential: z.string().trim().min(1),
   credentialType: z.enum(["cookie", "token", "sson"]).optional(),
-  displayName: z.string().trim().max(100).optional()
+  displayName: z.string().trim().max(100).optional(),
+  reconnectAccountId: z.number().int().positive().optional()
 });
 
 export async function GET() {
@@ -40,7 +41,8 @@ export async function POST(request: Request) {
       cloudClientId: input.cloudClientId,
       credential: input.credential,
       credentialType: input.credentialType as CredentialType | undefined,
-      displayName: input.displayName
+      displayName: input.displayName,
+      reconnectAccountId: input.reconnectAccountId
     });
     await logger.info(`已绑定网盘账号「${account.displayName}」。`, {
       accountId: account.id,

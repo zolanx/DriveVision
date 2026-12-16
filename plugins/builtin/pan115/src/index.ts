@@ -1220,10 +1220,6 @@ async function qrPoll(context, sessionId) {
       credential: result.cookie
     }
   );
-  await context.host.call("cloudAccounts.login.state.set", {
-    sessionId,
-    state: null
-  });
   return { status: "success", accountId: completed.accountId };
 }
 
@@ -1238,6 +1234,7 @@ async function verifyLogin(context, sessionId, displayName) {
     {
       sessionId,
       capabilityId: "pan115",
+      externalAccountId: quota.externalAccountId ?? undefined,
       displayName: displayName?.trim() || quota.displayName || null,
       quotaTotal: quota.total,
       quotaUsed: quota.used
@@ -1287,6 +1284,18 @@ async function guarded(handler) {
   try {
     return await handler();
   } catch (error) {
+    if (error instanceof PluginSdkError) {
+      const hostCode =
+        error.data && typeof error.data === "object" && "code" in error.data
+          ? error.data.code
+          : null;
+      if (
+        hostCode === "CLOUD_CLIENT_ACCOUNT_MISMATCH" ||
+        hostCode === "CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE"
+      ) {
+        throw error;
+      }
+    }
     if (error instanceof CloudError) {
       throw new PluginSdkError(-32000, error.message, {
         code: error.code

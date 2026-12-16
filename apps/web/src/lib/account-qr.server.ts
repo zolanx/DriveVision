@@ -5,6 +5,7 @@ import {
   type CloudClientId
 } from "@drivevision/core";
 import {
+  assertCloudAccountReconnectTarget,
   assertCloudClientEnabled,
   listCloudAccounts,
   type CloudAccountSummary
@@ -17,6 +18,7 @@ import {
 
 type CloudAccountQrSession = {
   cloudClientId: CloudClientId;
+  reconnectAccountId: number | null;
   createdAt: number;
 };
 
@@ -41,6 +43,7 @@ function sessions(): Map<string, CloudAccountQrSession> {
 export async function startCloudAccountQrLogin(input: {
   cloudClientId: CloudClientId;
   client?: string;
+  reconnectAccountId?: number;
 }): Promise<{
   sessionId: string;
   svg: string;
@@ -59,9 +62,16 @@ export async function startCloudAccountQrLogin(input: {
     );
   }
   await assertCloudClientEnabled(input.cloudClientId);
+  if (input.reconnectAccountId !== undefined) {
+    await assertCloudAccountReconnectTarget({
+      accountId: input.reconnectAccountId,
+      cloudClientId: input.cloudClientId
+    });
+  }
   const started = await pluginCloudLoginStart(
     input.cloudClientId,
-    input.client
+    input.client,
+    { reconnectAccountId: input.reconnectAccountId }
   );
   if (!started.sessionId || !started.url) {
     throw new AppError(
@@ -71,6 +81,7 @@ export async function startCloudAccountQrLogin(input: {
   }
   sessions().set(started.sessionId, {
     cloudClientId: input.cloudClientId,
+    reconnectAccountId: input.reconnectAccountId ?? null,
     createdAt: Date.now()
   });
   cleanup();
@@ -108,13 +119,26 @@ export async function pollCloudAccountQrLogin(
   const result = await pluginCloudLoginPoll(
     session.cloudClientId,
     sessionId
-  );
+  ).catch((error: unknown) => {
+    sessions().delete(sessionId);
+    throw error;
+  });
   if (result.status === "expired") {
     sessions().delete(sessionId);
     return { status: "expired" };
   }
   if (result.status !== "success") {
     return { status: result.status };
+  }
+  if (
+    session.reconnectAccountId !== null &&
+    result.accountId !== session.reconnectAccountId
+  ) {
+    sessions().delete(sessionId);
+    throw new AppError(
+      "CLOUD_CLIENT_ACCOUNT_MISMATCH",
+      "登录账号与当前账号不一致，请使用原网盘账号重新登录。"
+    );
   }
   const accounts = await listCloudAccounts();
   const account = accounts.find((item) => item.id === result.accountId);

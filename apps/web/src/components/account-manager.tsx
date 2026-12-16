@@ -13,6 +13,7 @@ import {
   Cookie,
   Database,
   LoaderCircle,
+  LogIn,
   Pencil,
   Power,
   QrCode,
@@ -56,6 +57,8 @@ export function AccountManager({
   const router = useRouter();
   const toast = useToast();
   const [cloudClientId, setCloudClientId] = useState<CloudClientId | null>(null);
+  const [reconnectAccount, setReconnectAccount] =
+    useState<CloudAccountSummary | null>(null);
   const [mode, setMode] = useState<"qr" | "manual">("qr");
   const [client, setClient] = useState("");
   const [credentialType, setCredentialType] =
@@ -113,7 +116,10 @@ export function AccountManager({
     activeSession.current = null;
   }
 
-  function openLogin(nextCloudClientId: CloudClientId) {
+  function openLogin(
+    nextCloudClientId: CloudClientId,
+    targetAccount: CloudAccountSummary | null = null
+  ) {
     const client = clients.find((item) => item.id === nextCloudClientId);
     if (!client?.enabled || !client.available) {
       return;
@@ -121,6 +127,7 @@ export function AccountManager({
     actionVersion.current += 1;
     stopPolling();
     setCloudClientId(nextCloudClientId);
+    setReconnectAccount(targetAccount);
     setMode(client.loginMethods.includes("qr") ? "qr" : "manual");
     setClient(client.qrClients?.[0]?.id ?? "");
     setCredentialType(firstManualType(client) ?? "cookie");
@@ -137,6 +144,7 @@ export function AccountManager({
     actionVersion.current += 1;
     stopPolling();
     setCloudClientId(null);
+    setReconnectAccount(null);
     setQr(null);
     setQrStatus("idle");
     setStarting(false);
@@ -186,7 +194,8 @@ export function AccountManager({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           cloudClientId,
-          client: qrClients.length > 0 ? client : undefined
+          client: qrClients.length > 0 ? client : undefined,
+          reconnectAccountId: reconnectAccount?.id
         })
       });
       const payload = (await response.json()) as {
@@ -256,11 +265,17 @@ export function AccountManager({
         if (payload.data.status === "success") {
           const accountName =
             payload.data.account?.displayName ??
+            reconnectAccount?.displayName ??
             (definition ? `${definition.name}账号` : "网盘账号");
           stopPolling();
           setCloudClientId(null);
+          setReconnectAccount(null);
           setQr(null);
-          toast.success(`已登录 ${accountName}`);
+          toast.success(
+            reconnectAccount
+              ? `已重新登录 ${accountName}`
+              : `已登录 ${accountName}`
+          );
           router.refresh();
           return;
         }
@@ -300,7 +315,10 @@ export function AccountManager({
           cloudClientId,
           credential: cookie,
           credentialType,
-          displayName: displayName.trim() || undefined
+          displayName: reconnectAccount
+            ? undefined
+            : displayName.trim() || undefined,
+          reconnectAccountId: reconnectAccount?.id
         })
       });
       const payload = (await response.json()) as {
@@ -313,10 +331,17 @@ export function AccountManager({
         return;
       }
       setCloudClientId(null);
+      setReconnectAccount(null);
       setCookie("");
       setDisplayName("");
       toast.success(
-        `已登录 ${payload.data?.displayName ?? `${definition?.name ?? "网盘"}账号`}`
+        `${
+          reconnectAccount ? "已重新登录" : "已登录"
+        } ${
+          payload.data?.displayName ??
+          reconnectAccount?.displayName ??
+          `${definition?.name ?? "网盘"}账号`
+        }`
       );
       router.refresh();
     } catch {
@@ -374,7 +399,13 @@ export function AccountManager({
         {accounts.length > 0 ? (
           <div className="account-card-grid">
             {accounts.map((account) => (
-              <AccountCard key={account.id} account={account} />
+              <AccountCard
+                key={account.id}
+                account={account}
+                onRelogin={(target) =>
+                  openLogin(target.cloudClientId, target)
+                }
+              />
             ))}
           </div>
         ) : (
@@ -428,8 +459,14 @@ export function AccountManager({
                   {definition.mark}
                 </span>
                 <div>
-                  <span className="account-modal-kicker">登录网盘</span>
-                  <h2 id="account-modal-title">登录 {definition.name}</h2>
+                  <span className="account-modal-kicker">
+                    {reconnectAccount ? "重新登录" : "登录网盘"}
+                  </span>
+                  <h2 id="account-modal-title">
+                    {reconnectAccount
+                      ? `重新登录：${reconnectAccount.displayName}`
+                      : `登录 ${definition.name}`}
+                  </h2>
                 </div>
               </div>
               <button
@@ -443,6 +480,13 @@ export function AccountManager({
             </header>
 
             <div className="account-modal-body">
+              {reconnectAccount ? (
+                <div className="account-modal-note">
+                  <ShieldCheck size={14} />
+                  仅恢复「{reconnectAccount.displayName}」，账号 ID、名称、订阅、文件和巡检顺序保持不变。
+                </div>
+              ) : null}
+
               {canQr && canManual ? (
                 <div
                   className="account-modal-mode-tabs"
@@ -556,16 +600,20 @@ export function AccountManager({
                 </>
               ) : (
                 <form className="account-cookie-form" onSubmit={submitCookie}>
-                  <div className="field">
-                    <label htmlFor="account-display-name">账号名称（可选）</label>
-                    <input
-                      id="account-display-name"
-                      value={displayName}
-                      maxLength={100}
-                      placeholder={`例如：${definition.name}主账号`}
-                      onChange={(event) => setDisplayName(event.target.value)}
-                    />
-                  </div>
+                  {!reconnectAccount ? (
+                    <div className="field">
+                      <label htmlFor="account-display-name">
+                        账号名称（可选）
+                      </label>
+                      <input
+                        id="account-display-name"
+                        value={displayName}
+                        maxLength={100}
+                        placeholder={`例如：${definition.name}主账号`}
+                        onChange={(event) => setDisplayName(event.target.value)}
+                      />
+                    </div>
+                  ) : null}
                   <div className="field">
                     <label htmlFor="account-cookie">
                       {manualLoginLabel(manualType)}
@@ -617,7 +665,13 @@ export function AccountManager({
   );
 }
 
-function AccountCard({ account }: { account: CloudAccountSummary }) {
+function AccountCard({
+  account,
+  onRelogin
+}: {
+  account: CloudAccountSummary;
+  onRelogin: (account: CloudAccountSummary) => void;
+}) {
   const router = useRouter();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(account.displayName);
@@ -634,6 +688,11 @@ function AccountCard({ account }: { account: CloudAccountSummary }) {
     account.quotaTotal && account.quotaUsed !== null
       ? clampPercent((account.quotaUsed / account.quotaTotal) * 100)
       : 0;
+  const reloginDisabledReason = !account.clientEnabled
+    ? "请先在插件页启用该客户端"
+    : !account.clientAvailable
+      ? "该网盘客户端尚未接入"
+      : null;
 
   useEffect(() => {
     if (!editing) {
@@ -848,19 +907,41 @@ function AccountCard({ account }: { account: CloudAccountSummary }) {
           <Pencil size={13} />
           改名
         </button>
-        <button
-          className="account-card-action"
-          type="button"
-          onClick={refreshAccount}
-          disabled={busy !== null || !account.clientEnabled}
-        >
-          {busy === "refresh" ? (
-            <LoaderCircle className="spinner" size={13} />
-          ) : (
-            <RefreshCw size={13} />
-          )}
-          刷新
-        </button>
+        {account.status === "expired" ? (
+          <span
+            className="account-card-action-wrap"
+            title={reloginDisabledReason ?? undefined}
+          >
+            <button
+              className="account-card-action is-primary"
+              type="button"
+              onClick={() => onRelogin(account)}
+              disabled={busy !== null || reloginDisabledReason !== null}
+              aria-label={
+                reloginDisabledReason
+                  ? `重新登录：${reloginDisabledReason}`
+                  : undefined
+              }
+            >
+              <LogIn size={13} />
+              重新登录
+            </button>
+          </span>
+        ) : (
+          <button
+            className="account-card-action"
+            type="button"
+            onClick={refreshAccount}
+            disabled={busy !== null || !account.clientEnabled}
+          >
+            {busy === "refresh" ? (
+              <LoaderCircle className="spinner" size={13} />
+            ) : (
+              <RefreshCw size={13} />
+            )}
+            刷新
+          </button>
+        )}
         <button
           className="account-card-action is-danger"
           type="button"

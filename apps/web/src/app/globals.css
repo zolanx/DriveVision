@@ -7549,6 +7549,15 @@ button.settings-source-card-main {
   border-top: 1px solid var(--line);
 }
 
+.account-card-action-wrap {
+  display: flex;
+  min-width: 0;
+}
+
+.account-card-action-wrap > .account-card-action {
+  width: 100%;
+}
+
 .account-card-action {
   display: inline-flex;
   min-width: 0;
@@ -7573,6 +7582,16 @@ button.settings-source-card-main {
   border-color: var(--line);
   background: var(--surface-hover);
   color: var(--ink);
+}
+
+.account-card-action.is-primary {
+  color: var(--accent);
+}
+
+.account-card-action.is-primary:hover:not(:disabled) {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .account-card-action.is-danger {

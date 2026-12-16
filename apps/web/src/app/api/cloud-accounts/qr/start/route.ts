@@ -10,7 +10,8 @@ const schema = z.object({
     .string()
     .refine(isCloudClientId, "不支持的网盘客户端。")
     .transform((value) => value as CloudClientId),
-  client: z.string().trim().optional()
+  client: z.string().trim().optional(),
+  reconnectAccountId: z.number().int().positive().optional()
 });
 
 export async function POST(request: Request) {
@@ -20,7 +21,8 @@ export async function POST(request: Request) {
     const input = await parseJson(request, (value) => schema.parse(value));
     const result = await startCloudAccountQrLogin({
       cloudClientId: input.cloudClientId,
-      client: input.client
+      client: input.client,
+      reconnectAccountId: input.reconnectAccountId
     });
     await logger.info(`已生成${result.cloudClientId}扫码登录二维码。`, {
       cloudClientId: result.cloudClientId,

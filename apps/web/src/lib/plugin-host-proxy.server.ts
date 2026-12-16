@@ -228,6 +228,13 @@ const cloudLoginCompleteSchema = z
   })
   .strict();
 
+const cloudLoginCredentialSetSchema = z
+  .object({
+    sessionId: z.string().uuid(),
+    credential: z.string().trim().min(8).max(MAX_LOGIN_COOKIE_BYTES)
+  })
+  .strict();
+
 const cloudLoginStateGetSchema = z
   .object({
     sessionId: z.string().uuid()
@@ -473,6 +480,7 @@ interface PluginLoginSession {
   credential: string | null;
   cookies: Map<string, LoginCookie>;
   state: unknown;
+  reconnectAccountId: number | null;
   createdAt: number;
   expiresAt: number;
 }
@@ -570,6 +578,9 @@ export async function handlePluginHostCall(
     case "cloudAccounts.login.request":
       assertCloudClientPermission(input.manifest);
       return requestPluginCloudLogin(input);
+    case "cloudAccounts.login.credential.set":
+      assertCloudClientPermission(input.manifest);
+      return setPluginCloudLoginCredential(input);
     case "cloudAccounts.login.state.get":
       assertCloudClientPermission(input.manifest);
       return getPluginCloudLoginState(input);
@@ -1488,6 +1499,7 @@ export async function beginPluginCloudLoginSession(input: {
   capabilityId: string;
   credentialType: CredentialType;
   credential: string;
+  reconnectAccountId?: number;
 }): Promise<PluginLoginSessionHandle> {
   await assertPluginAvailableForLogin(input.pluginId);
   const capabilityIds = await activeCapabilityIds(
@@ -1543,6 +1555,7 @@ function createLoginSession(input: {
   capabilityId: string;
   credentialType: CredentialType;
   credential?: string;
+  reconnectAccountId?: number;
 }): PluginLoginSession {
   cleanupLoginSessions();
   while (loginSessions().size >= MAX_LOGIN_SESSIONS) {
@@ -1563,11 +1576,34 @@ function createLoginSession(input: {
     credential: input.credential?.trim() || null,
     cookies: new Map(),
     state: null,
+    reconnectAccountId: input.reconnectAccountId ?? null,
     createdAt: now,
     expiresAt: now + LOGIN_SESSION_TTL_MS
   };
   loginSessions().set(session.id, session);
   return session;
+}
+
+export function bindPluginCloudLoginReconnectAccount(input: {
+  sessionId: string;
+  capabilityId: string;
+  reconnectAccountId: number;
+}): void {
+  cleanupLoginSessions();
+  const session = loginSessions().get(input.sessionId);
+  if (!session) {
+    throw new AppError(
+      "PLUGIN_LOGIN_SESSION_EXPIRED",
+      "登录会话已过期。"
+    );
+  }
+  if (session.capabilityId !== input.capabilityId) {
+    throw new AppError(
+      "PLUGIN_INVALID_REQUEST",
+      "登录会话与网盘客户端不一致。"
+    );
+  }
+  session.reconnectAccountId = input.reconnectAccountId;
 }
 
 function loginSessionHandle(
@@ -1788,6 +1824,18 @@ function getPluginCloudLoginState(
   return { state: session.state };
 }
 
+function setPluginCloudLoginCredential(
+  input: PluginHostContext & { params: unknown }
+): unknown {
+  const params = parseParams(cloudLoginCredentialSetSchema, input.params);
+  const session = requireLoginSession(
+    params.sessionId,
+    input.pluginId
+  );
+  session.credential = params.credential;
+  return { ok: true };
+}
+
 function setPluginCloudLoginState(
   input: PluginHostContext & { params: unknown }
 ): unknown {
@@ -1847,8 +1895,8 @@ async function completePluginCloudLogin(
     );
   }
   const credential = loginCredential(session, params.credential);
-  const externalAccountId =
-    params.externalAccountId ?? credentialFingerprint(credential);
+  const requestedExternalAccountId =
+    params.externalAccountId?.trim() || null;
   const requestedName = params.displayName?.trim() || null;
   const fallbackName = `${input.manifest.name}账号 ${new Date().toLocaleString(
     "zh-CN",
@@ -1861,70 +1909,114 @@ async function completePluginCloudLogin(
     }
   )}`;
   const encrypted = encryptSecret(credential, getEncryptionKey());
-  const existing = await queryOne<{ id: number }>(
-    `select id from cloud_account
-     where cloud_client_id = $1 and external_account_id = $2
-     order by updated_at desc
-     limit 1`,
-    [capabilityId, externalAccountId]
-  );
   let accountId: number;
   let displayName: string;
-  if (existing) {
-    const updated = await queryOne<{
-      id: number;
-      display_name: string;
-    }>(
-      `update cloud_account set
-         display_name = coalesce($2, display_name),
-         credential_type = $3,
-         credential_encrypted = $4,
-         status = 'connected',
-         quota_total = coalesce($5, quota_total),
-         quota_used = coalesce($6, quota_used),
-         last_checked_at = now(),
-         updated_at = now()
-       where id = $1
-       returning id, display_name`,
-      [
-        existing.id,
-        requestedName,
-        session.credentialType,
+  if (session.reconnectAccountId !== null) {
+    let updated: { id: number; display_name: string };
+    try {
+      updated = await completeReconnectPluginCloudLogin({
+        reconnectAccountId: session.reconnectAccountId,
+        capabilityId,
+        credential,
+        credentialType: session.credentialType,
         encrypted,
-        params.quotaTotal ?? null,
-        params.quotaUsed ?? null
-      ]
-    );
-    if (!updated) {
-      throw new AppError("INTERNAL_ERROR", "网盘账号保存失败。");
+        requestedExternalAccountId,
+        quotaTotal: params.quotaTotal ?? null,
+        quotaUsed: params.quotaUsed ?? null
+      });
+    } catch (error) {
+      if (
+        isAppError(error) &&
+        (error.code === "CLOUD_CLIENT_ACCOUNT_MISMATCH" ||
+          error.code === "CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE" ||
+          error.code === "VALIDATION_ERROR" ||
+          error.code === "PLUGIN_UNAUTHORIZED")
+      ) {
+        loginSessions().delete(session.id);
+      }
+      throw error;
     }
     accountId = updated.id;
     displayName = updated.display_name;
   } else {
-    const inserted = await queryOne<{
-      id: number;
-      display_name: string;
-    }>(
-      `insert into cloud_account (
-         cloud_client_id, external_account_id, display_name, credential_type,
-         credential_encrypted, status, quota_total, quota_used, last_checked_at
-       ) values ($1, $2, $3, $4, $5, 'connected', $6, $7, now())
-       returning id, display_name`,
-      [
-        capabilityId,
-        externalAccountId,
-        requestedName ?? fallbackName,
-        session.credentialType,
-        encrypted,
-        params.quotaTotal ?? null,
-        params.quotaUsed ?? null
-      ]
+    const fingerprintExternalAccountId = credentialFingerprint(credential);
+    let externalAccountId =
+      requestedExternalAccountId ?? fingerprintExternalAccountId;
+    let existing = await findCloudAccountByExternalId(
+      capabilityId,
+      externalAccountId
     );
-    if (!inserted) {
-      throw new AppError("INTERNAL_ERROR", "网盘账号保存失败。");
+    if (
+      !existing &&
+      requestedExternalAccountId !== null &&
+      externalAccountId !== fingerprintExternalAccountId
+    ) {
+      existing = await findCloudAccountByExternalId(
+        capabilityId,
+        fingerprintExternalAccountId
+      );
+      if (existing) {
+        externalAccountId = requestedExternalAccountId;
+      }
     }
-    accountId = inserted.id;
-    displayName = inserted.display_name;
+    if (existing) {
+      const updated = await queryOne<{
+        id: number;
+        display_name: string;
+      }>(
+        `update cloud_account set
+           external_account_id = $2,
+           display_name = coalesce($3, display_name),
+           credential_type = $4,
+           credential_encrypted = $5,
+           status = 'connected',
+           quota_total = coalesce($6, quota_total),
+           quota_used = coalesce($7, quota_used),
+           last_checked_at = now(),
+           updated_at = now()
+         where id = $1
+         returning id, display_name`,
+        [
+          existing.id,
+          externalAccountId,
+          requestedName,
+          session.credentialType,
+          encrypted,
+          params.quotaTotal ?? null,
+          params.quotaUsed ?? null
+        ]
+      );
+      if (!updated) {
+        throw new AppError("INTERNAL_ERROR", "网盘账号保存失败。");
+      }
+      accountId = updated.id;
+      displayName = updated.display_name;
+    } else {
+      const inserted = await queryOne<{
+        id: number;
+        display_name: string;
+      }>(
+        `insert into cloud_account (
+           cloud_client_id, external_account_id, display_name, credential_type,
+           credential_encrypted, status, quota_total, quota_used, last_checked_at
+         ) values ($1, $2, $3, $4, $5, 'connected', $6, $7, now())
+         returning id, display_name`,
+        [
+          capabilityId,
+          externalAccountId,
+          requestedName ?? fallbackName,
+          session.credentialType,
+          encrypted,
+          params.quotaTotal ?? null,
+          params.quotaUsed ?? null
+        ]
+      );
+      if (!inserted) {
+        throw new AppError("INTERNAL_ERROR", "网盘账号保存失败。");
+      }
+      accountId = inserted.id;
+      displayName = inserted.display_name;
+    }
   }
   loginSessions().delete(session.id);
   await recordPluginAudit({
@@ -1935,7 +2027,8 @@ async function completePluginCloudLogin(
       accountId,
       capabilityId,
       credentialType: session.credentialType,
-      cookieCount: session.cookies.size
+      cookieCount: session.cookies.size,
+      reconnectAccountId: session.reconnectAccountId
     }
   });
   return {
@@ -1944,6 +2037,127 @@ async function completePluginCloudLogin(
     cloudClientId: capabilityId,
     credentialType: session.credentialType
   };
+}
+
+async function findCloudAccountByExternalId(
+  capabilityId: string,
+  externalAccountId: string
+): Promise<{ id: number } | null> {
+  return queryOne<{ id: number }>(
+    `select id from cloud_account
+     where cloud_client_id = $1 and external_account_id = $2
+     order by updated_at desc
+     limit 1`,
+    [capabilityId, externalAccountId]
+  );
+}
+
+async function completeReconnectPluginCloudLogin(input: {
+  reconnectAccountId: number;
+  capabilityId: string;
+  credential: string;
+  credentialType: CredentialType;
+  encrypted: string;
+  requestedExternalAccountId: string | null;
+  quotaTotal: number | null;
+  quotaUsed: number | null;
+}): Promise<{ id: number; display_name: string }> {
+  const target = await queryOne<{
+    id: number;
+    cloud_client_id: string;
+    external_account_id: string | null;
+    display_name: string;
+    status: string;
+  }>(
+    `select id, cloud_client_id, external_account_id, display_name, status
+     from cloud_account
+     where id = $1`,
+    [input.reconnectAccountId]
+  );
+  if (!target) {
+    throw new AppError("VALIDATION_ERROR", "目标网盘账号不存在。");
+  }
+  if (target.cloud_client_id !== input.capabilityId) {
+    throw new AppError(
+      "PLUGIN_UNAUTHORIZED",
+      "目标网盘账号不属于当前网盘客户端。"
+    );
+  }
+  if (target.status !== "expired") {
+    throw new AppError(
+      "CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE",
+      "该网盘账号当前无需重新登录。"
+    );
+  }
+  const targetExternalAccountId =
+    target.external_account_id?.trim() || null;
+  const hasStableTargetIdentity =
+    targetExternalAccountId !== null &&
+    !targetExternalAccountId.startsWith("credential:");
+  if (
+    hasStableTargetIdentity &&
+    input.requestedExternalAccountId !== null &&
+    input.requestedExternalAccountId !== targetExternalAccountId
+  ) {
+    throw new AppError(
+      "CLOUD_CLIENT_ACCOUNT_MISMATCH",
+      "登录账号与当前账号不一致，请使用原网盘账号重新登录。"
+    );
+  }
+  let nextExternalAccountId = targetExternalAccountId;
+  if (
+    input.requestedExternalAccountId !== null &&
+    !hasStableTargetIdentity
+  ) {
+    const duplicate = await queryOne<{ id: number }>(
+      `select id from cloud_account
+       where cloud_client_id = $1
+         and external_account_id = $2
+         and id <> $3
+       limit 1`,
+      [
+        input.capabilityId,
+        input.requestedExternalAccountId,
+        input.reconnectAccountId
+      ]
+    );
+    if (duplicate) {
+      throw new AppError(
+        "CLOUD_CLIENT_ACCOUNT_MISMATCH",
+        "登录账号与当前账号不一致，请使用原网盘账号重新登录。"
+      );
+    }
+    nextExternalAccountId = input.requestedExternalAccountId;
+  }
+  nextExternalAccountId ??= credentialFingerprint(input.credential);
+  const updated = await queryOne<{
+    id: number;
+    display_name: string;
+  }>(
+    `update cloud_account set
+       external_account_id = $2,
+       credential_type = $3,
+       credential_encrypted = $4,
+       status = 'connected',
+       quota_total = coalesce($5, quota_total),
+       quota_used = coalesce($6, quota_used),
+       last_checked_at = now(),
+       updated_at = now()
+     where id = $1
+     returning id, display_name`,
+    [
+      input.reconnectAccountId,
+      nextExternalAccountId,
+      input.credentialType,
+      input.encrypted,
+      input.quotaTotal,
+      input.quotaUsed
+    ]
+  );
+  if (!updated) {
+    throw new AppError("INTERNAL_ERROR", "网盘账号保存失败。");
+  }
+  return updated;
 }
 
 export function pluginHostErrorData(error: unknown): {

@@ -438,6 +438,7 @@ async function verifyLogin(context, sessionId, displayName) {
     {
       sessionId,
       capabilityId: "pan123",
+      externalAccountId: quota.externalAccountId ?? undefined,
       displayName: displayName?.trim() || quota.displayName || null,
       quotaTotal: quota.total,
       quotaUsed: quota.used
@@ -600,18 +601,11 @@ async function qrPoll(context, sessionId) {
   const data = asRecord(payload.data);
   const token = stringOf(data.token);
   if (token) {
-    const completed = await context.host.call(
-      "cloudAccounts.login.complete",
-      {
-        sessionId,
-        capabilityId: "pan123",
-        credential: token
-      }
-    );
-    await context.host.call("cloudAccounts.login.state.set", {
+    await context.host.call("cloudAccounts.login.credential.set", {
       sessionId,
-      state: null
+      credential: token
     });
+    const completed = await verifyLogin(context, sessionId, null);
     return { status: "success", accountId: completed.accountId };
   }
   if (data.loginStatus === undefined || data.loginStatus === null) {
@@ -734,6 +728,18 @@ async function guarded(handler) {
   try {
     return await handler();
   } catch (error) {
+    if (error instanceof PluginSdkError) {
+      const hostCode =
+        error.data && typeof error.data === "object" && "code" in error.data
+          ? error.data.code
+          : null;
+      if (
+        hostCode === "CLOUD_CLIENT_ACCOUNT_MISMATCH" ||
+        hostCode === "CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE"
+      ) {
+        throw error;
+      }
+    }
     if (error instanceof CloudError) {
       throw new PluginSdkError(-32000, error.message, {
         code: error.code
