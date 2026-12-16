@@ -5,6 +5,7 @@ import {
   isRestrictedCertification,
   parseCustomDirectoryRules,
   resolveCustomDirectory,
+  resolveRestrictedStatus,
   type CustomDirectoryFacts
 } from "../src/custom-directory";
 import { CUSTOM_DIRECTORY_PRESETS } from "../src/custom-directory-presets";
@@ -215,6 +216,75 @@ describe("restricted certification", () => {
     expect(isRestrictedCertification("CH", "16")).toBe(false);
     expect(isRestrictedCertification("HK", "III")).toBe(true);
     expect(isRestrictedCertification("JP", "R18+")).toBe(true);
+  });
+});
+
+describe("restricted rating scope", () => {
+  const certifications = [
+    { country: "US", rating: "TV-MA" },
+    { country: "AU", rating: "MA 15+" },
+    { country: "KR", rating: "19" }
+  ];
+
+  it("uses only source countries when scope is source", () => {
+    expect(
+      resolveRestrictedStatus({
+        certifications,
+        countries: ["CN"],
+        scope: "source"
+      })
+    ).toBe(false);
+    expect(
+      resolveRestrictedStatus({
+        certifications,
+        countries: ["kr"],
+        scope: "source"
+      })
+    ).toBe(true);
+    expect(
+      resolveRestrictedStatus({
+        certifications,
+        countries: ["CN"],
+        scope: "source",
+        fallback: true
+      })
+    ).toBe(false);
+  });
+
+  it("aggregates all countries when scope is all", () => {
+    expect(
+      resolveRestrictedStatus({
+        certifications,
+        countries: ["CN"],
+        scope: "all"
+      })
+    ).toBe(true);
+    expect(
+      resolveRestrictedStatus({
+        certifications: [{ country: "US", rating: "TV-14" }],
+        countries: ["CN"],
+        scope: "all"
+      })
+    ).toBe(false);
+  });
+
+  it("only uses the provider fallback when all scope has no certifications", () => {
+    expect(
+      resolveRestrictedStatus({
+        certifications: [],
+        countries: ["CN"],
+        scope: "all",
+        fallback: true
+      })
+    ).toBe(true);
+    expect(
+      resolveRestrictedStatus({
+        certifications: [],
+        countries: ["CN"],
+        scope: "source",
+        fallback: true
+      })
+    ).toBe(false);
   });
 });
 

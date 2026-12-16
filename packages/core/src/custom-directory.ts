@@ -176,6 +176,17 @@ const RESTRICTED_CERTIFICATIONS: Readonly<Record<string, ReadonlySet<string>>> =
   CN: new Set(["18", "18+", "III"])
 };
 
+export const RESTRICTED_RATING_SCOPES = ["source", "all"] as const;
+
+export type RestrictedRatingScope = (typeof RESTRICTED_RATING_SCOPES)[number];
+
+export interface RestrictedRatingFacts {
+  certifications: ReadonlyArray<{ country: string; rating: string }>;
+  countries: readonly string[];
+  scope: RestrictedRatingScope;
+  fallback?: boolean;
+}
+
 export function isRestrictedCertification(country: string, rating: string): boolean {
   const normalizedCountry = country.trim().toUpperCase();
   const normalizedRating = normalizeCertification(rating);
@@ -189,6 +200,32 @@ export function hasRestrictedCertification(
   certifications: ReadonlyArray<{ country: string; rating: string }>
 ): boolean {
   return certifications.some((item) => isRestrictedCertification(item.country, item.rating));
+}
+
+export function resolveRestrictedStatus({
+  certifications,
+  countries,
+  scope,
+  fallback = false
+}: RestrictedRatingFacts): boolean {
+  if (scope === "all") {
+    return certifications.length > 0
+      ? hasRestrictedCertification(certifications)
+      : fallback;
+  }
+  const sourceCountries = new Set(
+    countries
+      .map((country) => country.trim().toUpperCase())
+      .filter(Boolean)
+  );
+  if (sourceCountries.size === 0) {
+    return false;
+  }
+  return hasRestrictedCertification(
+    certifications.filter((item) =>
+      sourceCountries.has(item.country.trim().toUpperCase())
+    )
+  );
 }
 
 function parseRuleNode(

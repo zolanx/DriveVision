@@ -2,9 +2,11 @@ import "server-only";
 import {
   AppError,
   computeMetadataDetailExpiresAt,
+  resolveRestrictedStatus,
   type MetadataEpisode,
   type MetadataMediaDetail,
-  type MediaType
+  type MediaType,
+  type RestrictedRatingScope
 } from "@drivevision/core";
 import { query, queryOne } from "./db.server";
 import {
@@ -64,7 +66,11 @@ export async function getCachedMetadataDetail(
   if (!options.force && ttlHours > 0) {
     const cached = await readCache<CachedMetadataDetail["data"]>(key, false);
     if (cached) {
-      return { ...cached, source: "cache" };
+      return {
+        ...cached,
+        data: applyRestrictedRatingScope(cached.data, settings.restrictedRatingScope),
+        source: "cache"
+      };
     }
   }
 
@@ -93,12 +99,23 @@ export async function getCachedMetadataDetail(
         })
       });
     }
-    return { data, source: "provider", fetchedAt };
+    return {
+      data: applyRestrictedRatingScope(data, settings.restrictedRatingScope),
+      source: "provider",
+      fetchedAt
+    };
   } catch (error) {
     if (ttlHours > 0) {
       const stale = await readCache<CachedMetadataDetail["data"]>(key, true);
       if (stale) {
-        return { ...stale, source: "stale-cache" };
+        return {
+          ...stale,
+          data: applyRestrictedRatingScope(
+            stale.data,
+            settings.restrictedRatingScope
+          ),
+          source: "stale-cache"
+        };
       }
     }
     throw error;
@@ -204,6 +221,21 @@ async function readCache<T>(
   return {
     data: row.payload as T,
     fetchedAt: row.fetched_at
+  };
+}
+
+function applyRestrictedRatingScope(
+  detail: MetadataMediaDetail,
+  scope: RestrictedRatingScope
+): MetadataMediaDetail {
+  return {
+    ...detail,
+    restricted: resolveRestrictedStatus({
+      certifications: detail.certifications,
+      countries: detail.countries,
+      scope,
+      fallback: detail.restricted
+    })
   };
 }
 

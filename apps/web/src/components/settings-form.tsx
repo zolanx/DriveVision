@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   CUSTOM_DIRECTORY_PRESETS,
   MOVIE_NAMING_FIELDS,
-  type CustomDirectoryPreset
+  type CustomDirectoryPreset,
+  type RestrictedRatingScope
 } from "@drivevision/core";
 import {
   Bell,
@@ -85,6 +86,19 @@ const subtitleLanguageOptions = [
   { value: "fr", label: "法语", description: "fr" },
   { value: "de", label: "德语", description: "de" },
   { value: "ja", label: "日本语", description: "ja" }
+];
+
+const restrictedRatingScopeOptions = [
+  {
+    value: "source",
+    label: "A：来源国家（地区）分级规则",
+    description: "只依据来源国家（地区）判断是否为限制级"
+  },
+  {
+    value: "all",
+    label: "B：所有国家（地区）分级规则",
+    description: "汇总所有国家（地区），只要有一个是限制级就判断为限制级"
+  }
 ];
 
 const MAX_INSPECTION_TIMES = 8;
@@ -182,6 +196,8 @@ export function SettingsForm({
   const [customDirectoryRules, setCustomDirectoryRules] = useState(
     initial.customDirectoryRules
   );
+  const [restrictedRatingScope, setRestrictedRatingScope] =
+    useState<RestrictedRatingScope>(initial.restrictedRatingScope);
   const [inspectionTimes, setInspectionTimes] = useState(initial.inspectionTimes);
   const [inspectionTimeDraft, setInspectionTimeDraft] = useState(() =>
     nextAvailableInspectionTime(initial.inspectionTimes)
@@ -515,7 +531,11 @@ export function SettingsForm({
           sourcePreferences: splitList(sourcePreferences)
         };
       case "library":
-        return { libraryRoot, customDirectoryRules };
+        return {
+          libraryRoot,
+          customDirectoryRules,
+          restrictedRatingScope
+        };
       case "strm":
         return { strmEnabled, strmRoot, strmPlaybackMode };
       case "model":
@@ -599,6 +619,7 @@ export function SettingsForm({
         case "library":
           setLibraryRoot(saved.libraryRoot);
           setCustomDirectoryRules(saved.customDirectoryRules);
+          setRestrictedRatingScope(saved.restrictedRatingScope);
           break;
         case "strm":
           setStrmEnabled(saved.strmEnabled);
@@ -1006,8 +1027,8 @@ export function SettingsForm({
             <section className="settings-section-card">
               <div className="settings-section-head">
                 <div>
-                  <h2>媒体库</h2>
-                  <p>设置入库路径和文件名。</p>
+                  <h2>分类与目录</h2>
+                  <p>设置入库路径。</p>
                 </div>
               </div>
               <div className="settings-grid">
@@ -1024,12 +1045,28 @@ export function SettingsForm({
                     网盘中的绝对路径。修改后不自动迁移历史文件。
                   </span>
                 </div>
+                <div className="field full settings-field-compact">
+                  <label htmlFor="restricted-rating-scope">限制级判断规则</label>
+                  <SelectMenu
+                    id="restricted-rating-scope"
+                    value={restrictedRatingScope}
+                    onValueChange={(value) =>
+                      setRestrictedRatingScope(value as RestrictedRatingScope)
+                    }
+                    options={restrictedRatingScopeOptions}
+                    ariaDescribedBy="restricted-rating-scope-hint"
+                  />
+                  <span className="field-hint" id="restricted-rating-scope-hint">
+                    A：只依据来源国家（地区）判断是否为限制级。B：汇总所有国家（地区），只要有一个是限制级就判断为限制级。
+                    来源国家（地区）：电影取制作国家（地区），剧集取来源国家（地区）。
+                  </span>
+                </div>
                 <div className="field full">
                   <div className="settings-field-head">
                     <div>
-                      <strong>默认规则</strong>
+                      <strong>目录规则预选项</strong>
                       <span className="field-hint">
-                        点击按钮覆盖下方 YAML，确认后仍需点击“保存”。
+                        点击按钮覆盖下方规则，确认后需点击“保存”。
                       </span>
                     </div>
                   </div>
@@ -1070,13 +1107,6 @@ export function SettingsForm({
                     release_year。
                   </span>
                 </div>
-              </div>
-              <div className="settings-note">
-                <strong>匹配规则</strong>
-                <p>
-                  同一节点的条件需要全部满足，逗号分隔的多个值任一满足即可。没有子目录的节点是最终目录；
-                  空值节点直接作为兜底目录。目录只在作品首次入库时确定，修改规则不会自动移动已有文件。
-                </p>
               </div>
               <div className="settings-group-save">
                 <button

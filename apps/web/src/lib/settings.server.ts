@@ -8,6 +8,7 @@ import {
   MOVIE_NAMING_FIELDS,
   NAMING_FIELDS,
   NAMING_SEPARATORS,
+  RESTRICTED_RATING_SCOPES,
   decryptSecret,
   encryptSecret,
   metadataProviderRegistry,
@@ -16,6 +17,7 @@ import {
   type MetadataConfigField,
   type MetadataProviderCapabilities,
   type NamingPart,
+  type RestrictedRatingScope,
   type EpisodePaddingField
 } from "@drivevision/core";
 import { getEncryptionKey } from "./env.server";
@@ -43,6 +45,7 @@ export interface AppSettings {
   strmRoot: string;
   strmPlaybackMode: StrmPlaybackMode;
   customDirectoryRules: string;
+  restrictedRatingScope: RestrictedRatingScope;
   inspectionTimes: string[];
   inspectionConcurrency: number;
   modelConfigs: ModelConfig[];
@@ -72,6 +75,7 @@ export interface SettingsView {
   strmRoot: string;
   strmPlaybackMode: StrmPlaybackMode;
   customDirectoryRules: string;
+  restrictedRatingScope: RestrictedRatingScope;
   inspectionTimes: string[];
   inspectionConcurrency: number;
   modelConfigs: ModelConfigView[];
@@ -154,6 +158,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   strmRoot: "",
   strmPlaybackMode: "original",
   customDirectoryRules: DEFAULT_CUSTOM_DIRECTORY_RULES,
+  restrictedRatingScope: "source",
   inspectionTimes: ["03:00", "15:00"],
   inspectionConcurrency: 2,
   modelConfigs: BUILTIN_MODELS.map((model) => ({ ...model, apiKey: "" })),
@@ -431,6 +436,7 @@ const settingsBaseSchema = z.object({
         });
       }
     }),
+  restrictedRatingScope: z.enum(RESTRICTED_RATING_SCOPES),
   inspectionTimes: z.array(z.string().regex(timePattern)).min(1).max(8),
   inspectionConcurrency: z.number().int().min(1).max(10),
   panSouEnabled: z.boolean(),
@@ -530,6 +536,9 @@ export async function getSettings(): Promise<AppSettings> {
       values.get("customDirectoryRules"),
       DEFAULT_SETTINGS.customDirectoryRules
     ),
+    restrictedRatingScope: restrictedRatingScopeValue(
+      values.get("restrictedRatingScope")
+    ),
     inspectionTimes: stringArray(values.get("inspectionTimes"), DEFAULT_SETTINGS.inspectionTimes),
     inspectionConcurrency: numberValue(
       values.get("inspectionConcurrency"),
@@ -586,6 +595,7 @@ export function toSettingsView(settings: AppSettings): SettingsView {
     strmRoot: settings.strmRoot,
     strmPlaybackMode: settings.strmPlaybackMode,
     customDirectoryRules: settings.customDirectoryRules,
+    restrictedRatingScope: settings.restrictedRatingScope,
     inspectionTimes: settings.inspectionTimes,
     inspectionConcurrency: settings.inspectionConcurrency,
     modelConfigs: models.modelConfigs,
@@ -759,6 +769,7 @@ export async function saveSettings(input: SettingsUpdate): Promise<SettingsView>
     ["strmRoot", settings.data.strmRoot],
     ["strmPlaybackMode", settings.data.strmPlaybackMode],
     ["customDirectoryRules", settings.data.customDirectoryRules],
+    ["restrictedRatingScope", settings.data.restrictedRatingScope],
     ["inspectionTimes", settings.data.inspectionTimes],
     ["inspectionConcurrency", settings.data.inspectionConcurrency],
     ["panSouEnabled", settings.data.panSouEnabled],
@@ -1286,6 +1297,12 @@ function strmPlaybackModeValue(
   fallback: StrmPlaybackMode
 ): StrmPlaybackMode {
   return value === "original" || value === "transcode" ? value : fallback;
+}
+
+function restrictedRatingScopeValue(value: unknown): RestrictedRatingScope {
+  return value === "source" || value === "all"
+    ? value
+    : DEFAULT_SETTINGS.restrictedRatingScope;
 }
 
 function resolveAppBaseUrl(values: Map<string, unknown>): string {
