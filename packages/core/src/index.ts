@@ -14,6 +14,7 @@ export * from "./errors";
 export * from "./files";
 export * from "./jying";
 export * from "./media-maintenance";
+export * from "./media-identity";
 export * from "./metadata";
 export * from "./metadata-builtins";
 export * from "./metadata-douban";

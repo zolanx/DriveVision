@@ -26,8 +26,8 @@ const SYNC_CAPABILITY = {
   manualRun: true
 };
 
-const server = createWorkerServer({
-  methods: {
+export function createDoubanWishWorkerMethods() {
+  return {
     "plugin.initialize": async (params, request, context) => {
       runtimeConfig = params?.config ?? {};
       await context.host.call("capabilities.replaceAll", {
@@ -121,10 +121,16 @@ const server = createWorkerServer({
       );
       return { deleted: result?.deleted ?? 0 };
     }
-  }
+  };
+}
+
+const server = createWorkerServer({
+  methods: createDoubanWishWorkerMethods()
 });
 
-server.start();
+if (/[\\/]dist[\\/]index\.mjs$/.test(process.argv[1] ?? "")) {
+  server.start();
+}
 
 async function runSync(params, context) {
   const config = normalizeConfig(params.config ?? runtimeConfig);
@@ -195,8 +201,9 @@ async function runSync(params, context) {
         key
       });
       if (
-        existing?.value?.status === "subscribed" ||
-        existing?.value?.status === "existing"
+        (existing?.value?.status === "subscribed" ||
+          existing?.value?.status === "existing") &&
+        Array.isArray(existing?.value?.subscriptions)
       ) {
         summary.existing += 1;
         continue;
@@ -237,6 +244,7 @@ async function runSync(params, context) {
 async function processWishItem(context, item) {
   const doubanId = item.doubanId;
   const key = `${item.userId}:${doubanId}`;
+  const idempotencyKey = `${PLUGIN_ID}:${item.userId}:${doubanId}`;
   const previous = await context.host.call("storage.get", {
     collection: RECORD_COLLECTION,
     key
@@ -252,12 +260,30 @@ async function processWishItem(context, item) {
     status: "failed",
     attempts: (previous?.value?.attempts ?? 0) + 1,
     lastError: "处理中",
-    metadataSource: previous?.value?.metadataSource ?? null,
-    externalId: previous?.value?.externalId ?? null,
+    metadataSource:
+      previous?.value?.metadataSource ??
+      previous?.value?.canonicalSource ??
+      null,
+    externalId:
+      previous?.value?.externalId ??
+      previous?.value?.canonicalExternalId ??
+      null,
+    canonicalSource:
+      previous?.value?.canonicalSource ??
+      previous?.value?.metadataSource ??
+      null,
+    canonicalExternalId:
+      previous?.value?.canonicalExternalId ??
+      previous?.value?.externalId ??
+      null,
     mediaType: previous?.value?.mediaType ?? null,
     seasonNumber: previous?.value?.seasonNumber ?? null,
+    seasonNumbers: previous?.value?.seasonNumbers ?? [],
+    subscriptions: previous?.value?.subscriptions ?? [],
     resolvedTitle: previous?.value?.resolvedTitle ?? null,
     subscriptionId: previous?.value?.subscriptionId ?? null,
+    idempotencyKey:
+      previous?.value?.idempotencyKey ?? idempotencyKey,
     lastAttemptAt: new Date().toISOString()
   };
   await setRecord(context, key, base);
@@ -274,25 +300,35 @@ async function processWishItem(context, item) {
         metadataSource: DOUBAN_SOURCE,
         externalId: doubanId,
         mediaType: identity.mediaType,
-        subscriber
+        subscriber,
+        idempotencyKey
       }
     );
 
+    const subscriptions = Array.isArray(subscription.subscriptions)
+      ? subscription.subscriptions
+      : [];
     await setRecord(context, key, {
       ...base,
       status: subscription.status,
       lastError: null,
-      metadataSource: subscription.metadataSource,
-      externalId: subscription.externalId,
-      mediaType: subscription.mediaType,
-      seasonNumber: subscription.seasonNumber,
+      metadataSource: subscription.canonical.source,
+      externalId: subscription.canonical.externalId,
+      canonicalSource: subscription.canonical.source,
+      canonicalExternalId: subscription.canonical.externalId,
+      mediaType: subscription.canonical.mediaType,
+      seasonNumber: subscriptions[0]?.seasonNumber ?? null,
+      seasonNumbers: subscriptions.map((item) => item.seasonNumber),
+      subscriptions,
       resolvedTitle: subscription.title,
-      subscriptionId: subscription.subscriptionId,
+      subscriptionId: subscriptions[0]?.subscriptionId ?? null,
+      idempotencyKey,
       lastAttemptAt: new Date().toISOString()
     });
     return {
       status: subscription.status,
-      subscriptionId: subscription.subscriptionId
+      subscriptionId: subscriptions[0]?.subscriptionId ?? null,
+      subscriptions
     };
   } catch (error) {
     await setRecord(context, key, {

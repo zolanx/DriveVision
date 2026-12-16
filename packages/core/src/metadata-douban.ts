@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { AppError } from "./errors";
-import {
-  parseDoubanSeasonNumber,
-  selectDoubanTmdbSeasonNumber
-} from "./douban-wish";
+import { parseDoubanSeasonNumber } from "./douban-wish";
+import { MediaIdentityResolver } from "./media-identity";
 import {
   METADATA_PROVIDER_CONTRACT_VERSION,
   type MetadataClient,
@@ -20,8 +18,6 @@ import {
   type MetadataSubscriptionResolution,
   type MetadataSubscriptionResolutionInput
 } from "./metadata";
-import { stripSeasonQualifier } from "./search-query";
-import { TMDB_NOT_CONFIGURED } from "./tmdb";
 import type { MediaType } from "./types";
 
 export const DOUBAN_METADATA_SOURCE = "douban";
@@ -39,17 +35,18 @@ export const doubanMetadataManifest = {
   id: DOUBAN_METADATA_SOURCE,
   name: "豆瓣",
   description: "豆瓣电影与剧集元数据源，提供热门发现、搜索、详情和剧集订阅解析。",
-  version: "1.0.0",
+  version: "1.2.0",
   contractVersion: METADATA_PROVIDER_CONTRACT_VERSION,
   required: false,
   canDisable: true,
   capabilities: {
     discover: true,
+    discoverAll: true,
     search: true,
     detail: true,
     season: true,
     imageUrl: true,
-    healthCheck: false
+    healthCheck: true
   },
   configFields: [],
   configSchema: doubanMetadataConfigSchema
@@ -336,158 +333,31 @@ class DoubanMetadataClient implements MetadataClient {
   async resolveSubscription(
     input: MetadataSubscriptionResolutionInput
   ): Promise<MetadataSubscriptionResolution> {
-    const payload = await this.fetchSubject(input.mediaType, input.externalId);
-    const resolvedMediaType =
-      payload.is_tv === true || payload.type === "tv"
-        ? "tv"
-        : input.mediaType;
-    const detail = buildDoubanDetail(payload, resolvedMediaType);
-    if (detail.mediaType === "movie") {
-      if (
-        input.seasonNumbers &&
-        (input.seasonNumbers.length !== 1 || input.seasonNumbers[0] !== 0)
-      ) {
-        throw new AppError("VALIDATION_ERROR", "电影订阅必须使用 season 0。");
-      }
-      return {
-        mediaType: "movie",
-        externalId: detail.externalId,
-        title: detail.title,
-        year: detail.year,
-        seasons: []
-      };
-    }
-
-    const tmdb = this.context?.resolveMetadataClient?.("tmdb");
-    if (!tmdb?.search || !tmdb.detail || !tmdb.season) {
-      throw new AppError(
-        TMDB_NOT_CONFIGURED,
-        "尚未配置 TMDB，无法解析豆瓣剧集的季与分集。"
-      );
-    }
-    const parsedSeason = parseDoubanSeasonNumber(
-      payload.title,
-      payload.original_title,
-      ...(payload.aka ?? [])
-    );
-    const target = await this.resolveTmdbTarget({
-      detail,
-      tmdb,
-      sourceSeasonNumber: parsedSeason,
-      subject: payload
+    return this.identityResolver().resolveSubscription({
+      metadataSource: this.source,
+      mediaType: input.mediaType,
+      externalId: input.externalId,
+      seasonNumbers: input.seasonNumbers
     });
-    const seasonNumber = target.canonicalSeasonNumber;
-    if (seasonNumber === null) {
-      throw new AppError("VALIDATION_ERROR", "无法解析 TMDB 剧集季号。");
-    }
-    const sourceSeasonNumber = parsedSeason ?? seasonNumber;
-    if (input.seasonNumbers?.length) {
-      if (
-        input.seasonNumbers.length !== 1 ||
-        input.seasonNumbers[0] !== sourceSeasonNumber
-      ) {
-        throw new AppError(
-          "VALIDATION_ERROR",
-          `豆瓣条目《${detail.title}》对应第 ${sourceSeasonNumber} 季。`
-        );
-      }
-    }
-    const tmdbSeason = target.tmdbDetail.seasons.find(
-      (season) => season.seasonNumber === seasonNumber
-    );
-    if (!tmdbSeason || tmdbSeason.episodeCount <= 0) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        `TMDB 中没有《${detail.title}》第 ${seasonNumber} 季的有效集数。`
-      );
-    }
-    const episodes = await tmdb.season(
-      target.candidate.externalId,
-      seasonNumber
-    );
-    if (!Array.isArray(episodes) || episodes.length === 0) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        `TMDB 没有返回《${detail.title}》第 ${seasonNumber} 季的分集数据。`
-      );
-    }
-    return {
-      mediaType: "tv",
-      externalId: detail.externalId,
-      title: detail.title,
-      year: detail.year,
-      seasons: [
-        {
-          seasonNumber: sourceSeasonNumber,
-          title: tmdbSeason.title || `第 ${seasonNumber} 季`,
-          episodeCount: episodes.length,
-          airDate: tmdbSeason.airDate ?? detail.releaseDate,
-          episodes: episodes.map((episode) => ({
-            ...episode,
-            seasonNumber: sourceSeasonNumber
-          })) as MetadataEpisode[]
-        }
-      ]
-    };
   }
 
   async resolveCanonical(
     input: MetadataSubscriptionResolutionInput
   ): Promise<MetadataCanonicalResolution> {
-    const payload = await this.fetchSubject(
-      input.mediaType,
-      input.externalId
-    );
-    const resolvedMediaType =
-      payload.is_tv === true || payload.type === "tv"
-        ? "tv"
-        : input.mediaType;
-    const detail = buildDoubanDetail(payload, resolvedMediaType);
-    const tmdb = this.context?.resolveMetadataClient?.("tmdb");
-    if (!tmdb?.search || !tmdb.detail) {
-      throw new AppError(
-        TMDB_NOT_CONFIGURED,
-        "尚未配置 TMDB，无法解析豆瓣作品的规范身份。"
-      );
-    }
-    const parsedSeason =
-      detail.mediaType === "tv"
-        ? parseDoubanSeasonNumber(
-            payload.title,
-            payload.original_title,
-            ...(payload.aka ?? [])
-          )
-        : null;
-    const target = await this.resolveTmdbTarget({
-      detail,
-      tmdb,
-      sourceSeasonNumber: parsedSeason,
-      subject: payload
+    return this.identityResolver().resolveCanonical({
+      metadataSource: this.source,
+      mediaType: input.mediaType,
+      externalId: input.externalId
     });
-    let seasonMappings: MetadataCanonicalResolution["seasonMappings"] = [];
-    if (detail.mediaType === "tv") {
-      if (target.canonicalSeasonNumber === null) {
-        throw new AppError("VALIDATION_ERROR", "无法解析 TMDB 剧集季号。");
+  }
+
+  private identityResolver(): MediaIdentityResolver {
+    return new MediaIdentityResolver(async (source) => {
+      if (source === DOUBAN_METADATA_SOURCE) {
+        return this;
       }
-      seasonMappings = [
-        {
-          sourceSeasonNumber:
-            parsedSeason ?? target.canonicalSeasonNumber,
-          canonicalSeasonNumbers: [target.canonicalSeasonNumber]
-        }
-      ];
-    }
-    return {
-      mediaType: detail.mediaType,
-      externalId: detail.externalId,
-      canonicalSource: "tmdb",
-      canonicalExternalId: target.candidate.externalId,
-      canonicalMediaType: detail.mediaType,
-      title: detail.title,
-      year: detail.year,
-      seasonMappings,
-      matchMethod: target.matchMethod
-    };
+      return this.context?.resolveMetadataClient?.(source) ?? null;
+    });
   }
 
   private async fetchSubject(
@@ -499,170 +369,6 @@ class DoubanMetadataClient implements MetadataClient {
       throw new AppError("VALIDATION_ERROR", "豆瓣条目 ID 无效。");
     }
     return this.get<DoubanSubject>(`/rexxar/api/v2/${mediaType}/${id}`);
-  }
-
-  private async resolveTmdbTarget(input: {
-    detail: MetadataMediaDetail;
-    tmdb: MetadataClient;
-    sourceSeasonNumber: number | null;
-    subject?: DoubanSubject;
-  }): Promise<{
-    candidate: MetadataMediaSummary;
-    tmdbDetail: MetadataMediaDetail;
-    canonicalSeasonNumber: number | null;
-    matchMethod: "tmdb_id" | "title_year";
-  }> {
-    const { detail, tmdb, sourceSeasonNumber } = input;
-    if (!tmdb.search || !tmdb.detail) {
-      throw new AppError(
-        TMDB_NOT_CONFIGURED,
-        "尚未配置 TMDB，无法解析豆瓣作品的规范身份。"
-      );
-    }
-    const tmdbId = input.subject
-      ? extractDoubanTmdbId(input.subject)
-      : null;
-    if (tmdbId) {
-      const tmdbDetail = await tmdb.detail(detail.mediaType, tmdbId);
-      if (tmdbDetail.mediaType !== detail.mediaType) {
-        throw new AppError(
-          "VALIDATION_ERROR",
-          `豆瓣条目《${detail.title}》的 TMDB ID ${tmdbId} 媒体类型不一致。`
-        );
-      }
-      const canonicalSeasonNumber =
-        detail.mediaType === "tv"
-          ? selectSeasonOrThrow({
-              title: detail.title,
-              year: detail.year,
-              parsedSeason: sourceSeasonNumber,
-              tmdbSeasons: tmdbDetail.seasons
-            })
-          : null;
-      return {
-        candidate: {
-          source: "tmdb",
-          externalId: tmdbId,
-          mediaType: detail.mediaType,
-          title: tmdbDetail.title,
-          originalTitle: tmdbDetail.originalTitle,
-          year: tmdbDetail.year,
-          overview: tmdbDetail.overview,
-          posterPath: tmdbDetail.posterPath,
-          backdropPath: tmdbDetail.backdropPath,
-          genreIds: tmdbDetail.genreIds,
-          popularity: tmdbDetail.popularity,
-          voteAverage: tmdbDetail.voteAverage
-        },
-        tmdbDetail,
-        canonicalSeasonNumber,
-        matchMethod: "tmdb_id"
-      };
-    }
-
-    const query =
-      stripSeasonQualifier(detail.title) ||
-      stripSeasonQualifier(detail.originalTitle) ||
-      detail.title.trim();
-    const rawCandidates = await tmdb.search(query, 1);
-    const candidates = dedupeCandidates(
-      rawCandidates.filter(
-        (candidate) =>
-          candidate.mediaType === detail.mediaType &&
-          metadataTitleMatches(
-            [detail.title, detail.originalTitle],
-            [candidate.title, candidate.originalTitle]
-          )
-      )
-    );
-    if (candidates.length === 0) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        `未能在 TMDB 唯一匹配《${detail.title}》。`
-      );
-    }
-
-    const firstSeasonLike =
-      detail.mediaType === "movie" ||
-      (sourceSeasonNumber !== null && sourceSeasonNumber <= 1);
-    if (firstSeasonLike) {
-      const yearCandidates = detail.year
-        ? candidates.filter(
-            (candidate) =>
-              candidate.year === null ||
-              Math.abs(candidate.year - detail.year!) <= 1
-          )
-        : candidates;
-      if (yearCandidates.length !== 1) {
-        throw ambiguousTmdbMatch(detail.title);
-      }
-      const candidate = yearCandidates[0]!;
-      const tmdbDetail = await tmdb.detail(
-        detail.mediaType,
-        candidate.externalId
-      );
-      const canonicalSeasonNumber =
-        detail.mediaType === "tv"
-          ? selectSeasonOrThrow({
-              title: detail.title,
-              year: detail.year,
-              parsedSeason: sourceSeasonNumber,
-              tmdbSeasons: tmdbDetail.seasons
-            })
-          : null;
-      return {
-        candidate,
-        tmdbDetail,
-        canonicalSeasonNumber,
-        matchMethod: "title_year"
-      };
-    }
-
-    const matches: Array<{
-      candidate: MetadataMediaSummary;
-      tmdbDetail: MetadataMediaDetail;
-      canonicalSeasonNumber: number;
-    }> = [];
-    for (const candidate of candidates.slice(0, 12)) {
-      let tmdbDetail: MetadataMediaDetail;
-      try {
-        tmdbDetail = await tmdb.detail(
-          detail.mediaType,
-          candidate.externalId
-        );
-      } catch {
-        continue;
-      }
-      try {
-        const seasonNumber = selectSeasonOrThrow({
-          title: detail.title,
-          year: detail.year,
-          parsedSeason: sourceSeasonNumber,
-          tmdbSeasons: tmdbDetail.seasons
-        });
-        const season = tmdbDetail.seasons.find(
-          (item) => item.seasonNumber === seasonNumber
-        );
-        if (!season || season.episodeCount <= 0) {
-          continue;
-        }
-        matches.push({
-          candidate,
-          tmdbDetail,
-          canonicalSeasonNumber: seasonNumber
-        });
-      } catch {
-        continue;
-      }
-    }
-    if (matches.length !== 1) {
-      throw ambiguousTmdbMatch(detail.title);
-    }
-    const match = matches[0]!;
-    return {
-      ...match,
-      matchMethod: "title_year"
-    };
   }
 
   async season(
@@ -681,7 +387,7 @@ class DoubanMetadataClient implements MetadataClient {
     path: string | null,
     _size: MetadataImageSize = "medium"
   ): string | null {
-    return normalizeImageUrl(path);
+    return doubanImageUrl(path);
   }
 
   private async fetchCollection(
@@ -780,18 +486,21 @@ function buildDoubanDetail(
   const releaseDate =
     normalizeDate(payload.release_date) ??
     normalizeDate(payload.pubdate?.[0] ?? null);
-  const seasonNumber =
+  const sourceSeasonNumber =
     resolvedMediaType === "tv"
       ? parseDoubanSeasonNumber(
           payload.title,
           payload.original_title,
           ...(payload.aka ?? [])
-        ) ?? 1
-      : 1;
+        )
+      : null;
+  const seasonNumber =
+    resolvedMediaType === "tv" ? sourceSeasonNumber ?? 1 : 1;
   const episodeCount =
     resolvedMediaType === "tv" && Number.isInteger(payload.episodes_count)
       ? Math.max(0, payload.episodes_count ?? 0)
       : 0;
+  const tmdbId = extractDoubanTmdbId(payload);
 
   return {
     ...summary,
@@ -823,6 +532,8 @@ function buildDoubanDetail(
     nextEpisodeToAir: null,
     lastEpisodeToAir: null,
     ratingCount: summary.popularity,
+    ...(resolvedMediaType === "tv" ? { sourceSeasonNumber } : {}),
+    ...(tmdbId ? { externalIds: { tmdb: tmdbId } } : {}),
     credits: {
       directors: normalizePeople(payload.directors, false),
       writers: normalizePeople(payload.writers, false),
@@ -843,85 +554,6 @@ function extractDoubanTmdbId(subject: DoubanSubject): string | null {
   const info = subject.info ?? "";
   const match = info.match(/\b(?:TMDB|tmdb)\s*[:：]?\s*(\d{1,12})\b/);
   return match?.[1] ?? null;
-}
-
-function selectSeasonOrThrow(input: {
-  title: string;
-  year: number | null;
-  parsedSeason: number | null;
-  tmdbSeasons: readonly MetadataMediaDetail["seasons"][number][];
-}): number {
-  try {
-    return selectDoubanTmdbSeasonNumber(input);
-  } catch (error) {
-    throw new AppError(
-      "VALIDATION_ERROR",
-      error instanceof Error ? error.message : "无法解析豆瓣剧集的季号。",
-      { cause: error }
-    );
-  }
-}
-
-function ambiguousTmdbMatch(title: string): AppError {
-  return new AppError(
-    "VALIDATION_ERROR",
-    `《${title}》在 TMDB 存在多个候选，无法自动关联。`
-  );
-}
-
-function dedupeCandidates(
-  candidates: readonly MetadataMediaSummary[]
-): MetadataMediaSummary[] {
-  const seen = new Set<string>();
-  const result: MetadataMediaSummary[] = [];
-  for (const candidate of candidates) {
-    const key = `${candidate.mediaType}:${candidate.externalId}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    seen.add(key);
-    result.push(candidate);
-  }
-  return result;
-}
-
-function metadataTitleMatches(
-  sourceValues: readonly (string | null | undefined)[],
-  candidateValues: readonly (string | null | undefined)[]
-): boolean {
-  const sourceNames = compactMetadataTitles(sourceValues);
-  const candidateNames = compactMetadataTitles(candidateValues);
-  if (sourceNames.size === 0 || candidateNames.size === 0) {
-    return false;
-  }
-  for (const source of sourceNames) {
-    if (candidateNames.has(source)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function compactMetadataTitles(
-  values: readonly (string | null | undefined)[]
-): Set<string> {
-  const names = new Set<string>();
-  for (const value of values) {
-    if (!value?.trim()) {
-      continue;
-    }
-    for (const variant of [stripSeasonQualifier(value), value]) {
-      const compact = variant
-        .normalize("NFKC")
-        .toLocaleLowerCase()
-        .replace(/[（(][^）)]*[）)]/g, " ")
-        .replace(/[^\p{L}\p{N}]+/gu, "");
-      if (compact) {
-        names.add(compact);
-      }
-    }
-  }
-  return names;
 }
 
 function normalizeSummary(
@@ -971,7 +603,7 @@ function coverPath(subject: DoubanSubject): string | null {
   );
 }
 
-function normalizeImageUrl(path: string | null): string | null {
+export function doubanImageUrl(path: string | null): string | null {
   const value = path?.trim();
   if (!value) {
     return null;

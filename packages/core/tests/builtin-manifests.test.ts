@@ -2,7 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { parsePluginPackageManifest } from "../src/plugins";
+import {
+  isUrlAllowedByPluginPermissions,
+  parsePluginPackageManifest
+} from "../src/plugins";
 
 const repoRoot = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -51,5 +54,24 @@ describe("built-in plugin packages", () => {
         ).toBe(true);
       }
     }
+  });
+
+  it("allows both built-in TMDB API servers", () => {
+    const raw = JSON.parse(
+      readFileSync(join(builtinRoot, "tmdb", "manifest.json"), "utf8")
+    ) as Record<string, unknown>;
+    const manifest = parsePluginPackageManifest(raw);
+    expect(
+      isUrlAllowedByPluginPermissions(
+        "https://api.themoviedb.org/3/movie/1",
+        manifest.permissions.network
+      )
+    ).toBe(true);
+    expect(
+      isUrlAllowedByPluginPermissions(
+        "https://api.tmdb.org/3/movie/1",
+        manifest.permissions.network
+      )
+    ).toBe(true);
   });
 });

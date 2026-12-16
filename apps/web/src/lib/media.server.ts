@@ -6,9 +6,10 @@ import {
   parseCustomDirectoryRules,
   resolveCustomDirectory,
   type MetadataMediaDetail,
-  type MediaType,
-  type MetadataEpisode
+  type MediaType
 } from "@drivevision/core";
+export { syncEpisodes } from "./episode-sync.server";
+import { canonicalSubscriptionService } from "./canonical-subscription-service.server";
 
 export interface MediaItemRecord {
   id: number;
@@ -145,12 +146,13 @@ export async function syncMediaDetail(
        and media_item_id is distinct from $1`,
     [media.id, media.metadata_source, media.external_id]
   );
-  await client.query(
-    `update subscription
-     set media_item_id = $1
-     where metadata_source = $2 and external_id = $3
-       and media_item_id is distinct from $1`,
-    [media.id, media.metadata_source, media.external_id]
+  await canonicalSubscriptionService.attachMediaItemToSubscriptions(
+    client,
+    {
+      metadataSource: media.metadata_source,
+      externalId: media.external_id,
+      mediaItemId: media.id
+    }
   );
   await client.query(
     `update coverage_record
@@ -160,45 +162,6 @@ export async function syncMediaDetail(
     [media.id, media.metadata_source, media.media_type, media.external_id]
   );
   return media;
-}
-
-export async function syncEpisodes(
-  client: PoolClient,
-  identity: {
-    source: string;
-    externalId: string;
-  },
-  episodes: MetadataEpisode[],
-  mediaItemId: number | null = null
-): Promise<void> {
-  for (const episode of episodes) {
-    await client.query(
-      `insert into episode (
-         metadata_source, external_id, media_item_id,
-         season_number, episode_number, title, overview, air_date, runtime, still_path
-       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-       on conflict (metadata_source, external_id, season_number, episode_number)
-       do update set
-         title = excluded.title,
-         overview = excluded.overview,
-         air_date = excluded.air_date,
-         runtime = excluded.runtime,
-         still_path = excluded.still_path,
-         media_item_id = coalesce(excluded.media_item_id, episode.media_item_id)`,
-      [
-        identity.source,
-        identity.externalId,
-        mediaItemId,
-        episode.seasonNumber,
-        episode.episodeNumber,
-        episode.title,
-        episode.overview,
-        episode.airDate,
-        episode.runtime,
-        episode.stillPath
-      ]
-    );
-  }
 }
 
 async function loadCustomDirectoryRules(client: PoolClient) {

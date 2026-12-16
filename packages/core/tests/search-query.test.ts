@@ -18,7 +18,7 @@ describe("buildMediaSearchQueries", () => {
     ).toEqual(["凡人修仙传", "A Record of a Mortal's Journey to Immortality"]);
   });
 
-  it("uses the season number only as a final fallback for multi-season shows", () => {
+  it("adds the season query before the original title for multi-season shows", () => {
     expect(
       buildMediaSearchQueries({
         title: "庆余年",
@@ -28,6 +28,50 @@ describe("buildMediaSearchQueries", () => {
         numberOfSeasons: 2
       })
     ).toEqual(["庆余年", "庆余年 第2季"]);
+  });
+
+  it("keeps the season query within the two presearch keywords", () => {
+    expect(
+      buildMediaSearchQueries({
+        title: "纳米核心",
+        originalTitle: "Nano Core",
+        mediaType: "tv",
+        seasonNumber: 2,
+        numberOfSeasons: 3
+      })
+    ).toEqual(["纳米核心", "纳米核心 第2季", "Nano Core"]);
+    expect(
+      buildMediaSearchQueries({
+        title: "纳米核心",
+        originalTitle: "Nano Core",
+        mediaType: "tv",
+        seasonNumber: 3,
+        numberOfSeasons: 3,
+        missingEpisodes: [1, 2, 3, 4]
+      })
+    ).toEqual(["纳米核心", "纳米核心 第3季", "Nano Core"]);
+    expect(
+      buildMediaSearchQueries({
+        title: "纳米核心",
+        originalTitle: "Nano Core",
+        mediaType: "tv",
+        seasonNumber: 2,
+        numberOfSeasons: 3,
+        missingEpisodes: [5]
+      }).slice(0, 2)
+    ).toEqual(["纳米核心", "纳米核心 第2季 第5集"]);
+  });
+
+  it("keeps the target season when metadata reports one season", () => {
+    expect(
+      buildMediaSearchQueries({
+        title: "纳米核心",
+        originalTitle: "Nano Core",
+        mediaType: "tv",
+        seasonNumber: 2,
+        numberOfSeasons: 1
+      })
+    ).toEqual(["纳米核心", "纳米核心 第2季", "Nano Core"]);
   });
 
   it("keeps movie year queries and removes duplicates", () => {

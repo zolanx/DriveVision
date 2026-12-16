@@ -2,6 +2,7 @@ import "server-only";
 import {
   AppError,
   type PluginMetadataService,
+  type PluginSubscriptionSubscriber,
   type PluginSubscriptionIdentity,
   type PluginSubscriptionFromMetadataInput,
   type PluginSubscriptionResult,
@@ -58,7 +59,8 @@ export function createPluginSubscriptionService(): PluginSubscriptionService {
         metadataSource: input.metadataSource,
         externalId: input.externalId,
         mediaType: "movie",
-        subscriber: input.subscriber
+        subscriber: input.subscriber,
+        idempotencyKey: legacyIdempotencyKey(input, "movie")
       });
       return toPluginSubscriptionResult(result);
     },
@@ -68,7 +70,8 @@ export function createPluginSubscriptionService(): PluginSubscriptionService {
         externalId: input.externalId,
         mediaType: "tv",
         subscriber: input.subscriber,
-        seasonNumbers: [input.seasonNumber]
+        seasonNumbers: [input.seasonNumber],
+        idempotencyKey: legacyIdempotencyKey(input, "tv")
       });
       return toPluginSubscriptionResult(result);
     },
@@ -95,9 +98,7 @@ async function findExistingSubscription(
 }
 
 async function ensureFromMetadata(
-  input: PluginSubscriptionFromMetadataInput & {
-    seasonNumbers?: readonly number[];
-  }
+  input: PluginSubscriptionFromMetadataInput
 ): Promise<PluginSubscriptionFromMetadataResult> {
   const settings = await getSettings();
   const identity = resolvePluginIdentity(settings, input);
@@ -110,7 +111,8 @@ async function ensureFromMetadata(
     },
     subscriberSource: input.subscriber.source,
     subscriberName: input.subscriber.name,
-    seasonNumbers: input.seasonNumbers
+    seasonNumbers: input.seasonNumbers,
+    idempotencyKey: input.idempotencyKey
   });
 }
 
@@ -131,8 +133,28 @@ function resolvePluginIdentity(
 function toPluginSubscriptionResult(
   result: PluginSubscriptionFromMetadataResult
 ): PluginSubscriptionResult {
+  const primary = result.subscriptions[0];
+  if (!primary) {
+    throw new AppError("INTERNAL_ERROR", "订阅创建失败。");
+  }
   return {
     status: result.status,
-    subscriptionId: result.subscriptionId
+    subscriptionId: primary.subscriptionId
   };
+}
+
+function legacyIdempotencyKey(
+  input: PluginSubscriptionIdentity & {
+    subscriber: PluginSubscriptionSubscriber;
+  },
+  mediaType: "movie" | "tv"
+): string {
+  return [
+    "legacy",
+    input.subscriber.source,
+    input.metadataSource,
+    mediaType,
+    input.externalId,
+    String(input.seasonNumber)
+  ].join(":");
 }

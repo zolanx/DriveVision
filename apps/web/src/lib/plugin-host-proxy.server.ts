@@ -361,7 +361,7 @@ const metadataSeasonSchema = z
 const subscriptionSubscriberSchema = z
   .object({
     source: z.string().trim().min(1).max(64),
-    name: z.string().trim().min(1).max(120)
+    name: z.string().trim().min(1).max(120).nullable()
   })
   .strict();
 
@@ -404,7 +404,13 @@ const subscriptionEnsureFromMetadataSchema = z
     metadataSource: z.string().trim().min(1).max(64),
     externalId: z.string().trim().min(1).max(200),
     mediaType: z.enum(["movie", "tv"]),
-    subscriber: subscriptionSubscriberSchema
+    seasonNumbers: z
+      .array(z.number().int().min(0).max(999))
+      .min(1)
+      .max(200)
+      .optional(),
+    subscriber: subscriptionSubscriberSchema,
+    idempotencyKey: z.string().trim().min(1).max(200)
   })
   .strict();
 
@@ -876,7 +882,24 @@ async function ensureHostSubscriptionFromMetadata(
   assertSubscriptionsPermission(input.manifest);
   const params = parseParams(subscriptionEnsureFromMetadataSchema, input.params);
   assertSubscriptionSource(input.manifest, params.metadataSource);
-  return createPluginSubscriptionService().ensureFromMetadata(params);
+  const result =
+    await createPluginSubscriptionService().ensureFromMetadata(params);
+  await recordPluginAudit({
+    pluginId: input.pluginId,
+    action: "subscription.ensure_from_metadata",
+    actor: "plugin",
+    detail: {
+      metadataSource: params.metadataSource,
+      externalId: params.externalId,
+      mediaType: params.mediaType,
+      seasonNumbers: params.seasonNumbers ?? null,
+      idempotencyKey: params.idempotencyKey,
+      status: result.status,
+      canonical: result.canonical,
+      subscriptions: result.subscriptions
+    }
+  });
+  return result;
 }
 
 async function emitHostNotification(

@@ -274,10 +274,6 @@ export function LibraryMaintenance({
           作品整理
         </button>
       </div>
-      <p className="library-maintenance-warning">
-        <AlertTriangle size={13} />
-        文件去重会直接删除多余网盘文件，且无法撤销。
-      </p>
 
       <dialog
         ref={dialogRef}

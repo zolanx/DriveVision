@@ -97,8 +97,6 @@ export default async function MediaDetailPage({
     const cast = credits?.cast ?? [];
     const canSubscribe =
       mediaType === "movie" ||
-      Boolean(runtime.client.resolveCanonical) ||
-      Boolean(runtime.client.resolveSubscription) ||
       runtime.manifest.capabilities.season;
     const hasSubscription = status.subscribed;
     const subscribedSeasonSet = new Set(status.subscribedSeasons);

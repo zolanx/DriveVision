@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MetadataProviderRegistry,
+  type MetadataAdapter,
   type MetadataClient,
   type MetadataProvider,
   type MetadataProviderManifest
@@ -85,6 +86,15 @@ describe("metadata provider registry", () => {
 });
 
 describe("TMDB metadata provider", () => {
+  it("exposes the source-local metadata adapter contract", () => {
+    const config = tmdbMetadataConfigSchema.parse({});
+    const adapter = tmdbMetadataProvider.createClient(
+      config
+    ) satisfies MetadataAdapter;
+
+    expect(adapter.source).toBe("tmdb");
+  });
+
   it("is registered in the built-in metadata registry", () => {
     expect(metadataProviderRegistry.require(TMDB_METADATA_SOURCE)).toBe(
       tmdbMetadataProvider

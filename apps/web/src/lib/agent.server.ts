@@ -108,7 +108,7 @@ export async function runAgentCandidateLoop(
     }),
     searchCandidates: tool({
       description:
-        `补充搜索当前已启用的资源源，最多 ${SUPPLEMENTAL_SEARCH_KEYWORD_LIMIT} 个不同关键词。裸剧名已预搜索；优先使用裸剧名或别名。单季剧禁止加季号；多季剧仅在裸名结果不足时追加一个“第N季”。只缺 3 集以内时可用“第N集”或“第N季 第M集”精确搜索。不要同时拼接多个季号，不要加画质、年份、全集、番剧等词。`,
+        `补充搜索当前已启用的资源源，最多 ${SUPPLEMENTAL_SEARCH_KEYWORD_LIMIT} 个不同关键词。裸剧名已预搜索；多季剧的目标季号也已进入预搜索。优先使用别名；单季剧禁止加季号；多季剧不要重复目标季号，只在只缺 3 集以内时用“第N集”或“第N季 第M集”精确搜索。不要同时拼接多个季号，不要加画质、年份、全集、番剧等词。`,
       inputSchema: z.object({
         query: z.string().min(1).max(120)
       }),
@@ -288,7 +288,7 @@ export async function runAgentCandidateLoop(
         `待补：${missingText}`,
         `补搜关键词数量上限：${SUPPLEMENTAL_SEARCH_KEYWORD_LIMIT} 个，由后端固定。`,
         "流程：先 listCandidates 查看候选；必要时 searchCandidates 补搜；选择最可能匹配的候选调用 transferCandidate；每次转存后可调用 inspectStaging / inspectTargetDir；覆盖满足后调用 markObtained。",
-        "搜索纪律：裸剧名已经预搜索过，先看 listCandidates。补搜优先用裸剧名或别名；单季剧禁止加季号；多季剧只在裸名结果不足时追加一个季号；只缺 3 集以内才按集数精确搜索。不要同时拼接多个季号；不要加画质、年份、全集、番剧、动画、电视剧等词。",
+        "搜索纪律：裸剧名已经预搜索过，多季剧的目标季号也已进入预搜索；先看 listCandidates。补搜优先用别名；单季剧禁止加季号；多季剧不要重复目标季号；只缺 3 集以内才按集数精确搜索。不要同时拼接多个季号；不要加画质、年份、全集、番剧、动画、电视剧等词。",
         "候选标题必须包含目标片名或别名。优先完整季包，其次单集；不要只看大小。"
       ].join("\n"),
       tools,

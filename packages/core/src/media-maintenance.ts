@@ -1,8 +1,8 @@
 import {
+  fileMatchesSeason,
   isVideoFile,
   normalizeStem,
   parseEpisodeFromFileName,
-  parseSeasonFromPath,
   sourcePreferenceMatches
 } from "./files";
 import type { MediaType } from "./types";
@@ -95,9 +95,7 @@ export function maintenanceEpisodeNumber(
   if (!parsed) {
     return null;
   }
-  const fileSeason =
-    parsed.seasonNumber ?? parseSeasonFromPath(file.path ?? "");
-  if (fileSeason !== null && fileSeason !== seasonNumber) {
+  if (!fileMatchesSeason(file, seasonNumber)) {
     return null;
   }
   const known =

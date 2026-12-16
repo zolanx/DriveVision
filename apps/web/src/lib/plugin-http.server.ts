@@ -58,10 +58,15 @@ export function createPluginHttpClient(
           signal: AbortSignal.timeout(timeoutMs)
         });
       } catch (error) {
-        throw new AppError("PLUGIN_UPSTREAM_ERROR", "插件网络请求失败。", {
-          cause: error,
-          retryable: true
-        });
+        const timedOut = isTimeoutError(error);
+        throw new AppError(
+          timedOut ? "PLUGIN_HTTP_TIMEOUT" : "PLUGIN_UPSTREAM_ERROR",
+          timedOut ? "插件网络请求超时。" : "插件网络请求失败。",
+          {
+            cause: error,
+            retryable: true
+          }
+        );
       }
       if (response.status >= 300 && response.status < 400) {
         throw new AppError(
@@ -105,4 +110,20 @@ function normalizeHeaders(
     headers[normalized] = value.slice(0, 2_000);
   }
   return headers;
+}
+
+function isTimeoutError(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+  if (error.name === "TimeoutError" || error.name === "AbortError") {
+    return true;
+  }
+  const cause = error.cause;
+  return (
+    cause instanceof Error &&
+    (cause.name === "TimeoutError" ||
+      cause.name === "AbortError" ||
+      /timeout|超时/i.test(cause.message))
+  );
 }

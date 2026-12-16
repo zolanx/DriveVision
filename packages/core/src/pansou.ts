@@ -1,6 +1,11 @@
 import { AppError } from "./errors";
 import { hashValue, normalizeShareUrl } from "./crypto";
-import { candidateTitleMatches, sourcePreferenceMatches } from "./files";
+import {
+  candidateMatchesSeason,
+  candidateSeasonRank,
+  candidateTitleMatches,
+  sourcePreferenceMatches
+} from "./files";
 import { detectShareCloudClient } from "./cloud-clients";
 import type { CloudClientId, NormalizedSearchCandidate } from "./types";
 
@@ -246,14 +251,17 @@ export function selectCandidatePool(input: {
   deadHashes?: Iterable<string>;
   sourcePreferences?: string[];
   limit?: number;
+  seasonNumber?: number;
 }): NormalizedSearchCandidate[] {
   const dead = new Set(input.deadHashes ?? []);
   const sourcePreferences = (input.sourcePreferences ?? []).filter((value) => value.trim());
+  const seasonNumber = input.seasonNumber ?? 0;
   const candidates = dedupeCandidates(input.candidates).filter(
     (candidate) =>
       !dead.has(candidate.shareUrlHash) &&
       !dead.has(candidateKey(candidate)) &&
-      candidateTitleMatches(candidate.title, input.titles)
+      candidateTitleMatches(candidate.title, input.titles) &&
+      candidateMatchesSeason(candidate, seasonNumber)
   );
   const preferred =
     sourcePreferences.length > 0
@@ -263,11 +271,18 @@ export function selectCandidatePool(input: {
       : [];
   const pool = preferred.length > 0 ? preferred : candidates;
   return [...pool]
-    .sort((left, right) => scoreCandidate(right) - scoreCandidate(left))
+    .sort(
+      (left, right) =>
+        scoreCandidate(right, seasonNumber) -
+        scoreCandidate(left, seasonNumber)
+    )
     .slice(0, input.limit ?? 12);
 }
 
-export function scoreCandidate(candidate: NormalizedSearchCandidate): number {
+export function scoreCandidate(
+  candidate: NormalizedSearchCandidate,
+  seasonNumber = 0
+): number {
   let score = 0;
   score += candidate.episodeRange ? 1 : 2;
   if (/全\s*\d+\s*集|合集|季全|Complete/i.test(candidate.title)) {
@@ -276,11 +291,33 @@ export function scoreCandidate(candidate: NormalizedSearchCandidate): number {
   if (candidate.sizeBytes) {
     score += 1;
   }
+  score += candidateSeasonRank(candidate, seasonNumber);
   return score;
 }
 
 export function parseEpisodeRange(text: string): string | null {
-  const seasonEpisode = text.match(/S(\d{1,2})\s*E(\d{1,3})/i);
+  const crossSeason = text.match(
+    /S(\d{1,2})\s*E(\d{1,4})\s*(?:-|~|～|—|–|至|到)\s*S(\d{1,2})\s*E(\d{1,4})/i
+  );
+  if (crossSeason?.[1] && crossSeason[2] && crossSeason[3] && crossSeason[4]) {
+    const startSeason = Number(crossSeason[1]);
+    const startEpisode = Number(crossSeason[2]);
+    const endSeason = Number(crossSeason[3]);
+    const endEpisode = Number(crossSeason[4]);
+    if (startSeason === endSeason) {
+      return `S${startSeason}E${startEpisode}-${endEpisode}`;
+    }
+    return `S${startSeason}E${startEpisode}-S${endSeason}E${endEpisode}`;
+  }
+  const seasonRange = text.match(
+    /S(\d{1,2})\s*E(\d{1,4})\s*(?:-|~|～|—|–|至|到)\s*E?(\d{1,4})/i
+  );
+  if (seasonRange?.[1] && seasonRange[2] && seasonRange[3]) {
+    return `S${Number(seasonRange[1])}E${Number(seasonRange[2])}-${Number(
+      seasonRange[3]
+    )}`;
+  }
+  const seasonEpisode = text.match(/S(\d{1,2})\s*E(\d{1,4})/i);
   if (seasonEpisode) {
     return `S${Number(seasonEpisode[1])}E${Number(seasonEpisode[2])}`;
   }

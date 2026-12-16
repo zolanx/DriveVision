@@ -90,6 +90,10 @@ export interface MetadataMediaCredits {
   cast: MetadataCreditPerson[];
 }
 
+export interface MetadataExternalIds {
+  tmdb?: string;
+}
+
 export interface MetadataMediaDetail extends MetadataMediaSummary {
   genres: Array<{ id: number; name: string }>;
   status: string;
@@ -97,6 +101,8 @@ export interface MetadataMediaDetail extends MetadataMediaSummary {
   runtime: number | null;
   numberOfSeasons: number;
   seasons: MetadataSeason[];
+  sourceSeasonNumber?: number | null;
+  externalIds?: MetadataExternalIds;
   originalLanguage: string | null;
   countries: string[];
   certifications: MetadataCertification[];
@@ -115,6 +121,7 @@ export interface MetadataDiscoverGroup {
 
 export interface MetadataProviderCapabilities {
   discover: boolean;
+  discoverAll?: boolean;
   search: boolean;
   detail: boolean;
   season: boolean;
@@ -184,7 +191,7 @@ export interface MetadataCanonicalResolution {
   matchMethod?: "tmdb_id" | "title_year";
 }
 
-export interface MetadataClient {
+export interface MetadataAdapter {
   readonly source: string;
   discoverAll?(): Promise<MetadataDiscoverGroup[]>;
   discover?(
@@ -203,17 +210,20 @@ export interface MetadataClient {
     externalId: string,
     seasonNumber: number
   ): Promise<MetadataEpisode[]>;
+  imageUrl?(
+    path: string | null,
+    size?: MetadataImageSize
+  ): string | null;
+  healthCheck?(): Promise<void>;
+}
+
+export interface MetadataClient extends MetadataAdapter {
   resolveSubscription?(
     input: MetadataSubscriptionResolutionInput
   ): Promise<MetadataSubscriptionResolution>;
   resolveCanonical?(
     input: MetadataSubscriptionResolutionInput
   ): Promise<MetadataCanonicalResolution>;
-  imageUrl?(
-    path: string | null,
-    size?: MetadataImageSize
-  ): string | null;
-  healthCheck?(): Promise<void>;
 }
 
 export interface MetadataProviderManifest<TConfig = unknown> {

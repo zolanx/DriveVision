@@ -42,6 +42,8 @@ export function buildMediaSearchQueries(input: MediaSearchQueryInput): string[] 
   const episodeQueries: string[] = [];
   let seasonQuery: string | null = null;
   if (input.mediaType === "tv") {
+    const multiSeason =
+      input.seasonNumber > 1 || input.numberOfSeasons > 1;
     const missingEpisodes = [
       ...new Set(
         (input.missingEpisodes ?? []).filter(
@@ -54,7 +56,7 @@ export function buildMediaSearchQueries(input: MediaSearchQueryInput): string[] 
       missingEpisodes.length <= MAX_EPISODE_SPECIFIC_QUERIES
     ) {
       const seasonPrefix =
-        input.numberOfSeasons > 1 && input.seasonNumber > 0
+        multiSeason && input.seasonNumber > 0
           ? `第${input.seasonNumber}季 `
           : "";
       for (const episodeNumber of missingEpisodes) {
@@ -63,23 +65,22 @@ export function buildMediaSearchQueries(input: MediaSearchQueryInput): string[] 
         );
       }
     }
-    if (input.numberOfSeasons > 1 && input.seasonNumber > 0) {
+    if (multiSeason && input.seasonNumber > 0) {
       seasonQuery = `${title} 第${input.seasonNumber}季`;
     }
   }
   queries.push(...episodeQueries);
+  if (seasonQuery) {
+    queries.push(seasonQuery);
+  }
 
   const originalTitle = input.originalTitle?.trim();
   if (originalTitle) {
     queries.push(originalTitle);
   }
 
-  if (input.mediaType === "movie") {
-    if (input.year) {
-      queries.push(`${title} ${input.year}`);
-    }
-  } else if (seasonQuery) {
-    queries.push(seasonQuery);
+  if (input.mediaType === "movie" && input.year) {
+    queries.push(`${title} ${input.year}`);
   }
 
   const seen = new Set<string>();

@@ -46,11 +46,64 @@ server.start();
 | `logger.write` | 带插件作用域的日志 |
 | `http.request` | 清单 `network` 白名单内的 HTTPS 请求 |
 | `metadata.search/detail/season` | 清单 `metadataSources` 内的元数据来源 |
-| `subscriptions.find/ensureMovie/ensureTv` | 幂等创建订阅 |
+| `subscriptions.find/ensureMovie/ensureTv/ensureFromMetadata` | 查找或幂等创建订阅 |
 | `notifications.emit` | 发送 `plugin.run_finished` 通知 |
 | `audit.record` | 写插件审计 |
 
 `http.request` 返回 `{ status, headers, body }`；`storage.get` 返回 `{ key, value, createdAt, updatedAt }` 或 `null`。`cloudAccounts.*` 只对声明 `cloudClient: true` 的插件开放。
+
+## 元数据插件
+
+`metadata-provider` 插件只实现本来源的只读元数据协议，不执行跨源匹配，也不写入订阅。宿主负责跨来源匹配、季映射和规范订阅写入。
+
+SDK 导出 `MetadataProviderCapability`、`MetadataProviderMethodMap` 和 `MetadataProviderHandler` 类型：
+
+```ts
+import {
+  createWorkerServer,
+  type MetadataProviderHandler
+} from "@drivevision/plugin-sdk";
+
+const search: MetadataProviderHandler<"metadataProvider.search"> = async (
+  params,
+  _request,
+  context
+) => {
+  const response = await context.host.call("http.request", {
+    url: `https://example.com/search?q=${encodeURIComponent(params.query)}`
+  });
+  return parseSearchResponse(response);
+};
+
+const server = createWorkerServer({
+  methods: {
+    "metadataProvider.search": search
+  }
+});
+```
+
+方法名和参数、返回值以 `MetadataProviderMethodMap` 为准；`metadataProvider.healthCheck` 成功时返回 `null`。
+
+## 订阅写入
+
+插件只提交订阅意图，不直接读写宿主订阅表。`subscriptions.ensureFromMetadata` 接收来源身份、媒体类型、可选来源季、订阅人和显式幂等键：
+
+```ts
+const result = await context.host.call<SubscriptionEnsureFromMetadataResult>(
+  "subscriptions.ensureFromMetadata",
+  {
+    metadataSource: "douban",
+    externalId: "26647117",
+    mediaType: "movie",
+    subscriber: { source: "my-plugin", name: "阿北" },
+    idempotencyKey: "my-plugin:ahbei:26647117"
+  }
+);
+```
+
+返回 `canonical` 规范作品身份、`subscriptions` 逐规范季 `{ seasonNumber, subscriptionId }` 引用、标题和年份。一个来源季映射多个规范季时，`subscriptions` 会返回多个引用。失败重试必须复用同一个 `idempotencyKey`；宿主把它写入调用审计，并依靠规范订阅唯一键保证幂等。
+
+SDK 导出 `SubscriptionEnsureFromMetadataInput`、`SubscriptionEnsureFromMetadataResult`、`SubscriptionSeasonReference` 和 `SubscriptionMethodMap` 类型。
 
 ## 生命周期
 

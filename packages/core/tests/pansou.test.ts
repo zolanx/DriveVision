@@ -39,6 +39,9 @@ describe("PanSou normalization", () => {
 
   it("parses episode ranges and sizes", () => {
     expect(parseEpisodeRange("S02E03")).toBe("S2E3");
+    expect(parseEpisodeRange("S02E01-S02E12")).toBe("S2E1-12");
+    expect(parseEpisodeRange("S2E1-3")).toBe("S2E1-3");
+    expect(parseEpisodeRange("S1E1-S3E26")).toBe("S1E1-S3E26");
     expect(parseEpisodeRange("全12集")).toBe("1-12");
     expect(parseEpisodeRange("第 04 集")).toBe("4");
     expect(parseSize("4.7 GiB")).toBe(Math.round(4.7 * 1024 ** 3));
@@ -72,6 +75,39 @@ describe("PanSou normalization", () => {
         deadHashes: [candidates[1]?.shareUrlHash ?? ""]
       })
     ).toHaveLength(1);
+  });
+
+  it("filters and ranks candidates by target season", () => {
+    const candidates = normalizePanSouItems([
+      { url: "https://pan.quark.cn/s/season1", note: "纳米核心 第一季 全12集 4GB" },
+      { url: "https://pan.quark.cn/s/episode1", note: "纳米核心 S1E01 1080p 2GB" },
+      { url: "https://pan.quark.cn/s/season2", note: "纳米核心 第二季 全12集 4GB" },
+      { url: "https://pan.quark.cn/s/episode2", note: "纳米核心 S2E01 1080p 2GB" },
+      { url: "https://pan.quark.cn/s/all-seasons", note: "纳米核心 全三季" },
+      { url: "https://pan.quark.cn/s/cross-season", note: "纳米核心 S1E1-S3E26 1080p" },
+      { url: "https://pan.quark.cn/s/generic", note: "纳米核心 1080p" }
+    ]);
+
+    const pool = selectCandidatePool({
+      candidates,
+      titles: ["纳米核心"],
+      seasonNumber: 2
+    });
+    const urls = pool.map((candidate) => candidate.shareUrl);
+
+    expect(urls).toContain("https://pan.quark.cn/s/season2");
+    expect(urls).toContain("https://pan.quark.cn/s/episode2");
+    expect(urls).toContain("https://pan.quark.cn/s/all-seasons");
+    expect(urls).toContain("https://pan.quark.cn/s/cross-season");
+    expect(urls).toContain("https://pan.quark.cn/s/generic");
+    expect(urls).not.toContain("https://pan.quark.cn/s/season1");
+    expect(urls).not.toContain("https://pan.quark.cn/s/episode1");
+    expect(urls.indexOf("https://pan.quark.cn/s/season2")).toBeLessThan(
+      urls.indexOf("https://pan.quark.cn/s/generic")
+    );
+    expect(urls.indexOf("https://pan.quark.cn/s/cross-season")).toBeLessThan(
+      urls.indexOf("https://pan.quark.cn/s/generic")
+    );
   });
 
   it("reports health details from the PanSou instance", async () => {

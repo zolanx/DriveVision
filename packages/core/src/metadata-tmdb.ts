@@ -21,6 +21,7 @@ import {
 
 export const TMDB_METADATA_SOURCE = "tmdb";
 export { TMDB_NOT_CONFIGURED };
+export { tmdbImageUrl };
 
 export interface TmdbMetadataConfig {
   apiKey: string;
@@ -46,17 +47,18 @@ export const tmdbMetadataManifest = {
   id: TMDB_METADATA_SOURCE,
   name: "TMDB",
   description: "The Movie Database，内置的必需元数据源。",
-  version: "1.0.0",
+  version: "1.1.1",
   contractVersion: METADATA_PROVIDER_CONTRACT_VERSION,
   required: true,
   canDisable: false,
   capabilities: {
     discover: true,
+    discoverAll: true,
     search: true,
     detail: true,
     season: true,
     imageUrl: true,
-    healthCheck: false
+    healthCheck: true
   },
   configFields: [
     {

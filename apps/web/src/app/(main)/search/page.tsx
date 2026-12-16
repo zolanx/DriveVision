@@ -155,8 +155,6 @@ export default async function SearchPage({
             subscribedSeasons,
             canSubscribe:
               item.mediaType === "movie" ||
-              Boolean(group.runtime.client.resolveCanonical) ||
-              Boolean(group.runtime.client.resolveSubscription) ||
               group.runtime.manifest.capabilities.season
           };
         })

@@ -2,15 +2,18 @@ import "server-only";
 import {
   AppError,
   isAppError,
+  MediaIdentityResolver,
   metadataProviderRegistry,
   normalizeMetadataExternalId,
   TMDB_NOT_CONFIGURED,
+  type MediaIdentityResolverOptions,
   type MetadataClient,
   type MetadataImageSize,
   type MetadataProviderManifest
 } from "@drivevision/core";
 import { getSettings } from "./settings.server";
 import type { AppSettings } from "./settings.server";
+import { createWorkerMetadataClient } from "./metadata-worker.server";
 
 export interface MetadataRuntime {
   source: string;
@@ -104,6 +107,13 @@ export function resolveMetadataProviderConfig(
   return parsed.data as Record<string, unknown>;
 }
 
+export function metadataAdapterImplementation(): "worker" | "host" {
+  return process.env.METADATA_ADAPTER_IMPLEMENTATION?.trim().toLowerCase() ===
+    "host"
+    ? "host"
+    : "worker";
+}
+
 export function createMetadataRuntime(
   settings: AppSettings,
   requestedSource?: string
@@ -112,6 +122,16 @@ export function createMetadataRuntime(
   const provider = metadataProviderRegistry.require(source);
   const config = resolveMetadataProviderConfig(settings, source);
   try {
+    if (metadataAdapterImplementation() === "worker") {
+      return {
+        source,
+        manifest: provider.manifest,
+        client: createWorkerMetadataClient({
+          manifest: provider.manifest,
+          config: publicMetadataConfig(provider.manifest, config)
+        })
+      };
+    }
     return {
       source,
       manifest: provider.manifest,
@@ -130,6 +150,26 @@ export function createMetadataRuntime(
       { cause: error }
     );
   }
+}
+
+export function createMediaIdentityResolver(
+  settings: AppSettings,
+  options: MediaIdentityResolverOptions = {}
+): MediaIdentityResolver {
+  return new MediaIdentityResolver(
+    (source) => {
+      try {
+        return createMetadataRuntime(settings, source).client;
+      } catch (error) {
+        if (isAppError(error) && error.code === "VALIDATION_ERROR") {
+          return null;
+        }
+        throw error;
+      }
+    },
+    undefined,
+    options
+  );
 }
 
 export function metadataImageUrl(
@@ -159,4 +199,17 @@ export function metadataImageUrlForSource(
 
 export function metadataSourceLabel(runtime: MetadataRuntime): string {
   return runtime.manifest.name;
+}
+
+function publicMetadataConfig(
+  manifest: MetadataProviderManifest,
+  config: Record<string, unknown>
+): Record<string, unknown> {
+  const result = { ...config };
+  for (const field of manifest.configFields) {
+    if (field.secret) {
+      delete result[field.key];
+    }
+  }
+  return result;
 }

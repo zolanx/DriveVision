@@ -935,7 +935,7 @@ export interface PluginMetadataService {
 
 export interface PluginSubscriptionSubscriber {
   source: string;
-  name: string;
+  name: string | null;
 }
 
 export interface PluginSubscriptionIdentity {
@@ -956,17 +956,26 @@ export interface PluginSubscriptionFromMetadataInput {
   metadataSource: string;
   externalId: string;
   mediaType: MediaType;
+  seasonNumbers?: number[];
   subscriber: PluginSubscriptionSubscriber;
+  idempotencyKey: string;
+}
+
+export interface PluginSubscriptionCanonicalIdentity {
+  source: string;
+  externalId: string;
+  mediaType: MediaType;
+}
+
+export interface PluginSubscriptionSeasonReference {
+  seasonNumber: number;
+  subscriptionId: number;
 }
 
 export interface PluginSubscriptionFromMetadataResult {
   status: "subscribed" | "existing";
-  subscriptionId: number;
-  metadataSource: string;
-  externalId: string;
-  mediaType: MediaType;
-  seasonNumber: number;
-  seasonNumbers: number[];
+  canonical: PluginSubscriptionCanonicalIdentity;
+  subscriptions: PluginSubscriptionSeasonReference[];
   title: string;
   year: number | null;
 }

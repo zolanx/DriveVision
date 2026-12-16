@@ -76,8 +76,6 @@ export default async function SubscriptionPage({
     const runtime = createMetadataRuntime(settings, identity.source);
     const canSubscribe =
       mediaType === "movie" ||
-      Boolean(runtime.client.resolveCanonical) ||
-      Boolean(runtime.client.resolveSubscription) ||
       runtime.manifest.capabilities.season;
     const cloudClients = await loadCloudClientDefinitions();
     const cloudClientsById = new Map(

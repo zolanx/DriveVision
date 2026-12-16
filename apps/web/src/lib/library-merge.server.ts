@@ -14,6 +14,7 @@ import { query, queryOne, withTransaction } from "./db.server";
 import { readGlobalDriveOrder } from "./drive-order.server";
 import { getCachedMetadataDetail, getCachedMetadataSeason } from "./metadata-cache.server";
 import { syncEpisodes, syncMediaDetail } from "./media.server";
+import { canonicalSubscriptionService } from "./canonical-subscription-service.server";
 import type { AppSettings } from "./settings.server";
 
 export interface LibraryMergeResult {
@@ -674,26 +675,23 @@ export async function mergeLinkedMediaLibrary(input: {
        where media_item_id = $3`,
       [canonicalId, canonicalIdentity.externalId, sourceItem.id]
     );
-    await client.query(
-      `update subscription
-       set media_item_id = $1
-       where metadata_source = $2 and media_type = $3 and external_id = $4`,
-      [
-        canonicalId,
-        sourceItem.metadata_source,
-        sourceItem.media_type,
-        sourceItem.external_id
-      ]
+    await canonicalSubscriptionService.attachMediaItemToSubscriptions(
+      client,
+      {
+        metadataSource: sourceItem.metadata_source,
+        mediaType: sourceItem.media_type,
+        externalId: sourceItem.external_id,
+        mediaItemId: canonicalId
+      }
     );
-    await client.query(
-      `update subscription
-       set media_item_id = $1
-       where metadata_source = 'tmdb' and media_type = $2 and external_id = $3`,
-      [
-        canonicalId,
-        canonicalIdentity.mediaType,
-        canonicalIdentity.externalId
-      ]
+    await canonicalSubscriptionService.attachMediaItemToSubscriptions(
+      client,
+      {
+        metadataSource: "tmdb",
+        mediaType: canonicalIdentity.mediaType,
+        externalId: canonicalIdentity.externalId,
+        mediaItemId: canonicalId
+      }
     );
     await client.query(
       `update media_external_link

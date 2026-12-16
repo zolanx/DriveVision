@@ -1060,7 +1060,7 @@ export function SettingsForm({
                 <div className="field full">
                   <div className="settings-field-head">
                     <div>
-                      <strong>目录规则预选项</strong>
+                      <strong>目录规则预设</strong>
                       <span className="field-hint">
                         点击按钮覆盖下方规则，确认后需点击“保存”。
                       </span>

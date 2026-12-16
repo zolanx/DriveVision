@@ -7,6 +7,7 @@ import {
   buildNamingStem,
   buildMediaSearchQueries,
   buildStagingPath,
+  candidateMatchesSeason,
   candidateTitleMatches,
   computeEpisodeCoverage,
   decryptSecret,
@@ -14,6 +15,7 @@ import {
   encryptSecret,
   episodeNumbersFromVideoFiles,
   episodeRangeMatches,
+  fileMatchesSeason,
   hashValue,
   isAired,
   isAppError,
@@ -22,8 +24,9 @@ import {
   isSubtitleFile,
   isVideoFile,
   parseEpisodeFromFileName,
-  parseSeasonFromPath,
+  parseSeasonScope,
   parseVideoNameMetadata,
+  seasonScopeAllows,
   selectCandidatePool,
   matchSubtitlesForVideo,
   matchVideoFilesToEpisodes,
@@ -73,6 +76,7 @@ import {
   syncMediaDetail,
   type MediaItemRecord
 } from "./media.server";
+import { canonicalSubscriptionService } from "./canonical-subscription-service.server";
 import {
   activeModelConfig,
   getSettings,
@@ -1798,6 +1802,7 @@ async function transferAndVerifyStage(
   let fatalTransferError: unknown = null;
   let recorded = 0;
   let recordedAired = 0;
+  const seasonNumber = plan.isMovie ? 0 : plan.subscription.season_number;
 
   try {
     throwIfTaskCancelled(signal);
@@ -1924,7 +1929,8 @@ async function transferAndVerifyStage(
                 !plan.isMovie &&
                 !episodeRangeMatches(
                   candidate.episode_range,
-                  remaining.map((episode) => episode.episodeNumber)
+                  remaining.map((episode) => episode.episodeNumber),
+                  seasonNumber
                 )
               ) {
                 attemptedIds.add(candidate.id);
@@ -2181,7 +2187,8 @@ async function transferAndVerifyStage(
         !plan.isMovie &&
         !episodeRangeMatches(
           candidate.episode_range,
-          remaining.map((episode) => episode.episodeNumber)
+          remaining.map((episode) => episode.episodeNumber),
+          seasonNumber
         )
       ) {
         continue;
@@ -2744,6 +2751,8 @@ async function searchCandidates(
       ? PRESEARCH_KEYWORD_LIMIT
       : Math.max(1, Math.min(options.maxQueries, PRESEARCH_KEYWORD_LIMIT));
   const effectiveQueries = unique(queries).slice(0, queryLimit);
+  const seasonNumber =
+    subscription.media_type === "tv" ? subscription.season_number : 0;
   const operationLabel =
     options.operation === "supplemental" ? "补搜" : "预搜索";
   const jyingApiKey = settings.jyingApiKey.trim();
@@ -2774,6 +2783,7 @@ async function searchCandidates(
     {
       queries: effectiveQueries,
       keywordLimit: queryLimit,
+      seasonNumber,
       cloudClientIds: requestedCloudClients ?? null,
       panSouEnabled,
       jyingEnabled
@@ -2901,6 +2911,7 @@ async function searchCandidates(
     titles,
     deadHashes: dead,
     sourcePreferences: settings.sourcePreferences,
+    seasonNumber,
     limit: 12
   });
   if (pool.length === 0) {
@@ -2967,7 +2978,8 @@ async function searchCandidates(
       },
       filteredResults: storedRows.length,
       cloudClientIds: countCandidatesByCloudClient(storedRows),
-      queries: effectiveQueries
+      queries: effectiveQueries,
+      seasonNumber
     }
   );
   return storedRows;
@@ -2989,6 +3001,21 @@ async function transferCandidate(input: {
   signal: AbortSignal;
 }): Promise<TransferResult> {
   throwIfTaskCancelled(input.signal);
+  if (
+    !input.isMovie &&
+    !candidateMatchesSeason(
+      {
+        title: input.candidate.title,
+        episodeRange: input.candidate.episode_range
+      },
+      input.subscription.season_number
+    )
+  ) {
+    throw new AppError(
+      "CANDIDATE_REJECTED",
+      `候选资源不属于第 ${input.subscription.season_number} 季，已跳过。`
+    );
+  }
   const accounts = await loadAccounts();
   const singleUnit =
     input.isMovie ||
@@ -3278,9 +3305,7 @@ async function adoptTargetVideos(input: {
     if (!parsed || !allowedEpisodes.has(parsed.episodeNumber)) {
       continue;
     }
-    const fileSeason =
-      parsed.seasonNumber ?? parseSeasonFromPath(file.path ?? "");
-    if (fileSeason !== null && fileSeason !== seasonNumber) {
+    if (!fileMatchesSeason(file, seasonNumber)) {
       continue;
     }
 
@@ -3523,6 +3548,16 @@ async function transferCandidateToAccount(input: {
       throw error;
     }
     throwIfTaskCancelled(input.signal);
+    if (!input.isMovie) {
+      const targetSeason = input.subscription.season_number;
+      const shareSeasonScope = parseSeasonScope(share.title);
+      if (!seasonScopeAllows(shareSeasonScope, targetSeason)) {
+        throw new AppError(
+          "CANDIDATE_REJECTED",
+          `分享标题标注的季与目标第 ${targetSeason} 季不一致，已跳过。`
+        );
+      }
+    }
     const stagingPath = buildStagingPath({
       libraryRoot: input.settings.libraryRoot,
       inspectionTaskId: input.taskId,
@@ -4633,9 +4668,7 @@ async function reconcileSeasonFiles(input: {
       if (!parsed) {
         continue;
       }
-      const fileSeason =
-        parsed.seasonNumber ?? parseSeasonFromPath(file.path ?? "");
-      if (fileSeason !== null && fileSeason !== input.subscription.season_number) {
+      if (!fileMatchesSeason(file, input.subscription.season_number)) {
         continue;
       }
       if (!knownEpisodes.has(parsed.episodeNumber)) {
@@ -4853,8 +4886,7 @@ export async function normalizeTargetDirectoryNames(input: {
       if (!parsed) {
         continue;
       }
-      const season = parsed.seasonNumber ?? parseSeasonFromPath(video.path ?? "");
-      if (season !== null && season !== input.subscription.season_number) {
+      if (!fileMatchesSeason(video, input.subscription.season_number)) {
         continue;
       }
       if (knownEpisodes && !knownEpisodes.has(parsed.episodeNumber)) {
@@ -5735,23 +5767,14 @@ async function maybeCompleteSeries(
 }
 
 async function completeSubscription(subscriptionId: number): Promise<void> {
-  const subscription = await queryOne<{
-    title: string;
-    media_type: MediaType;
-    season_number: number;
-  }>(
-    `update subscription
-     set status = 'completed', completion_mode = 'automatic'
-     where id = $1 and status = 'active'
-     returning title, media_type, season_number`,
-    [subscriptionId]
-  );
+  const subscription =
+    await canonicalSubscriptionService.completeSubscription(subscriptionId);
   if (!subscription) {
     return;
   }
   const scope =
-    subscription.media_type === "tv"
-      ? `第 ${subscription.season_number} 季`
+    subscription.mediaType === "tv"
+      ? `第 ${subscription.seasonNumber} 季`
       : "";
   await emitNotification({
     code: "subscription.completed",
@@ -5761,8 +5784,8 @@ async function completeSubscription(subscriptionId: number): Promise<void> {
     dedupeKey: `subscription:${subscriptionId}:completed`,
     metadata: {
       subscriptionId,
-      mediaType: subscription.media_type,
-      seasonNumber: subscription.season_number
+      mediaType: subscription.mediaType,
+      seasonNumber: subscription.seasonNumber
     }
   });
 }

@@ -10,6 +10,7 @@ import {
   getCachedMetadataSeason
 } from "./metadata-cache.server";
 import {
+  createMediaIdentityResolver,
   createMetadataRuntime,
   resolveMetadataIdentity
 } from "./metadata.server";
@@ -67,7 +68,9 @@ export async function resolveSubscriptionMetadata(
   const posterUrl =
     runtime.client.imageUrl?.(detail.posterPath, "small") ?? null;
   const requestedSeasons = options.seasonNumbers
-    ? [...new Set(options.seasonNumbers)]
+    ? [...new Set(options.seasonNumbers)].sort(
+        (left, right) => left - right
+      )
     : undefined;
 
   if (identity.mediaType === "movie") {
@@ -85,10 +88,7 @@ export async function resolveSubscriptionMetadata(
     };
   }
 
-  if (
-    !runtime.client.resolveSubscription &&
-    !runtime.manifest.capabilities.season
-  ) {
+  if (!runtime.manifest.capabilities.season) {
     throw new AppError(
       "PROVIDER_NOT_SUPPORTED",
       `${runtime.manifest.name}暂不支持订阅季解析。`
@@ -98,17 +98,68 @@ export async function resolveSubscriptionMetadata(
     assertValidSeasonNumbers("tv", [...requestedSeasons]);
   }
 
+  const cachedSeasonLoader = async (
+    externalId: string,
+    seasonNumber: number
+  ) =>
+    (
+      await getCachedMetadataSeason(settings, externalId, seasonNumber, {
+        source: "tmdb"
+      })
+    ).data;
+
   let seasons: ResolvedSubscriptionSeason[];
-  if (runtime.client.resolveSubscription) {
-    const resolved = await runtime.client.resolveSubscription({
+  if (identity.source === "tmdb") {
+    const availableSeasons = detail.seasons
+      .filter((season) => season.seasonNumber > 0 && season.episodeCount > 0)
+      .sort((left, right) => left.seasonNumber - right.seasonNumber);
+    const seasonNumbers = requestedSeasons
+      ? requestedSeasons
+      : availableSeasons.map((season) => season.seasonNumber);
+    for (const seasonNumber of seasonNumbers) {
+      if (
+        !availableSeasons.some(
+          (season) => season.seasonNumber === seasonNumber
+        )
+      ) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          `第 ${seasonNumber} 季不存在或无法解析。`
+        );
+      }
+    }
+    seasons = await Promise.all(
+      seasonNumbers.map(async (seasonNumber) => {
+        const season = availableSeasons.find(
+          (candidate) => candidate.seasonNumber === seasonNumber
+        )!;
+        const episodes =
+          options.includeEpisodes === false
+            ? []
+            : await cachedSeasonLoader(identity.externalId, seasonNumber);
+        return {
+          seasonNumber,
+          title: season.title,
+          episodeCount:
+            options.includeEpisodes === false
+              ? season.episodeCount
+              : episodes.length,
+          airDate: season.airDate,
+          episodes
+        };
+      })
+    );
+  } else {
+    const resolved = await createMediaIdentityResolver(settings, {
+      loadCanonicalSeason: cachedSeasonLoader
+    }).resolveSubscription({
+      metadataSource: identity.source,
       mediaType: "tv",
-      externalId: identity.externalId
+      externalId: identity.externalId,
+      seasonNumbers: requestedSeasons
     });
     seasons = resolved.seasons
-      .filter(
-        (season) =>
-          season.seasonNumber > 0 && season.episodeCount > 0
-      )
+      .filter((season) => season.seasonNumber > 0 && season.episodeCount > 0)
       .map((season) => ({
         seasonNumber: season.seasonNumber,
         title: season.title,
@@ -117,51 +168,6 @@ export async function resolveSubscriptionMetadata(
         episodes:
           options.includeEpisodes === false ? [] : season.episodes
       }));
-  } else {
-    const availableSeasons = detail.seasons
-      .filter(
-        (season) =>
-          season.seasonNumber > 0 && season.episodeCount > 0
-      )
-      .sort((left, right) => left.seasonNumber - right.seasonNumber);
-    if (requestedSeasons) {
-      for (const seasonNumber of requestedSeasons) {
-        if (
-          !availableSeasons.some(
-            (season) => season.seasonNumber === seasonNumber
-          )
-        ) {
-          throw new AppError(
-            "VALIDATION_ERROR",
-            `第 ${seasonNumber} 季不存在。`
-          );
-        }
-      }
-    }
-    const selectedSeasons = requestedSeasons
-      ? availableSeasons.filter((season) =>
-          requestedSeasons.includes(season.seasonNumber)
-        )
-      : availableSeasons;
-    seasons = await Promise.all(
-      selectedSeasons.map(async (season) => ({
-        seasonNumber: season.seasonNumber,
-        title: season.title,
-        episodeCount: season.episodeCount,
-        airDate: season.airDate,
-        episodes:
-          options.includeEpisodes === false
-            ? []
-            : (
-                await getCachedMetadataSeason(
-                  settings,
-                  identity.externalId,
-                  season.seasonNumber,
-                  { source: identity.source }
-                )
-              ).data
-      }))
-    );
   }
 
   seasons.sort((left, right) => left.seasonNumber - right.seasonNumber);

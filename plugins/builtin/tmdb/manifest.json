@@ -3,7 +3,7 @@
   "id": "tmdb",
   "name": "TMDB",
   "description": "The Movie Database，内置必需元数据源，负责发现、搜索、详情和季集。",
-  "version": "1.0.0",
+  "version": "1.1.1",
   "author": "DriveVision",
   "icon": "assets/icon.svg",
   "apiVersion": "2.0",
@@ -51,7 +51,7 @@
     }
   ],
   "permissions": {
-    "network": ["https://*.tmdb.org"],
+    "network": ["https://*.tmdb.org", "https://*.themoviedb.org"],
     "storage": "none",
     "secrets": true,
     "scheduler": false,
