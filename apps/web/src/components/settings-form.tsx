@@ -1056,10 +1056,6 @@ export function SettingsForm({
                     options={restrictedRatingScopeOptions}
                     ariaDescribedBy="restricted-rating-scope-hint"
                   />
-                  <span className="field-hint" id="restricted-rating-scope-hint">
-                    A：只依据来源国家（地区）判断是否为限制级。B：汇总所有国家（地区），只要有一个是限制级就判断为限制级。
-                    来源国家（地区）：电影取制作国家（地区），剧集取来源国家（地区）。
-                  </span>
                 </div>
                 <div className="field full">
                   <div className="settings-field-head">
