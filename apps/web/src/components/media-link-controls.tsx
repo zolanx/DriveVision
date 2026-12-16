@@ -59,7 +59,6 @@ interface SettingsSnapshot {
   subscriptionId?: number;
   targetCloudAccountId: number | null;
   targetAccountName?: string | null;
-  driveOrder?: unknown;
 }
 
 const conflictKindLabels: Record<ConflictView["kind"], string> = {
@@ -92,7 +91,6 @@ export function MediaLinkControls({
       | { action: "retry" | "dismiss" }
       | {
           targetCloudAccountId: number | null;
-          driveOrder: unknown;
         }
   ) {
     setBusyConflictId(conflictId);
@@ -178,7 +176,7 @@ export function MediaLinkControls({
                   canonicalSettings &&
                   sourceSettings ? (
                     <span>
-                      两处订阅的目标账号或巡检顺序不同，请选择保留哪一组设置。
+                      两处订阅的目标账号不同，请选择保留哪一组设置。
                     </span>
                   ) : (
                     <span>自动合并无法安全完成，可先重新匹配后重试。</span>
@@ -196,8 +194,7 @@ export function MediaLinkControls({
                         onClick={() =>
                           void resolveConflict(conflict.id, {
                             targetCloudAccountId:
-                              canonicalSettings.targetCloudAccountId,
-                            driveOrder: canonicalSettings.driveOrder ?? null
+                              canonicalSettings.targetCloudAccountId
                           })
                         }
                       >
@@ -210,8 +207,7 @@ export function MediaLinkControls({
                         onClick={() =>
                           void resolveConflict(conflict.id, {
                             targetCloudAccountId:
-                              sourceSettings.targetCloudAccountId,
-                            driveOrder: sourceSettings.driveOrder ?? null
+                              sourceSettings.targetCloudAccountId
                           })
                         }
                       >
@@ -645,7 +641,6 @@ function readSettings(value: unknown): SettingsSnapshot | null {
     targetAccountName:
       typeof record.targetAccountName === "string"
         ? record.targetAccountName
-        : null,
-    driveOrder: record.driveOrder
+        : null
   };
 }

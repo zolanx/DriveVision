@@ -3,7 +3,7 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import type { MediaType } from "@drivevision/core";
 import {
-  CheckCircle2,
+  BookOpen,
   LoaderCircle,
   MoreVertical,
   RefreshCw,
@@ -15,7 +15,10 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { useToast } from "@/components/toast";
-import { subscriptionDetailHref } from "@/lib/media-routes";
+import {
+  libraryDetailHref,
+  subscriptionDetailHref
+} from "@/lib/media-routes";
 
 export function SubscriptionCardMenu({
   metadataSource,
@@ -34,9 +37,6 @@ export function SubscriptionCardMenu({
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
-  const [ignoreRemainingPending, setIgnoreRemainingPending] = useState(false);
-  const [ignoreRemainingConfirmOpen, setIgnoreRemainingConfirmOpen] =
-    useState(false);
   const [cancelPending, setCancelPending] = useState(false);
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
 
@@ -78,41 +78,6 @@ export function SubscriptionCardMenu({
       toast.error("网络请求失败，请稍后重试。");
     } finally {
       setPending(false);
-    }
-  }
-
-  async function ignoreRemaining() {
-    if (!active) {
-      return;
-    }
-    setIgnoreRemainingPending(true);
-    try {
-      const response = await fetch("/api/subscriptions/ignore-remaining", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          metadataSource,
-          externalId,
-          mediaType
-        })
-      });
-      const payload = (await response.json()) as {
-        ok: boolean;
-        error?: { message?: string };
-      };
-      if (!response.ok || !payload.ok) {
-        toast.error(payload.error?.message ?? "忽略剩余失败。");
-        setOpen(true);
-        return;
-      }
-      toast.success("已忽略剩余未入库的集，订阅已完成。");
-      setOpen(true);
-      router.refresh();
-    } catch {
-      toast.error("网络请求失败，请稍后重试。");
-      setOpen(true);
-    } finally {
-      setIgnoreRemainingPending(false);
     }
   }
 
@@ -187,6 +152,21 @@ export function SubscriptionCardMenu({
                 </span>
               </Link>
             </PopoverPrimitive.Close>
+            <PopoverPrimitive.Close asChild>
+              <Link
+                href={libraryDetailHref({
+                  metadataSource,
+                  mediaType,
+                  externalId
+                })}
+                className="subscription-menu-item"
+              >
+                <BookOpen size={17} />
+                <span>
+                  <strong>媒体详情</strong>
+                </span>
+              </Link>
+            </PopoverPrimitive.Close>
             <button
               className="subscription-menu-item"
               type="button"
@@ -200,26 +180,6 @@ export function SubscriptionCardMenu({
               )}
               <span>
                 <strong>{pending ? "正在启动" : "立即巡检"}</strong>
-              </span>
-            </button>
-            <button
-              className="subscription-menu-item"
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                setIgnoreRemainingConfirmOpen(true);
-              }}
-              disabled={ignoreRemainingPending || !active}
-            >
-              {ignoreRemainingPending ? (
-                <LoaderCircle className="spinner" size={17} />
-              ) : (
-                <CheckCircle2 size={17} />
-              )}
-              <span>
-                <strong>
-                  {ignoreRemainingPending ? "正在忽略" : "忽略剩余"}
-                </strong>
               </span>
             </button>
             <button
@@ -243,14 +203,6 @@ export function SubscriptionCardMenu({
           </PopoverPrimitive.Content>
         </PopoverPrimitive.Portal>
       </PopoverPrimitive.Root>
-      <ConfirmDialog
-        open={ignoreRemainingConfirmOpen}
-        onOpenChange={setIgnoreRemainingConfirmOpen}
-        title="忽略剩余"
-        description="将忽略当前作品全部活跃订阅中剩余未入库的集，并结束订阅。已入库文件保留。"
-        confirmLabel="忽略剩余"
-        onConfirm={ignoreRemaining}
-      />
       <ConfirmDialog
         open={cancelConfirmOpen}
         onOpenChange={setCancelConfirmOpen}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { LibraryBig, Search } from "lucide-react";
+import { summarizeMediaLibraryProgress } from "@drivevision/core";
 import { getCatalogEntries } from "@/lib/catalog.server";
 import { metadataImageUrlForSource } from "@/lib/metadata.server";
 import { getSettings } from "@/lib/settings.server";
@@ -87,15 +88,6 @@ export default async function LibraryPage({
       ) : (
         <LibraryEntries
           entries={entries.map((entry) => {
-            const totalAired = entry.seasons.reduce(
-              (sum, season) =>
-                sum + season.airedEpisodes - season.ignoredAiredEpisodes,
-              0
-            );
-            const coveredAired = entry.seasons.reduce(
-              (sum, season) => sum + season.coveredAiredEpisodes,
-              0
-            );
             return {
               key: `${entry.metadataSource}-${entry.mediaType}-${entry.externalId}`,
               href: libraryDetailHref({
@@ -118,7 +110,7 @@ export default async function LibraryPage({
               subscriptionActive: entry.subscriptionStatus === "active",
               progress:
                 entry.mediaType === "tv"
-                  ? { covered: coveredAired, aired: totalAired }
+                  ? summarizeMediaLibraryProgress(entry.seasons)
                   : undefined
             };
           })}

@@ -7,13 +7,14 @@ import {
   orderAccountsByDriveOrder,
   parseCustomDirectoryRules,
   resolveCustomDirectory,
+  type CanonicalSeasonMapping,
   type MetadataMediaDetail,
   type MediaType,
   type CloudClientId
 } from "@drivevision/core";
 import { getSettings } from "@/lib/settings.server";
 import { query } from "@/lib/db.server";
-import { normalizeStoredDriveOrder, readGlobalDriveOrder } from "@/lib/drive-order.server";
+import { readGlobalDriveOrder } from "@/lib/drive-order.server";
 import { getCachedMetadataDetail } from "@/lib/metadata-cache.server";
 import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
 import {
@@ -33,9 +34,18 @@ import {
   getSubscriptionOptions,
   type SubscriptionOptionsResult
 } from "@/lib/subscription-options.server";
-import { getCrossSourceStatus } from "@/lib/subscription-status.server";
+import {
+  getCrossSourceStatus,
+  type CrossSourceStatus
+} from "@/lib/subscription-status.server";
+import {
+  getEpisodeStates,
+  type EpisodeState
+} from "@/lib/catalog.server";
 import { EmptyState } from "@/components/empty-state";
 import { SubscribePanel } from "@/components/subscribe-panel";
+import { SubscriptionActions } from "@/components/subscription-actions";
+import { SubscriptionEpisodeDetail } from "@/components/subscription-episode-detail";
 
 export const metadata = { title: "订阅详情" };
 
@@ -150,10 +160,6 @@ export default async function SubscriptionPage({
     const seasonsWarning =
       subscriptionOptions?.warning ?? subscriptionOptionsOutcome.error;
     const panelSeasons = subscriptionOptions?.seasons ?? [];
-    const displaySeasons =
-      subscriptionOptions && subscriptionOptions.seasons.length > 0
-        ? subscriptionOptions.seasons
-        : detail.seasons;
     const currentSubscription =
       crossSourceStatus.subscriptions.find(
         (row) => row.status === "active"
@@ -196,14 +202,20 @@ export default async function SubscriptionPage({
             : null
       };
     });
-    const currentDriveOrder = currentSubscription
-      ? currentSubscription.driveOrder === null
-        ? null
-        : normalizeStoredDriveOrder(
-            currentSubscription.driveOrder,
-            accountItems
+    const episodeStates =
+      mediaType === "tv"
+        ? await loadSubscriptionEpisodeStates(
+            identity.source,
+            identity.externalId,
+            crossSourceStatus
           )
-      : null;
+        : [];
+    const hasActiveSubscriptions = crossSourceStatus.subscriptions.some(
+      (row) => row.status === "active"
+    );
+    const hasIgnoredSubscriptions = crossSourceStatus.subscriptions.some(
+      (row) => row.status === "completed" && row.completionMode === "manual"
+    );
     let targetDirectory = "未匹配目录";
     try {
       targetDirectory = `/${resolveCustomDirectory(
@@ -220,6 +232,33 @@ export default async function SubscriptionPage({
     } catch {
       targetDirectory = "未匹配目录";
     }
+    const subscriptionSettings = canSubscribe ? (
+      <SubscribePanel
+        metadataSource={runtime.source}
+        externalId={identity.externalId}
+        mediaType={mediaType}
+        seasons={panelSeasons.map((season) => ({
+          seasonNumber: season.seasonNumber,
+          episodeCount: season.episodeCount,
+          airDate: season.airDate
+        }))}
+        seasonsWarning={seasonsWarning}
+        accounts={orderedAccounts}
+        activeSeasons={allSubscriptions.map((season) => ({
+          seasonNumber: season.season_number,
+          status: season.status
+        }))}
+        currentTarget={currentTarget}
+      />
+    ) : (
+      <>
+        <div className="meta-label">订阅设置</div>
+        <h2>暂不支持直接订阅</h2>
+        <p className="muted">
+          该元数据源不提供订阅季解析，请更换数据源后重试。
+        </p>
+      </>
+    );
 
     return (
       <>
@@ -284,82 +323,27 @@ export default async function SubscriptionPage({
                   ))}
                 </div>
               ) : null}
+              <SubscriptionActions
+                metadataSource={identity.source}
+                externalId={identity.externalId}
+                mediaType={mediaType}
+                title={detail.title}
+                hasSubscriptions={allSubscriptions.length > 0}
+                hasActive={hasActiveSubscriptions}
+                hasIgnored={hasIgnoredSubscriptions}
+              />
             </div>
           </div>
         </section>
 
-        <div className="two-column">
-          <div className="card panel">
-            <h2>季与集</h2>
-            {mediaType === "movie" ? (
-              <p className="muted">
-                电影预计上映日期：{detail.releaseDate || "未定"}。订阅后将在上映时自动参与巡检。
-              </p>
-            ) : displaySeasons.length > 0 ? (
-              <div className="list">
-                {displaySeasons.map((season) => (
-                  <div className="list-row" key={season.seasonNumber}>
-                    <div className="list-row-main">
-                      <div className="list-row-title">{season.title}</div>
-                      <div className="list-row-sub">
-                        {season.episodeCount > 0
-                          ? `${season.episodeCount} 集`
-                          : "集数待定"}
-                        {season.airDate ? ` · ${season.airDate}` : ""}
-                      </div>
-                    </div>
-                    <div className="row">
-                      {subscriptionStatusBySeason.has(season.seasonNumber) ? (
-                        <span className="badge badge-success">
-                          {subscriptionStatusBySeason.get(season.seasonNumber) ===
-                          "active"
-                            ? "订阅中"
-                            : "已完成"}
-                        </span>
-                      ) : null}
-                      <span className="badge badge-muted">
-                        第 {season.seasonNumber} 季
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="muted">暂无季信息。</p>
-            )}
+        {mediaType === "tv" ? (
+          <div className="two-column">
+            <SubscriptionEpisodeDetail episodes={episodeStates} />
+            <aside className="card panel">{subscriptionSettings}</aside>
           </div>
-          <aside className="card panel">
-            {canSubscribe ? (
-              <SubscribePanel
-                metadataSource={runtime.source}
-                externalId={identity.externalId}
-                mediaType={mediaType}
-                seasons={panelSeasons.map((season) => ({
-                  seasonNumber: season.seasonNumber,
-                  episodeCount: season.episodeCount,
-                  airDate: season.airDate
-                }))}
-                seasonsWarning={seasonsWarning}
-                accounts={orderedAccounts}
-                activeSeasons={allSubscriptions.map((season) => ({
-                  seasonNumber: season.season_number,
-                  status: season.status
-                }))}
-                currentTarget={currentTarget}
-                globalDriveOrder={globalDriveOrder}
-                currentDriveOrder={currentDriveOrder}
-              />
-            ) : (
-              <>
-                <div className="meta-label">订阅设置</div>
-                <h2>暂不支持直接订阅</h2>
-                <p className="muted">
-                  该元数据源不提供订阅季解析，请更换数据源后重试。
-                </p>
-              </>
-            )}
-          </aside>
-        </div>
+        ) : (
+          <section className="card panel">{subscriptionSettings}</section>
+        )}
       </>
     );
   } catch {
@@ -463,4 +447,79 @@ function resolveBackLink(input: {
     default:
       return { href: "/search", label: "返回搜索" };
   }
+}
+
+async function loadSubscriptionEpisodeStates(
+  source: string,
+  externalId: string,
+  status: CrossSourceStatus
+): Promise<EpisodeState[]> {
+  const canonical = status.canonicalIdentity;
+  if (
+    status.linkStatus === "linked" &&
+    canonical &&
+    status.openConflictCount === 0
+  ) {
+    const canonicalEpisodes = await getEpisodeStates({
+      metadataSource: canonical.metadataSource,
+      externalId: canonical.externalId,
+      mediaType: "tv"
+    });
+    if (status.isCanonical) {
+      return canonicalEpisodes;
+    }
+    if (status.seasonMappings.length > 0) {
+      return mapCanonicalEpisodesForSource(
+        canonicalEpisodes,
+        status.seasonMappings
+      );
+    }
+  }
+  return getEpisodeStates({
+    metadataSource: source,
+    externalId,
+    mediaType: "tv"
+  });
+}
+
+function mapCanonicalEpisodesForSource(
+  episodes: EpisodeState[],
+  mappings: CanonicalSeasonMapping[]
+): EpisodeState[] {
+  const mapped = new Map<string, EpisodeState>();
+  for (const episode of episodes) {
+    for (const mapping of mappings) {
+      if (!mapping.canonicalSeasonNumbers.includes(episode.season_number)) {
+        continue;
+      }
+      const key = `${mapping.sourceSeasonNumber}:${episode.episode_number}`;
+      const candidate: EpisodeState = {
+        ...episode,
+        season_number: mapping.sourceSeasonNumber
+      };
+      const existing = mapped.get(key);
+      if (
+        !existing ||
+        episodeStateRank(candidate.state) > episodeStateRank(existing.state)
+      ) {
+        mapped.set(key, candidate);
+      }
+    }
+  }
+  return [...mapped.values()].sort(
+    (left, right) =>
+      left.season_number - right.season_number ||
+      left.episode_number - right.episode_number
+  );
+}
+
+function episodeStateRank(state: EpisodeState["state"]): number {
+  const ranks: Record<EpisodeState["state"], number> = {
+    covered: 4,
+    ahead: 3,
+    missing: 2,
+    unaired: 1,
+    ignored: 0
+  };
+  return ranks[state];
 }

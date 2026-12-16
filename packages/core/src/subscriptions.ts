@@ -95,6 +95,31 @@ export interface FullLibraryInput {
   today?: Date;
 }
 
+export interface MediaLibrarySeasonProgress {
+  totalEpisodes: number;
+  coveredEpisodes: number;
+  ignoredEpisodes: number;
+}
+
+export function summarizeMediaLibraryProgress(
+  seasons: readonly MediaLibrarySeasonProgress[]
+): { covered: number; total: number } {
+  const covered = seasons.reduce(
+    (sum, season) => sum + Math.max(0, season.coveredEpisodes),
+    0
+  );
+  const visibleTotal = seasons.reduce(
+    (sum, season) =>
+      sum +
+      Math.max(
+        0,
+        season.totalEpisodes - Math.max(0, season.ignoredEpisodes)
+      ),
+    0
+  );
+  return { covered, total: Math.max(visibleTotal, covered) };
+}
+
 export function isFullyIngested(input: FullLibraryInput): boolean {
   const coveredKeys = new Set(
     input.coverage

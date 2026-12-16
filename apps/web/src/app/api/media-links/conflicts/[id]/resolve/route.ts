@@ -2,7 +2,6 @@ import { z } from "zod";
 import { AppError } from "@drivevision/core";
 import { requireApiSession } from "@/lib/auth.server";
 import { fail, ok, parseJson } from "@/lib/api.server";
-import { driveOrderSchema } from "@/lib/drive-order.server";
 import { resolveLinkConflict } from "@/lib/media-links.server";
 
 const schema = z.union([
@@ -10,8 +9,7 @@ const schema = z.union([
     action: z.enum(["retry", "dismiss"])
   }),
   z.object({
-    targetCloudAccountId: z.number().int().positive().nullable(),
-    driveOrder: driveOrderSchema.nullable()
+    targetCloudAccountId: z.number().int().positive().nullable()
   })
 ]);
 

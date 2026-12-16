@@ -5,6 +5,7 @@ import {
   isFullyIngested,
   isSeriesFinished,
   planSubscriptionReconciliation,
+  summarizeMediaLibraryProgress,
   subscriptionSubscriberLabel,
   subscriptionShouldComplete
 } from "../src/subscriptions";
@@ -165,6 +166,32 @@ describe("full library ingestion", () => {
     expect(
       isFullyIngested({ ...base, ignoredSeasonNumbers: [] })
     ).toBe(false);
+  });
+});
+
+describe("media library progress", () => {
+  it("counts covered episodes against total episodes excluding ignored", () => {
+    expect(
+      summarizeMediaLibraryProgress([
+        {
+          totalEpisodes: 10,
+          coveredEpisodes: 7,
+          ignoredEpisodes: 3
+        }
+      ])
+    ).toEqual({ covered: 7, total: 7 });
+  });
+
+  it("includes ahead episodes without letting progress exceed the denominator", () => {
+    expect(
+      summarizeMediaLibraryProgress([
+        {
+          totalEpisodes: 2,
+          coveredEpisodes: 3,
+          ignoredEpisodes: 0
+        }
+      ])
+    ).toEqual({ covered: 3, total: 3 });
   });
 });
 

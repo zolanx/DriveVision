@@ -68,20 +68,3 @@ export async function saveGlobalDriveOrder(
   );
   return normalized;
 }
-
-export function normalizeStoredDriveOrder(
-  value: unknown,
-  accounts: DriveOrderAccount[]
-): DriveOrder {
-  return normalizeDriveOrder(value, accounts);
-}
-
-export function parseSubscriptionDriveOrder(
-  value: unknown,
-  accounts: DriveOrderAccount[]
-): DriveOrder | null {
-  if (value === null || value === undefined) {
-    return null;
-  }
-  return normalizeDriveOrder(value, accounts);
-}

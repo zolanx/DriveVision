@@ -46,7 +46,6 @@ export interface CrossSourceSubscription {
   status: Exclude<SubscriptionStatus, "cancelled">;
   completionMode: SubscriptionCompletionMode;
   targetCloudAccountId: number | null;
-  driveOrder: unknown;
   subscriberSource: string;
   subscriberName: string | null;
 }
@@ -82,7 +81,6 @@ interface SubscriptionDataRow {
   status: "active" | "completed" | "cancelled";
   completion_mode: SubscriptionCompletionMode;
   target_cloud_account_id: number | null;
-  drive_order: unknown;
   subscriber_source: string;
   subscriber_name: string | null;
 }
@@ -258,7 +256,7 @@ export async function getCrossSourceStatusMap(
        )
        select s.id, s.metadata_source, s.external_id, s.media_type,
               s.season_number, s.title, s.year, s.status, s.completion_mode,
-              s.target_cloud_account_id, s.drive_order,
+              s.target_cloud_account_id,
               s.subscriber_source, s.subscriber_name
        from subscription s
        join selected k
@@ -470,7 +468,6 @@ export async function getCrossSourceStatusMap(
         status: row.status as "active" | "completed",
         completionMode: row.completion_mode,
         targetCloudAccountId: row.target_cloud_account_id,
-        driveOrder: row.drive_order,
         subscriberSource: row.subscriber_source,
         subscriberName: row.subscriber_name
       }))
@@ -521,7 +518,7 @@ export async function getSubscribedSeasonMap(
      select distinct on (s.metadata_source, s.media_type, s.external_id, s.season_number)
             s.id, s.metadata_source, s.external_id, s.media_type,
             s.season_number, s.title, s.year, s.status, s.completion_mode,
-            s.target_cloud_account_id, s.drive_order,
+            s.target_cloud_account_id,
             s.subscriber_source, s.subscriber_name
      from subscription s
      join selected k

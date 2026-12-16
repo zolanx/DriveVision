@@ -5,7 +5,6 @@ import {
   assertValidSeasonToggles,
   isCloudClientId,
   SYSTEM_SUBSCRIPTION_SOURCE,
-  type DriveOrder,
   type SeasonSubscriptionToggle,
   type MediaType
 } from "@drivevision/core";
@@ -14,7 +13,6 @@ import { fail, ok, parseJson } from "@/lib/api.server";
 import { queryOne } from "@/lib/db.server";
 import { getSettings } from "@/lib/settings.server";
 import { getCatalogEntries } from "@/lib/catalog.server";
-import { driveOrderSchema } from "@/lib/drive-order.server";
 import { loadCloudClientDefinitions } from "@/lib/cloud-client-registry.server";
 import { resolveMetadataIdentity } from "@/lib/metadata.server";
 import {
@@ -39,8 +37,7 @@ const requestSchema = z
       .max(100)
       .optional(),
     seasons: z.array(seasonToggleSchema).min(1).max(100).optional(),
-    targetCloudAccountId: z.number().int().positive().nullable().optional(),
-    driveOrder: driveOrderSchema.nullable().optional()
+    targetCloudAccountId: z.number().int().positive().nullable().optional()
   })
   .superRefine((value, context) => {
     if (!value.seasonNumbers && !value.seasons) {
@@ -92,9 +89,6 @@ export async function POST(request: Request) {
 
     const targetId = input.seasonNumbers
       ? input.targetCloudAccountId ?? null
-      : null;
-    const driveOrder = input.seasonNumbers
-      ? input.driveOrder ?? null
       : null;
     if (input.seasonNumbers && targetId !== null) {
       const account = await queryOne<{
@@ -167,7 +161,6 @@ export async function POST(request: Request) {
       },
       seasonNumbers,
       targetCloudAccountId: targetId,
-      driveOrder: driveOrder as DriveOrder | null,
       subscriberSource: SYSTEM_SUBSCRIPTION_SOURCE,
       subscriberName,
       actor
@@ -179,8 +172,7 @@ export async function POST(request: Request) {
         externalId: identity.externalId,
         mediaType,
         seasonNumbers,
-        targetCloudAccountId: targetId,
-        driveOrder
+        targetCloudAccountId: targetId
       }
     );
     return ok(result);

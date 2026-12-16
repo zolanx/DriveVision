@@ -19,7 +19,7 @@ export function PosterCard({
   label?: string;
   posterUrl: string | null;
   unoptimized?: boolean;
-  progress?: { covered: number; aired: number };
+  progress?: { covered: number; total: number };
   menu?: ReactNode;
 }) {
   return (
@@ -45,13 +45,17 @@ export function PosterCard({
           <span>{year ?? "未知年份"}</span>
           {progress ? (
             <span>
-              {progress.covered}/{progress.aired}
+              {progress.covered}/{progress.total}
             </span>
           ) : null}
         </div>
-        {progress && progress.aired > 0 ? (
+        {progress && progress.total > 0 ? (
           <div className="mini-progress">
-            <span style={{ width: `${Math.min(100, (progress.covered / progress.aired) * 100)}%` }} />
+            <span
+              style={{
+                width: `${Math.min(100, (progress.covered / progress.total) * 100)}%`
+              }}
+            />
           </div>
         ) : null}
       </Link>

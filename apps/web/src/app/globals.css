@@ -3033,6 +3033,11 @@ dialog[open]:has(> .toast-viewport) {
   background: var(--ink-muted);
 }
 
+.legend-dot.is-ignored {
+  border: 1px solid var(--ink-muted);
+  background: transparent;
+}
+
 .panel-head {
   margin-bottom: var(--space-4);
 }
@@ -3103,6 +3108,18 @@ dialog[open]:has(> .toast-viewport) {
   border-color: var(--warning-line);
   background: var(--warning-soft);
   color: var(--warning);
+}
+
+.episode-cell.ignored {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.detail-actions {
+  margin-top: var(--space-4);
 }
 
 .season-list {

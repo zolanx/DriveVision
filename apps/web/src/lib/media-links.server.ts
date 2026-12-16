@@ -4,7 +4,6 @@ import {
   normalizeSeasonMappings,
   stripSeasonQualifier,
   type CanonicalSeasonMapping,
-  type DriveOrder,
   type MediaLinkStatus,
   type MediaType
 } from "@drivevision/core";
@@ -414,7 +413,6 @@ export async function resolveLinkConflict(input: {
   resolution:
     | {
         targetCloudAccountId: number | null;
-        driveOrder: unknown;
       }
     | { action: "retry" | "dismiss" };
   actor: string;
@@ -488,8 +486,7 @@ export async function resolveLinkConflict(input: {
         client,
         canonicalSubscriptionIds,
         {
-          targetCloudAccountId,
-          driveOrder: (resolution.driveOrder ?? null) as DriveOrder | null
+          targetCloudAccountId
         }
       );
       const sourceRows =
@@ -512,8 +509,7 @@ export async function resolveLinkConflict(input: {
          where id = $2`,
         [
           JSON.stringify({
-            targetCloudAccountId,
-            driveOrder: resolution.driveOrder ?? null
+            targetCloudAccountId
           }),
           conflict.id
         ]

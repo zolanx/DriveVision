@@ -87,10 +87,7 @@ import {
   getCachedMetadataDetail,
   getCachedMetadataSeason
 } from "./metadata-cache.server";
-import {
-  parseSubscriptionDriveOrder,
-  readGlobalDriveOrder
-} from "./drive-order.server";
+import { readGlobalDriveOrder } from "./drive-order.server";
 import {
   createLogger,
   createTaskLogger,
@@ -132,7 +129,6 @@ export interface SubscriptionRow {
   year: number | null;
   status: "active" | "completed" | "cancelled";
   target_cloud_account_id: number | null;
-  drive_order: unknown;
   original_title: string | null;
   metadata_status: string;
   release_date: string | null;
@@ -1494,10 +1490,7 @@ async function planResourcesStage(
       );
     }
     const driveAccounts = accounts.map(toDriveOrderAccount);
-    const globalDriveOrder = await readGlobalDriveOrder(driveAccounts);
-    const driveOrder =
-      parseSubscriptionDriveOrder(subscription.drive_order, driveAccounts) ??
-      globalDriveOrder;
+    const driveOrder = await readGlobalDriveOrder(driveAccounts);
     let cloudClientIds: CloudClientId[];
     if (subscription.target_cloud_account_id !== null) {
       const targetAccount = accounts.find(
@@ -4072,7 +4065,7 @@ async function loadSubscription(subscriptionId: number): Promise<SubscriptionRow
   return queryOne<SubscriptionRow>(
     `select s.id, s.metadata_source, s.external_id,
             s.media_type, s.season_number, s.title, s.year, s.status,
-            s.target_cloud_account_id, s.drive_order,
+            s.target_cloud_account_id,
             mi.id as media_item_id, mi.original_title,
             mi.metadata_status, mi.release_date::text as release_date,
             coalesce(mi.custom_directory_path, '') as custom_directory_path
@@ -4577,7 +4570,6 @@ export function createLibrarySubscription(
     year: media.year,
     status: "active",
     target_cloud_account_id: null,
-    drive_order: null,
     original_title: media.original_title,
     metadata_status: "",
     release_date: null,
@@ -5156,7 +5148,6 @@ export async function reorganizeMediaFile(
       year: file.year,
       status: "active",
       target_cloud_account_id: null,
-      drive_order: null,
       original_title: file.original_title,
       metadata_status: "",
       release_date: null,
@@ -5436,7 +5427,6 @@ export async function reorganizeLibraryMedia(
                 year: media.year,
                 status: "active",
                 target_cloud_account_id: null,
-                drive_order: null,
                 original_title: media.original_title,
                 metadata_status: "",
                 release_date: null,

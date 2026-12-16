@@ -1,5 +1,5 @@
 import "server-only";
-import type { DriveOrder, MediaType } from "@drivevision/core";
+import type { MediaType } from "@drivevision/core";
 import type { PoolClient } from "pg";
 import { query } from "./db.server";
 
@@ -16,7 +16,6 @@ export interface SubscriptionRow {
   completion_mode: "automatic" | "manual";
   target_cloud_account_id: number | null;
   target_account_name: string | null;
-  drive_order: unknown;
   subscriber_source: string;
   subscriber_name: string | null;
   created_at: Date;
@@ -48,7 +47,7 @@ export interface SubscriptionSourceIdentity {
 const SUBSCRIPTION_COLUMNS = `id, metadata_source, external_id, media_item_id,
   media_type, season_number, title, year, status, completion_mode,
   target_cloud_account_id, null::text as target_account_name,
-  drive_order, subscriber_source, subscriber_name, created_at`;
+  subscriber_source, subscriber_name, created_at`;
 
 export async function lockCanonicalSubscriptions(
   client: PoolClient,
@@ -201,7 +200,6 @@ export async function insertSubscription(
     title: string;
     year: number | null;
     targetCloudAccountId: number | null;
-    driveOrder: DriveOrder | null;
     subscriberSource: string;
     subscriberName: string | null;
     status?: "active" | "completed";
@@ -213,11 +211,11 @@ export async function insertSubscription(
     `insert into subscription (
        metadata_source, external_id, media_item_id,
        media_type, season_number, title, year,
-       target_cloud_account_id, drive_order, subscriber_source,
+       target_cloud_account_id, subscriber_source,
        subscriber_name, status, completion_mode, created_at
      ) values (
-       $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13,
-       coalesce($14, now())
+       $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+       coalesce($13, now())
      )
      returning ${SUBSCRIPTION_COLUMNS}`,
     [
@@ -229,7 +227,6 @@ export async function insertSubscription(
       input.title,
       input.year,
       input.targetCloudAccountId,
-      input.driveOrder === null ? null : JSON.stringify(input.driveOrder),
       input.subscriberSource,
       input.subscriberName,
       input.status ?? "active",
@@ -386,31 +383,11 @@ export async function updateSubscriptionTarget(
   );
 }
 
-export async function updateSubscriptionOrder(
-  client: PoolClient,
-  ids: readonly number[],
-  driveOrder: DriveOrder | null
-): Promise<void> {
-  if (ids.length === 0) {
-    return;
-  }
-  await client.query(
-    `update subscription
-     set drive_order = $1::jsonb
-     where id = any($2::bigint[]) and status = 'active'`,
-    [
-      driveOrder === null ? null : JSON.stringify(driveOrder),
-      [...ids]
-    ]
-  );
-}
-
 export async function updateSubscriptionSettings(
   client: PoolClient,
   ids: readonly number[],
   input: {
     targetCloudAccountId: number | null;
-    driveOrder: DriveOrder | null;
   }
 ): Promise<void> {
   if (ids.length === 0) {
@@ -418,12 +395,10 @@ export async function updateSubscriptionSettings(
   }
   await client.query(
     `update subscription
-     set target_cloud_account_id = $1,
-         drive_order = $2::jsonb
-     where id = any($3::bigint[])`,
+     set target_cloud_account_id = $1
+     where id = any($2::bigint[])`,
     [
       input.targetCloudAccountId,
-      input.driveOrder === null ? null : JSON.stringify(input.driveOrder),
       [...ids]
     ]
   );
@@ -462,6 +437,23 @@ export async function completeSubscriptionsManually(
     `update subscription
      set status = 'completed', completion_mode = 'manual'
      where id = any($1::bigint[]) and status = 'active'`,
+    [[...ids]]
+  );
+}
+
+export async function restoreManuallyCompletedSubscriptions(
+  client: PoolClient,
+  ids: readonly number[]
+): Promise<void> {
+  if (ids.length === 0) {
+    return;
+  }
+  await client.query(
+    `update subscription
+     set status = 'active', completion_mode = 'automatic'
+     where id = any($1::bigint[])
+       and status = 'completed'
+       and completion_mode = 'manual'`,
     [[...ids]]
   );
 }
@@ -613,7 +605,7 @@ export async function findSourceSubscriptionForMigration(
             s.media_type, s.season_number, s.title, s.year, s.status,
             s.completion_mode, s.target_cloud_account_id,
             ca.display_name as target_account_name,
-            s.drive_order, s.subscriber_source, s.subscriber_name, s.created_at
+            s.subscriber_source, s.subscriber_name, s.created_at
      from subscription s
      left join cloud_account ca on ca.id = s.target_cloud_account_id
      where s.id = $1 and s.status in ('active', 'completed')
@@ -631,7 +623,7 @@ export async function findSourceSubscriptionsWithAccount(
             s.media_type, s.season_number, s.title, s.year, s.status,
             s.completion_mode, s.target_cloud_account_id,
             ca.display_name as target_account_name,
-            s.drive_order, s.subscriber_source, s.subscriber_name, s.created_at
+            s.subscriber_source, s.subscriber_name, s.created_at
      from subscription s
      left join cloud_account ca on ca.id = s.target_cloud_account_id
      where s.metadata_source = $1 and s.media_type = $2
@@ -656,7 +648,7 @@ export async function findCanonicalSubscriptionsForMigration(
             s.media_type, s.season_number, s.title, s.year, s.status,
             s.completion_mode, s.target_cloud_account_id,
             ca.display_name as target_account_name,
-            s.drive_order, s.subscriber_source, s.subscriber_name, s.created_at
+            s.subscriber_source, s.subscriber_name, s.created_at
      from subscription s
      left join cloud_account ca on ca.id = s.target_cloud_account_id
      where s.metadata_source = $1 and s.media_type = $2

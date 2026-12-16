@@ -6,7 +6,6 @@ import {
   canonicalSeasonsForSourceSeasons,
   sourceSeasonsForCanonicalSeasons,
   type CanonicalSeasonMapping,
-  type DriveOrder,
   type MediaType,
   type SeasonSubscriptionToggle
 } from "@drivevision/core";
@@ -81,7 +80,6 @@ export async function createSubscriptionsForSeasons(input: {
   identity: SubscriptionWriteIdentity;
   seasonNumbers: readonly number[];
   targetCloudAccountId: number | null;
-  driveOrder: DriveOrder | null;
   subscriberSource: string;
   subscriberName: string | null;
   actor?: string;
@@ -108,7 +106,6 @@ export async function createSubscriptionsForSeasons(input: {
     return ensureCanonicalRowsForPlan(client, {
       plan,
       targetCloudAccountId: input.targetCloudAccountId,
-      driveOrder: input.driveOrder,
       subscriberSource: input.subscriberSource,
       subscriberName,
       actor,
@@ -242,7 +239,6 @@ export async function reconcileSubscriptionSeasons(input: {
       ensuredRows = await ensureCanonicalRowsForPlan(client, {
         plan: createPlan,
         targetCloudAccountId: inherited?.target_cloud_account_id ?? null,
-        driveOrder: (inherited?.drive_order as DriveOrder | null) ?? null,
         subscriberSource: SYSTEM_SUBSCRIPTION_SOURCE,
         subscriberName,
         actor,
@@ -314,7 +310,6 @@ export async function ensureSubscriptionFromMetadata(input: {
     return ensureCanonicalRowsForPlan(client, {
       plan,
       targetCloudAccountId: null,
-      driveOrder: null,
       subscriberSource: input.subscriberSource,
       subscriberName,
       actor,
@@ -503,29 +498,6 @@ export async function updateSubscriptionTarget(input: {
   return result;
 }
 
-export async function updateSubscriptionOrder(input: {
-  settings: AppSettings;
-  identity: SubscriptionWriteIdentity;
-  driveOrder: DriveOrder | null;
-  actor: string;
-}): Promise<{ updatedSeasons: number[] }> {
-  const result = await mutateLinkedSubscriptions(
-    input,
-    "order",
-    async (client, ids) => {
-      await repository.updateSubscriptionOrder(
-        client,
-        ids,
-        input.driveOrder
-      );
-    }
-  );
-  if (result.updatedSeasons.length === 0) {
-    throw new AppError("VALIDATION_ERROR", "没有可修改的活跃订阅。");
-  }
-  return result;
-}
-
 export async function ignoreRemainingSubscriptions(input: {
   settings: AppSettings;
   identity: SubscriptionWriteIdentity;
@@ -544,6 +516,26 @@ export async function ignoreRemainingSubscriptions(input: {
     throw new AppError("VALIDATION_ERROR", "没有可忽略剩余的活跃订阅。");
   }
   return { ignoredSeasons: result.updatedSeasons };
+}
+
+export async function restoreIgnoredSubscriptions(input: {
+  settings: AppSettings;
+  identity: SubscriptionWriteIdentity;
+  seasonNumber?: number;
+  actor: string;
+}): Promise<{ restoredSeasons: number[] }> {
+  const result = await mutateLinkedSubscriptions(
+    input,
+    "restore",
+    async (client, ids) => {
+      await repository.restoreManuallyCompletedSubscriptions(client, ids);
+    },
+    input.seasonNumber
+  );
+  if (result.updatedSeasons.length === 0) {
+    throw new AppError("VALIDATION_ERROR", "没有可撤回的已忽略订阅。");
+  }
+  return { restoredSeasons: result.updatedSeasons };
 }
 
 export async function findPluginSubscription(input: {
@@ -636,7 +628,6 @@ export async function updateSubscriptionSettingsByIds(
   ids: readonly number[],
   input: {
     targetCloudAccountId: number | null;
-    driveOrder: DriveOrder | null;
   }
 ): Promise<void> {
   await repository.updateSubscriptionSettings(client, ids, input);
@@ -914,7 +905,6 @@ async function ensureCanonicalRowsForPlan(
   input: {
     plan: CanonicalWritePlan;
     targetCloudAccountId: number | null;
-    driveOrder: DriveOrder | null;
     subscriberSource: string;
     subscriberName: string | null;
     actor: string;
@@ -971,7 +961,6 @@ async function ensureCanonicalRowsForPlan(
         title: input.plan.resolved.title,
         year: input.plan.resolved.year,
         targetCloudAccountId: input.targetCloudAccountId,
-        driveOrder: input.driveOrder,
         subscriberSource: input.subscriberSource,
         subscriberName: input.subscriberName,
         status: "active"
@@ -1035,7 +1024,7 @@ async function mutateLinkedSubscriptions(
     identity: SubscriptionWriteIdentity;
     actor: string;
   },
-  kind: "target" | "order" | "ignore",
+  kind: "target" | "ignore" | "restore",
   mutate: (client: PoolClient, ids: number[]) => Promise<void>,
   seasonNumber?: number
 ): Promise<{ updatedSeasons: number[] }> {
@@ -1077,12 +1066,14 @@ async function mutateLinkedSubscriptions(
           canonical,
           canonicalSeasons
         );
-        const activeRows = rows.filter(
-          (row) => row.status === "active"
+        const eligibleRows = rows.filter((row) =>
+          kind === "restore"
+            ? row.status === "completed" && row.completion_mode === "manual"
+            : row.status === "active"
         );
-        targetIds.push(...activeRows.map((row) => row.id));
+        targetIds.push(...eligibleRows.map((row) => row.id));
         touchedCanonicalSeasons.push(
-          ...activeRows.map((row) => row.season_number)
+          ...eligibleRows.map((row) => row.season_number)
         );
       }
     }
@@ -1100,15 +1091,30 @@ async function mutateLinkedSubscriptions(
         updatedSeasons: mapped.sort((left, right) => left - right)
       };
     }
-    const legacy = await repository.findActiveSubscriptionsForSource(
-      client,
-      {
-        metadataSource: input.identity.source,
-        externalId: input.identity.externalId,
-        mediaType: input.identity.mediaType
-      },
-      seasonNumber ?? null
-    );
+    const legacySource = {
+      metadataSource: input.identity.source,
+      externalId: input.identity.externalId,
+      mediaType: input.identity.mediaType
+    };
+    const legacyRows =
+      kind === "restore"
+        ? await repository.findSubscriptionsForSource(
+            client,
+            legacySource,
+            seasonNumber === undefined ? null : [seasonNumber]
+          )
+        : await repository.findActiveSubscriptionsForSource(
+            client,
+            legacySource,
+            seasonNumber ?? null
+          );
+    const legacy =
+      kind === "restore"
+        ? legacyRows.filter(
+            (row) =>
+              row.status === "completed" && row.completion_mode === "manual"
+          )
+        : legacyRows;
     if (legacy.length > 0) {
       await mutate(
         client,
@@ -1292,7 +1298,6 @@ async function deleteSubscriptionsWithAudit(
           status: row.status,
           completionMode: row.completion_mode,
           targetCloudAccountId: row.target_cloud_account_id,
-          driveOrder: row.drive_order,
           subscriberSource: row.subscriber_source,
           subscriberName: row.subscriber_name
         },
@@ -1407,7 +1412,6 @@ async function migrateSourceSubscription(input: {
           title: source.title,
           year: source.year,
           targetCloudAccountId: source.target_cloud_account_id,
-          driveOrder: source.drive_order as DriveOrder | null,
           subscriberSource: source.subscriber_source,
           subscriberName: source.subscriber_name,
           status: source.status,
@@ -1460,7 +1464,6 @@ async function migrateSourceSubscription(input: {
         canonicalSeasons: input.canonicalSeasons,
         canonicalSubscriptionIds: finalRows.map((row) => row.id),
         targetCloudAccountId: source.target_cloud_account_id,
-        driveOrder: source.drive_order,
         status: source.status
       }
     });
@@ -1472,8 +1475,7 @@ function subscriptionSnapshot(row: SubscriptionRow) {
   return {
     subscriptionId: row.id,
     targetCloudAccountId: row.target_cloud_account_id,
-    targetAccountName: row.target_account_name,
-    driveOrder: row.drive_order
+    targetAccountName: row.target_account_name
   };
 }
 
@@ -1481,27 +1483,7 @@ function sameSubscriptionSettings(
   left: SubscriptionRow,
   right: SubscriptionRow
 ): boolean {
-  return (
-    left.target_cloud_account_id === right.target_cloud_account_id &&
-    stableJson(left.drive_order) === stableJson(right.drive_order)
-  );
-}
-
-function stableJson(value: unknown): string {
-  if (value === null || value === undefined) {
-    return "null";
-  }
-  if (Array.isArray(value)) {
-    return `[${value.map(stableJson).join(",")}]`;
-  }
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value);
+  return left.target_cloud_account_id === right.target_cloud_account_id;
 }
 
 function toCrossSourceIdentity(
@@ -1539,8 +1521,8 @@ export const canonicalSubscriptionService = {
   ensureSubscriptionFromMetadata,
   cancelSubscriptions,
   updateSubscriptionTarget,
-  updateSubscriptionOrder,
   ignoreRemainingSubscriptions,
+  restoreIgnoredSubscriptions,
   findPluginSubscription,
   attachMediaItemToSubscriptions,
   completeSubscription,

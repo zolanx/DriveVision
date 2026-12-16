@@ -20,7 +20,7 @@ export interface LibraryEntryItem {
   metadataSource: string;
   externalId: string;
   subscriptionActive: boolean;
-  progress?: { covered: number; aired: number };
+  progress?: { covered: number; total: number };
 }
 
 export function LibraryEntries({ entries }: { entries: LibraryEntryItem[] }) {
@@ -82,16 +82,16 @@ export function LibraryEntries({ entries }: { entries: LibraryEntryItem[] }) {
                 {entry.progress ? (
                   <>
                     <span className="mono">
-                      {entry.progress.covered}/{entry.progress.aired}
+                      {entry.progress.covered}/{entry.progress.total}
                     </span>
                     <div className="mini-progress">
                       <span
                         style={{
                           width: `${
-                            entry.progress.aired > 0
+                            entry.progress.total > 0
                               ? Math.min(
                                   100,
-                                  (entry.progress.covered / entry.progress.aired) * 100
+                                  (entry.progress.covered / entry.progress.total) * 100
                                 )
                               : 0
                           }%`
