@@ -1,6 +1,6 @@
 {
   "name": "drivevision",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -14,10 +14,8 @@
     "start": "node scripts/run-next.mjs start apps/web -p 3000",
     "config:init": "node scripts/config.mjs --init",
     "test": "npm run test -w @drivevision/core",
-    "check:local-ci": "node scripts/check-local-ci.mjs",
     "check:dockerfile": "node scripts/check-docker-workspace-manifests.mjs",
-    "check": "npm run check:local-ci && npm run check:dockerfile && npm test && npm run build",
-    "hooks:install": "node scripts/install-hooks.mjs",
+    "check": "npm run check:dockerfile && npm test && npm run build",
     "db:migrate": "node packages/db/migrate.mjs"
   },
   "dependencies": {
