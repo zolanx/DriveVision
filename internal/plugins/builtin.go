@@ -54,6 +54,10 @@ var builtinPlugins = []builtinPlugin{
 }
 
 func builtinManifest(item builtinPlugin) Manifest {
+	configFields := item.config
+	if item.capability == "metadata-provider" {
+		configFields = metadataProviderConfigFields(item.id)
+	}
 	permissions := Permissions{
 		Network: item.network, Storage: true, Secrets: true,
 		CloudClient:         item.capability == "cloud-client",
@@ -79,10 +83,32 @@ func builtinManifest(item builtinPlugin) Manifest {
 		SchemaVersion: 1, ID: item.id, Name: item.name, Description: item.description,
 		Version: item.version, Author: "DriveVision", APIVersion: "1.0", Runtime: "wasm",
 		Activation: item.activation, Entry: "plugin.wasm",
-		Capabilities: []string{item.capability}, Permissions: permissions, ConfigFields: item.config,
+		Capabilities: []string{item.capability}, Permissions: permissions, ConfigFields: configFields,
 		UI:                UIConfig{Entry: "ui/index.html", Pages: []UIPage{{Key: "data", Title: "插件数据"}}},
 		DataRetentionDays: 30,
 	}
+}
+
+func metadataProviderConfigFields(providerID string) []ConfigField {
+	for _, provider := range domain.MetadataProviderDefinitions() {
+		if provider.ID != providerID {
+			continue
+		}
+		fields := make([]ConfigField, 0, len(provider.Fields))
+		for _, field := range provider.Fields {
+			fields = append(fields, ConfigField{
+				Key:          field.Key,
+				Label:        field.Label,
+				Type:         field.Type,
+				Secret:       field.Secret,
+				Required:     field.Required,
+				DefaultValue: field.Default,
+				Help:         field.Help,
+			})
+		}
+		return fields
+	}
+	return nil
 }
 
 // SeedBuiltins installs the built-in plugin records without writing packages.
