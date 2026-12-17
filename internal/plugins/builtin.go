@@ -1,0 +1,438 @@
+package plugins
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/zolanx/drivevision/internal/cloudprovider"
+	"github.com/zolanx/drivevision/internal/store"
+)
+
+type builtinPlugin struct {
+	id          string
+	name        string
+	description string
+	version     string
+	capability  string
+	activation  string
+	network     []string
+	config      []ConfigField
+}
+
+type ScheduledTask struct {
+	PluginID string
+	Cron     string
+}
+
+var builtinPlugins = []builtinPlugin{
+	{id: "tmdb", name: "TMDB", description: "The Movie Database 元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "required", network: []string{"https://api.themoviedb.org", "https://api.tmdb.org", "https://image.tmdb.org"}},
+	{id: "douban", name: "豆瓣", description: "豆瓣元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "always-on", network: []string{"https://m.douban.com"}},
+	{id: "douban-wish", name: "豆瓣想看", description: "同步豆瓣想看列表。", version: "1.0.0", capability: "task", activation: "toggle", network: []string{"https://www.douban.com"},
+		config: []ConfigField{
+			{Key: "scheduleEnabled", Label: "启用定时同步", Type: "boolean", DefaultValue: true},
+			{Key: "cron", Label: "执行周期", Type: "text", Required: true, DefaultValue: "*/30 * * * *", Help: "5 位 cron 表达式。"},
+			{Key: "days", Label: "同步天数", Type: "number", Required: true, DefaultValue: 7, Help: "只同步最近多少天的想看记录，范围 1–365。"},
+			{Key: "users", Label: "豆瓣用户", Type: "textarea", Help: "每行一个豆瓣 ID 或主页链接。"},
+			{Key: "notify", Label: "完成后发送通知", Type: "boolean", DefaultValue: false},
+		}},
+	{id: "wecom_robot", name: "企业微信机器人", description: "企业微信机器人通知渠道。", version: "1.0.0", capability: "notification-channel", activation: "toggle", network: []string{"https://qyapi.weixin.qq.com"},
+		config: []ConfigField{
+			{Key: "notificationRetentionDays", Label: "通知数据保留天数", Type: "number", Required: true, DefaultValue: 30, Help: "范围 1–365。"},
+		}},
+	{id: "pan115", name: "115", description: "115 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://115.com", "https://webapi.115.com", "https://qrcodeapi.115.com"}},
+	{id: "quark", name: "夸克", description: "夸克网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://drive.quark.cn", "https://pan.quark.cn", "https://uop.quark.cn"}},
+	{id: "uc", name: "UC", description: "UC 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://pc-api.uc.cn", "https://drive.uc.cn", "https://api.open.uc.cn"}},
+	{id: "guangya", name: "光鸭", description: "光鸭网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://api.guangyapan.com", "https://account.guangyapan.com"}},
+	{id: "tianyi", name: "天翼", description: "天翼云盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://cloud.189.cn", "https://api.cloud.189.cn", "https://open.e.189.cn"}},
+	{id: "pan123", name: "123 云盘", description: "123 云盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://yun.123pan.com", "https://login.123pan.com"}},
+}
+
+func builtinManifest(item builtinPlugin) Manifest {
+	permissions := Permissions{
+		Network: item.network, Storage: true, Secrets: true,
+		CloudClient:         item.capability == "cloud-client",
+		MetadataProvider:    item.capability == "metadata-provider",
+		NotificationChannel: item.capability == "notification-channel",
+		Services:            true,
+	}
+	if item.capability == "metadata-provider" {
+		permissions.MetadataSources = []string{item.id}
+	}
+	if item.capability == "notification-channel" {
+		permissions.Notifications = []string{item.id}
+		permissions.HTTP = true
+	}
+	if item.capability == "task" {
+		permissions.HTTP = true
+		permissions.Scheduler = true
+		permissions.Subscriptions = true
+		permissions.MetadataSources = []string{"douban"}
+		permissions.Notifications = []string{"plugin.run_finished"}
+	}
+	return Manifest{
+		SchemaVersion: 1, ID: item.id, Name: item.name, Description: item.description,
+		Version: item.version, Author: "DriveVision", APIVersion: "1.0", Runtime: "wasm",
+		Activation: item.activation, Entry: "plugin.wasm",
+		Capabilities: []string{item.capability}, Permissions: permissions, ConfigFields: item.config,
+		UI:                UIConfig{Entry: "ui/index.html", Pages: []UIPage{{Key: "data", Title: "插件数据"}}},
+		DataRetentionDays: 30,
+	}
+}
+
+// SeedBuiltins installs the built-in plugin records without writing packages.
+func (m *Manager) SeedBuiltins(ctx context.Context) error {
+	for _, item := range builtinPlugins {
+		existing, err := m.store.GetPluginInstallation(ctx, item.id)
+		if err == nil {
+			manifest := builtinManifest(item)
+			encoded, encodeErr := json.Marshal(manifest)
+			if encodeErr != nil {
+				return encodeErr
+			}
+			existing.Version = item.version
+			existing.Manifest = string(encoded)
+			existing.Source = "builtin"
+			if err := m.store.SavePluginInstallation(ctx, existing); err != nil {
+				return fmt.Errorf("refresh builtin plugin %s: %w", item.id, err)
+			}
+			continue
+		}
+		manifest := builtinManifest(item)
+		encoded, err := json.Marshal(manifest)
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		row := &store.PluginInstallation{
+			PluginID: item.id, Enabled: item.id != doubanWishPluginID, Config: "{}", Status: "installed",
+			InstalledAt: now, Version: item.version, Manifest: string(encoded), Source: "builtin",
+		}
+		if err := m.store.SavePluginInstallation(ctx, row); err != nil {
+			return fmt.Errorf("seed builtin plugin %s: %w", item.id, err)
+		}
+	}
+	return nil
+}
+
+func (m *Manager) ScheduledTasks(ctx context.Context) []ScheduledTask {
+	rows, err := m.store.ListPluginInstallations(ctx)
+	if err != nil {
+		return nil
+	}
+	output := make([]ScheduledTask, 0)
+	for _, row := range rows {
+		if !row.Enabled {
+			continue
+		}
+		var manifest Manifest
+		if json.Unmarshal([]byte(row.Manifest), &manifest) != nil {
+			continue
+		}
+		hasTask := false
+		for _, capability := range manifest.Capabilities {
+			if capability == "task" {
+				hasTask = true
+				break
+			}
+		}
+		if !hasTask {
+			continue
+		}
+		config := map[string]any{}
+		if strings.TrimSpace(row.Config) != "" {
+			_ = json.Unmarshal([]byte(row.Config), &config)
+		}
+		if enabled, ok := config["scheduleEnabled"].(bool); ok && !enabled {
+			continue
+		}
+		cronExpr, _ := config["cron"].(string)
+		cronExpr = strings.TrimSpace(cronExpr)
+		if cronExpr == "" {
+			cronExpr = "*/30 * * * *"
+		}
+		output = append(output, ScheduledTask{PluginID: row.PluginID, Cron: cronExpr})
+	}
+	return output
+}
+
+func (m *Manager) CleanupExpiredData(ctx context.Context) (int64, error) {
+	rows, err := m.store.ListPluginInstallations(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var removed int64
+	for _, row := range rows {
+		var manifest Manifest
+		if json.Unmarshal([]byte(row.Manifest), &manifest) != nil || manifest.DataRetentionDays <= 0 {
+			continue
+		}
+		cutoff := time.Now().UTC().AddDate(0, 0, -manifest.DataRetentionDays)
+		result := m.store.DB.WithContext(ctx).
+			Where("plugin_id = ? AND updated_at < ?", row.PluginID, cutoff).
+			Delete(&store.PluginKV{})
+		if result.Error != nil {
+			return removed, result.Error
+		}
+		removed += result.RowsAffected
+	}
+	return removed, nil
+}
+
+func (m *Manager) RunScheduledTask(ctx context.Context, pluginID string) (string, error) {
+	result, err := m.invokeBuiltinPlatform(ctx, pluginID, "task.run",
+		json.RawMessage(`{"trigger":"scheduled"}`))
+	if err != nil {
+		_ = m.store.MarkPluginRun(ctx, pluginID, "failed", err.Error())
+		return "", err
+	}
+	message := string(result)
+	_ = m.store.MarkPluginRun(ctx, pluginID, "success", message)
+	return message, nil
+}
+
+func (m *Manager) provider(pluginID string) cloudprovider.Provider {
+	return m.providers.Get(pluginID)
+}
+
+func (m *Manager) invokeBuiltin(ctx context.Context, pluginID, method string, params json.RawMessage) (json.RawMessage, bool, error) {
+	provider := m.provider(pluginID)
+	if provider == nil {
+		if isBuiltinPlugin(pluginID) {
+			result, err := m.invokeBuiltinPlatform(ctx, pluginID, method, params)
+			return result, true, err
+		}
+		return nil, false, nil
+	}
+	values := map[string]any{}
+	if len(params) > 0 && string(params) != "null" {
+		if err := json.Unmarshal(params, &values); err != nil {
+			return nil, true, failBuiltin("PLUGIN_INVALID_REQUEST", "插件参数必须是 JSON 对象。")
+		}
+	}
+	switch method {
+	case "cloud.login.start", "cloudClient.login.start":
+		sessionID := builtinString(values, "sessionId")
+		if sessionID == "" {
+			sessionID = randomBytes(16)
+		}
+		started, err := provider.LoginStart(ctx, sessionID)
+		if err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(started)
+		return encoded, true, nil
+	case "cloud.login.poll", "cloudClient.login.poll":
+		sessionID := builtinString(values, "sessionId")
+		polled, err := provider.LoginPoll(ctx, sessionID)
+		if err != nil {
+			return nil, true, err
+		}
+		if polled.Status == "success" {
+			credentialType := polled.CredentialType
+			if credentialType == "" {
+				credentialType = "cookie"
+			}
+			account, saveErr := m.service.SaveCloudAccount(ctx, pluginID, polled.Credential, credentialType, polled.DisplayName, nil)
+			if saveErr != nil {
+				return nil, true, saveErr
+			}
+			if account != nil {
+				polled.Credential = ""
+				encoded, _ := json.Marshal(map[string]any{
+					"status": "success", "accountId": account.ID, "displayName": account.DisplayName,
+				})
+				return encoded, true, nil
+			}
+		}
+		encoded, _ := json.Marshal(polled)
+		return encoded, true, nil
+	case "cloud.transfer":
+		accountID := builtinInt64(values, "accountId")
+		account, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		result, err := provider.Transfer(ctx, credential, builtinString(values, "shareUrl"),
+			builtinString(values, "accessCode"), builtinString(values, "targetPath"))
+		if err != nil {
+			return nil, true, err
+		}
+		if result.UpdatedCredential != "" {
+			if encrypted, err := m.service.Encrypt(result.UpdatedCredential); err == nil {
+				_ = m.store.DB.WithContext(ctx).Model(&store.CloudAccount{}).Where("id = ?", account.ID).
+					Updates(map[string]any{"credential_encrypted": encrypted, "updated_at": time.Now().UTC()}).Error
+			}
+		}
+		encoded, _ := json.Marshal(result)
+		return encoded, true, nil
+	case "cloud.strm":
+		accountID := builtinInt64(values, "accountId")
+		_, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		source, err := provider.Stream(ctx, credential, builtinString(values, "remoteFileId"))
+		if err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(source)
+		return encoded, true, nil
+	case "cloud.validate", "cloudClient.request":
+		accountID := builtinInt64(values, "accountId")
+		_, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		quota, err := provider.Validate(ctx, credential)
+		if err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(quota)
+		return encoded, true, nil
+	}
+	result, err := m.invokeBuiltinPlatform(ctx, pluginID, method, params)
+	return result, true, err
+}
+
+func isBuiltinPlugin(id string) bool {
+	for _, item := range builtinPlugins {
+		if item.id == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *Manager) invokeBuiltinPlatform(ctx context.Context, pluginID, method string, params json.RawMessage) (json.RawMessage, error) {
+	switch method {
+	case "plugin.initialize":
+		row, err := m.store.GetPluginInstallation(ctx, pluginID)
+		if err != nil {
+			return nil, failBuiltin("PLUGIN_NOT_INSTALLED", "插件尚未安装。")
+		}
+		manifest, _ := m.Manifest(*row)
+		encoded, _ := json.Marshal(map[string]any{"pluginId": pluginID, "manifest": manifest})
+		return encoded, nil
+	case "plugin.dataView":
+		if pluginID == doubanWishPluginID {
+			view, err := doubanWishDataView(ctx, m.store)
+			if err != nil {
+				return nil, err
+			}
+			encoded, _ := json.Marshal(view)
+			return encoded, nil
+		}
+		view, err := m.builtinDataView(ctx, pluginID)
+		if err != nil {
+			return nil, err
+		}
+		encoded, _ := json.Marshal(view)
+		return encoded, nil
+	case "cloudAccounts.list":
+		accounts, err := m.service.ListCloudAccounts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		encoded, _ := json.Marshal(map[string]any{"accounts": accounts})
+		return encoded, nil
+	case "cloudFiles.list":
+		var files []store.CloudFile
+		_ = m.store.DB.WithContext(ctx).Order("updated_at desc").Limit(50).Find(&files).Error
+		encoded, _ := json.Marshal(map[string]any{"files": files})
+		return encoded, nil
+	case "doubanWish.run", "task.run":
+		if pluginID != doubanWishPluginID {
+			return nil, failBuiltin("PLUGIN_NOT_SUPPORTED", "内置插件不支持该操作。")
+		}
+		values := map[string]any{}
+		if len(params) > 0 && string(params) != "null" {
+			_ = json.Unmarshal(params, &values)
+		}
+		trigger := "manual"
+		if values["trigger"] == "scheduled" || values["trigger"] == "cron" {
+			trigger = "scheduled"
+		}
+		summary, err := m.runDoubanWish(ctx, trigger)
+		if err != nil {
+			return nil, err
+		}
+		encoded, _ := json.Marshal(summary)
+		return encoded, nil
+	}
+	return nil, failBuiltin("PLUGIN_NOT_SUPPORTED", "内置插件不支持该操作。")
+}
+
+func (m *Manager) builtinDataView(ctx context.Context, pluginID string) (map[string]any, error) {
+	accounts, _ := m.service.ListCloudAccounts(ctx)
+	filtered := make([]map[string]any, 0)
+	for _, account := range accounts {
+		if account.CloudClientID == pluginID {
+			filtered = append(filtered, map[string]any{
+				"name": account.DisplayName, "status": account.Status,
+				"quotaUsed": account.QuotaUsed, "quotaTotal": account.QuotaTotal,
+			})
+		}
+	}
+	var files []store.CloudFile
+	_ = m.store.DB.WithContext(ctx).Where("cloud_account_id IN (?)",
+		m.store.DB.Model(&store.CloudAccount{}).Select("id").Where("cloud_client_id = ?", pluginID)).
+		Order("updated_at desc").Limit(50).Find(&files).Error
+	fileRows := make([]map[string]any, 0, len(files))
+	for _, file := range files {
+		fileRows = append(fileRows, map[string]any{
+			"path": file.RemotePath, "state": file.State, "size": file.Size,
+		})
+	}
+	return map[string]any{
+		"title":       pluginID + " 数据",
+		"generatedAt": time.Now().UTC().Format(time.RFC3339),
+		"summary":     []map[string]any{{"label": "账号", "value": len(filtered)}, {"label": "文件", "value": len(fileRows)}},
+		"sections": []map[string]any{
+			{"title": "网盘账号", "rows": filtered, "emptyText": "还没有关联账号。"},
+			{"title": "媒体文件", "rows": fileRows, "emptyText": "还没有媒体文件。"},
+		},
+	}, nil
+}
+
+// DataView returns the host-generated data view for a built-in plugin.
+func (m *Manager) DataView(ctx context.Context, pluginID string) (map[string]any, error) {
+	if pluginID == doubanWishPluginID {
+		return doubanWishDataView(ctx, m.store)
+	}
+	return m.builtinDataView(ctx, pluginID)
+}
+
+func builtinString(values map[string]any, key string) string {
+	value, _ := values[key].(string)
+	return strings.TrimSpace(value)
+}
+
+func builtinInt64(values map[string]any, key string) int64 {
+	switch typed := values[key].(type) {
+	case float64:
+		return int64(typed)
+	case json.Number:
+		parsed, _ := typed.Int64()
+		return parsed
+	case int64:
+		return typed
+	}
+	return 0
+}
+
+func failBuiltin(code, message string) error {
+	return &HostError{Code: code, Message: message}
+}
+
+func randomBytes(size int) string {
+	buffer := make([]byte, size)
+	if _, err := rand.Read(buffer); err != nil {
+		return fmt.Sprintf("%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(buffer)
+}

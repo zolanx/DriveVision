@@ -1,0 +1,431 @@
+package plugins
+
+import (
+	"archive/zip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zolanx/drivevision/internal/cloudprovider"
+	"github.com/zolanx/drivevision/internal/config"
+	"github.com/zolanx/drivevision/internal/domain"
+	"github.com/zolanx/drivevision/internal/store"
+)
+
+const (
+	maxPackageBytes = 64 << 20
+	maxFileBytes    = 32 << 20
+	maxFiles        = 512
+)
+
+type Manager struct {
+	dataDir       string
+	pluginDir     string
+	store         *store.Store
+	runtime       *Runtime
+	service       *domain.Service
+	encryptionKey string
+	logger        *slog.Logger
+	providers     *cloudprovider.Registry
+}
+
+func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *domain.Service, logger *slog.Logger) *Manager {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	pluginDir := cfg.PluginDir
+	if pluginDir == "" {
+		pluginDir = filepath.Join(cfg.DataDir, "plugins")
+	}
+	return &Manager{
+		dataDir: cfg.DataDir, pluginDir: pluginDir, store: db, runtime: runtime, service: service,
+		encryptionKey: cfg.CredentialEncryptionKey, logger: logger,
+		providers: cloudprovider.NewRegistry(),
+	}
+}
+
+func (m *Manager) Install(ctx context.Context, reader io.ReaderAt, size int64, source string) (*store.PluginInstallation, error) {
+	if size <= 0 || size > maxPackageBytes {
+		return nil, fmt.Errorf("plugin package must be between 1 byte and %d bytes", maxPackageBytes)
+	}
+	archive, err := zip.NewReader(reader, size)
+	if err != nil {
+		return nil, fmt.Errorf("read plugin zip: %w", err)
+	}
+	if len(archive.File) == 0 || len(archive.File) > maxFiles {
+		return nil, fmt.Errorf("plugin package must contain 1..%d files", maxFiles)
+	}
+
+	manifestFile, err := findManifest(archive)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := readManifest(manifestFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := manifest.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid manifest: %w", err)
+	}
+
+	targetDir := filepath.Join(m.pluginDir, manifest.ID, manifest.Version)
+	parentDir := filepath.Dir(targetDir)
+	if err := os.MkdirAll(parentDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create plugin dir: %w", err)
+	}
+	tempDir, err := os.MkdirTemp(parentDir, ".install-*")
+	if err != nil {
+		return nil, fmt.Errorf("create temp plugin dir: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(tempDir) }
+
+	if err := extract(archive, tempDir); err != nil {
+		cleanup()
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(tempDir, filepath.FromSlash(manifest.Entry))); err != nil {
+		cleanup()
+		return nil, errors.New("manifest.entry does not exist in package")
+	}
+	if manifest.UI.Entry != "" {
+		if _, err := os.Stat(filepath.Join(tempDir, filepath.FromSlash(manifest.UI.Entry))); err != nil {
+			cleanup()
+			return nil, errors.New("manifest.ui.entry does not exist in package")
+		}
+	}
+
+	if err := os.RemoveAll(targetDir); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("replace plugin version: %w", err)
+	}
+	if err := os.Rename(tempDir, targetDir); err != nil {
+		cleanup()
+		return nil, fmt.Errorf("activate plugin package: %w", err)
+	}
+
+	enabled := manifest.Activation != "toggle"
+	manifestJSON, err := json.Marshal(manifest)
+	if err != nil {
+		return nil, err
+	}
+	row := &store.PluginInstallation{
+		PluginID:    manifest.ID,
+		Enabled:     enabled,
+		Config:      "{}",
+		Status:      "installed",
+		InstalledAt: time.Now().UTC(),
+		Version:     manifest.Version,
+		Manifest:    string(manifestJSON),
+		Source:      source,
+		PackagePath: &targetDir,
+	}
+	if err := m.store.SavePluginInstallation(ctx, row); err != nil {
+		return nil, fmt.Errorf("save plugin installation: %w", err)
+	}
+	_ = m.store.InsertPluginAudit(ctx, manifest.ID, "install", fmt.Sprintf("version=%s source=%s", manifest.Version, source))
+	return row, nil
+}
+
+func (m *Manager) List(ctx context.Context) ([]store.PluginInstallation, error) {
+	return m.store.ListPluginInstallations(ctx)
+}
+
+func (m *Manager) SetEnabled(ctx context.Context, pluginID string, enabled bool) error {
+	row, err := m.store.GetPluginInstallation(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	var manifest Manifest
+	if err := json.Unmarshal([]byte(row.Manifest), &manifest); err != nil {
+		return fmt.Errorf("parse stored manifest: %w", err)
+	}
+	if manifest.Activation != "toggle" {
+		return errors.New("plugin is always enabled")
+	}
+	if err := m.store.SetPluginEnabled(ctx, pluginID, enabled); err != nil {
+		return err
+	}
+	action := "disable"
+	if enabled {
+		action = "enable"
+	}
+	_ = m.store.InsertPluginAudit(ctx, pluginID, action, "")
+	return nil
+}
+
+func (m *Manager) Uninstall(ctx context.Context, pluginID string, purgeData bool) error {
+	row, err := m.store.GetPluginInstallation(ctx, pluginID)
+	if err != nil {
+		return err
+	}
+	if row.Source == "builtin" {
+		return errors.New("内置插件不能卸载，只能停用")
+	}
+	if row.RunningSince != nil {
+		return errors.New("plugin is running")
+	}
+	if row.PackagePath != nil && *row.PackagePath != "" {
+		_ = os.RemoveAll(*row.PackagePath)
+	}
+	if purgeData {
+		if err := m.store.ClearPluginData(ctx, pluginID); err != nil {
+			return err
+		}
+	}
+	if err := m.store.DeletePluginInstallation(ctx, pluginID); err != nil {
+		return err
+	}
+	_ = m.store.InsertPluginAudit(ctx, pluginID, "uninstall", fmt.Sprintf("purge=%t", purgeData))
+	return nil
+}
+
+func (m *Manager) Run(ctx context.Context, pluginID string) (string, error) {
+	row, err := m.store.GetPluginInstallation(ctx, pluginID)
+	if err != nil {
+		return "", err
+	}
+	if !row.Enabled {
+		return "", errors.New("plugin is disabled")
+	}
+	if row.PackagePath == nil {
+		if isBuiltinPlugin(pluginID) {
+			if _, err := m.invokeBuiltinPlatform(ctx, pluginID, "plugin.initialize", nil); err != nil {
+				_ = m.store.MarkPluginRun(ctx, pluginID, "failed", err.Error())
+				return "", err
+			}
+			if pluginID == doubanWishPluginID {
+				summary, err := m.runDoubanWish(ctx, "manual")
+				if err != nil {
+					_ = m.store.MarkPluginRun(ctx, pluginID, "failed", err.Error())
+					return "", err
+				}
+				encoded, _ := json.Marshal(summary)
+				result := fmt.Sprintf("豆瓣想看同步完成：新增 %d，已存在 %d，失败 %d，跳过 %d",
+					summary.Subscribed, summary.Existing, summary.Failed, summary.Skipped)
+				if summary.Status == "failed" {
+					_ = m.store.MarkPluginRun(ctx, pluginID, "failed", result)
+					return string(encoded), errors.New(result)
+				}
+				_ = m.store.MarkPluginRun(ctx, pluginID, "success", result)
+				return string(encoded), nil
+			}
+			_ = m.store.MarkPluginRun(ctx, pluginID, "success", "原生内置插件运行正常")
+			return "原生内置插件运行正常", nil
+		}
+		return "", errors.New("plugin package path is missing")
+	}
+	var manifest Manifest
+	if err := json.Unmarshal([]byte(row.Manifest), &manifest); err != nil {
+		return "", fmt.Errorf("parse stored manifest: %w", err)
+	}
+	entry := filepath.Join(*row.PackagePath, filepath.FromSlash(manifest.Entry))
+	result, err := m.runtime.Ping(ctx, pluginID, entry)
+	if err != nil {
+		_ = m.store.MarkPluginRun(ctx, pluginID, "failed", err.Error())
+		return "", err
+	}
+	_ = m.store.MarkPluginRun(ctx, pluginID, "success", result)
+	return result, nil
+}
+
+func (m *Manager) Get(ctx context.Context, pluginID string) (*store.PluginInstallation, error) {
+	return m.store.GetPluginInstallation(ctx, pluginID)
+}
+
+func (m *Manager) Invoke(ctx context.Context, pluginID, method string, params any) (json.RawMessage, error) {
+	row, err := m.store.GetPluginInstallation(ctx, pluginID)
+	if err != nil {
+		return nil, domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
+	}
+	if !row.Enabled {
+		return nil, domain.NewError("PLUGIN_DISABLED", "插件已禁用。")
+	}
+	encodedParams, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	if result, handled, builtinErr := m.invokeBuiltin(ctx, pluginID, method, encodedParams); handled {
+		return result, builtinErr
+	}
+	if row.PackagePath == nil {
+		return nil, domain.NewError("PLUGIN_NOT_INSTALLED", "插件包缺失。")
+	}
+	var manifest Manifest
+	if err := json.Unmarshal([]byte(row.Manifest), &manifest); err != nil {
+		return nil, err
+	}
+	entry := filepath.Join(*row.PackagePath, filepath.FromSlash(manifest.Entry))
+	host := &pluginHost{manager: m, manifest: manifest}
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return m.runtime.Invoke(callCtx, pluginID, entry, host, method, params)
+}
+
+func (m *Manager) PackageDir(row store.PluginInstallation) string {
+	if row.PackagePath == nil {
+		return ""
+	}
+	return *row.PackagePath
+}
+
+func (m *Manager) Manifest(row store.PluginInstallation) (Manifest, error) {
+	var manifest Manifest
+	err := json.Unmarshal([]byte(row.Manifest), &manifest)
+	return manifest, err
+}
+
+func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[string]any) (*store.PluginInstallation, error) {
+	row, err := m.store.GetPluginInstallation(ctx, pluginID)
+	if err != nil {
+		return nil, domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
+	}
+	manifest, err := m.Manifest(*row)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]any{}
+	if strings.TrimSpace(row.Config) != "" {
+		_ = json.Unmarshal([]byte(row.Config), &config)
+	}
+	secretFields := map[string]bool{}
+	for _, field := range manifest.ConfigFields {
+		if field.Secret {
+			secretFields[field.Key] = true
+		}
+	}
+	for key, value := range patch {
+		if secretFields[key] {
+			text, _ := value.(string)
+			encrypted, err := domain.EncryptSecret(text, m.encryptionKey)
+			if err != nil {
+				return nil, err
+			}
+			if err := m.store.PutPluginSecret(ctx, pluginID, key, encrypted); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		config[key] = value
+	}
+	body, err := json.Marshal(config)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.store.ReplacePluginConfig(ctx, pluginID, string(body)); err != nil {
+		return nil, err
+	}
+	_ = m.store.InsertPluginAudit(ctx, pluginID, "config", "updated")
+	return m.store.GetPluginInstallation(ctx, pluginID)
+}
+
+func (m *Manager) PurgeData(ctx context.Context, pluginID string) error {
+	if _, err := m.store.GetPluginInstallation(ctx, pluginID); err != nil {
+		return domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
+	}
+	if err := m.store.ClearPluginData(ctx, pluginID); err != nil {
+		return err
+	}
+	_ = m.store.InsertPluginAudit(ctx, pluginID, "purge", "")
+	return nil
+}
+
+func (m *Manager) ReadAsset(row store.PluginInstallation, relative string) ([]byte, error) {
+	if row.PackagePath == nil || !safeRelative(relative) {
+		return nil, errors.New("asset not found")
+	}
+	return os.ReadFile(filepath.Join(*row.PackagePath, filepath.FromSlash(relative)))
+}
+
+func (m *Manager) ConfigView(row store.PluginInstallation, manifest Manifest) map[string]any {
+	values := map[string]any{}
+	_ = json.Unmarshal([]byte(row.Config), &values)
+	secrets := map[string]bool{}
+	for _, field := range manifest.ConfigFields {
+		if !field.Secret {
+			if _, ok := values[field.Key]; !ok && field.DefaultValue != nil {
+				values[field.Key] = field.DefaultValue
+			}
+			continue
+		}
+		encrypted, err := m.store.GetPluginSecret(context.Background(), row.PluginID, field.Key)
+		secrets[field.Key] = err == nil && encrypted != ""
+	}
+	return map[string]any{"values": values, "secretConfigured": secrets}
+}
+
+func findManifest(archive *zip.Reader) (*zip.File, error) {
+	for _, file := range archive.File {
+		if file.Name == "manifest.json" {
+			return file, nil
+		}
+	}
+	return nil, errors.New("manifest.json not found at package root")
+}
+
+func readManifest(file *zip.File) (Manifest, error) {
+	if file.UncompressedSize64 > 1<<20 {
+		return Manifest{}, errors.New("manifest.json is too large")
+	}
+	reader, err := file.Open()
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer reader.Close()
+	var manifest Manifest
+	if err := json.NewDecoder(io.LimitReader(reader, 1<<20)).Decode(&manifest); err != nil {
+		return Manifest{}, fmt.Errorf("decode manifest.json: %w", err)
+	}
+	return manifest, nil
+}
+
+func extract(archive *zip.Reader, target string) error {
+	names := make([]string, 0, len(archive.File))
+	for _, file := range archive.File {
+		names = append(names, file.Name)
+	}
+	sort.Strings(names)
+
+	for _, file := range archive.File {
+		name := file.Name
+		if !safeRelative(name) || strings.HasSuffix(name, "/") {
+			continue
+		}
+		if file.UncompressedSize64 > maxFileBytes {
+			return fmt.Errorf("file %s exceeds %d bytes", name, maxFileBytes)
+		}
+		if file.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("file %s is a symlink", name)
+		}
+		path := filepath.Join(target, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		reader, err := file.Open()
+		if err != nil {
+			return err
+		}
+		writer, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+		if err != nil {
+			reader.Close()
+			return err
+		}
+		_, copyErr := io.Copy(writer, io.LimitReader(reader, maxFileBytes+1))
+		closeErr := writer.Close()
+		reader.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
+}

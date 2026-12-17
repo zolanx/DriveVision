@@ -1,0 +1,251 @@
+package domain
+
+import "time"
+
+type NamingPart struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+type ModelConfig struct {
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	BaseURL          string `json:"baseUrl"`
+	ModelID          string `json:"modelId"`
+	APIKey           string `json:"apiKey,omitempty"`
+	APIKeyConfigured bool   `json:"apiKeyConfigured"`
+	BuiltIn          bool   `json:"builtIn"`
+	Free             bool   `json:"free"`
+}
+
+type MetadataConfigField struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Type     string `json:"type"`
+	Secret   bool   `json:"secret"`
+	Required bool   `json:"required"`
+	Default  any    `json:"defaultValue,omitempty"`
+	Help     string `json:"help,omitempty"`
+}
+
+type MetadataProviderView struct {
+	ID               string                `json:"id"`
+	Name             string                `json:"name"`
+	Description      string                `json:"description"`
+	Version          string                `json:"version"`
+	Required         bool                  `json:"required"`
+	CanDisable       bool                  `json:"canDisable"`
+	Capabilities     map[string]bool       `json:"capabilities"`
+	Fields           []MetadataConfigField `json:"fields"`
+	Values           map[string]any        `json:"values"`
+	SecretConfigured map[string]bool       `json:"secretConfigured"`
+}
+
+type Settings struct {
+	AppBaseURL            string                 `json:"appBaseUrl"`
+	LibraryRoot           string                 `json:"libraryRoot"`
+	StrmEnabled           bool                   `json:"strmEnabled"`
+	StrmRoot              string                 `json:"strmRoot"`
+	StrmPlaybackMode      string                 `json:"strmPlaybackMode"`
+	TimeZoneName          string                 `json:"timeZone"`
+	CustomDirectoryRules  string                 `json:"customDirectoryRules"`
+	RestrictedRatingScope string                 `json:"restrictedRatingScope"`
+	InspectionTimes       []string               `json:"inspectionTimes"`
+	InspectionConcurrency int                    `json:"inspectionConcurrency"`
+	ModelConfigs          []ModelConfig          `json:"modelConfigs"`
+	ActiveModelID         string                 `json:"activeModelId"`
+	PanSouEnabled         bool                   `json:"panSouEnabled"`
+	PanSouBaseURL         string                 `json:"panSouBaseUrl"`
+	JyingEnabled          bool                   `json:"jyingEnabled"`
+	JyingAPIKey           string                 `json:"-"`
+	JyingAPIKeyConfigured bool                   `json:"jyingApiKeyConfigured"`
+	DefaultMetadataSource string                 `json:"defaultMetadataSource"`
+	SearchMetadataSources []string               `json:"searchMetadataSources"`
+	MetadataProviders     []MetadataProviderView `json:"metadataProviders"`
+	SubtitleLanguages     []string               `json:"subtitleLanguages"`
+	SourcePreferences     []string               `json:"sourcePreferences"`
+	MovieNamingParts      []NamingPart           `json:"movieNamingParts"`
+	NamingParts           []NamingPart           `json:"namingParts"`
+	EpisodePadding        int                    `json:"episodePadding"`
+	EpisodePaddingFields  []string               `json:"episodePaddingFields"`
+	RetryDelaysSeconds    []int                  `json:"retryDelaysSeconds"`
+	ProxyHTTP             string                 `json:"proxyHttp"`
+	ProxyHTTPS            string                 `json:"proxyHttps"`
+	ProxyNoProxy          string                 `json:"proxyNoProxy"`
+
+	MetadataProviderIDs     []string                     `json:"-"`
+	MetadataProviderConfigs map[string]map[string]any    `json:"-"`
+	MetadataProviderSecrets map[string]map[string]string `json:"-"`
+}
+
+type MetadataSummary struct {
+	Source        string  `json:"source"`
+	ExternalID    string  `json:"externalId"`
+	MediaType     string  `json:"mediaType"`
+	Title         string  `json:"title"`
+	OriginalTitle string  `json:"originalTitle"`
+	Year          *int    `json:"year"`
+	Overview      string  `json:"overview"`
+	PosterPath    *string `json:"posterPath"`
+	BackdropPath  *string `json:"backdropPath"`
+	GenreIDs      []int   `json:"genreIds"`
+	Popularity    float64 `json:"popularity"`
+	VoteAverage   float64 `json:"voteAverage"`
+}
+
+type MetadataSeason struct {
+	SeasonNumber int     `json:"seasonNumber"`
+	Title        string  `json:"title"`
+	Overview     string  `json:"overview"`
+	AirDate      *string `json:"airDate"`
+	EpisodeCount int     `json:"episodeCount"`
+	PosterPath   *string `json:"posterPath"`
+}
+
+type MetadataEpisode struct {
+	SeasonNumber  int     `json:"seasonNumber"`
+	EpisodeNumber int     `json:"episodeNumber"`
+	Title         string  `json:"title"`
+	Overview      string  `json:"overview"`
+	AirDate       *string `json:"airDate"`
+	Runtime       *int    `json:"runtime"`
+	StillPath     *string `json:"stillPath"`
+}
+
+type Genre struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
+type Certification struct {
+	Country     string  `json:"country"`
+	Rating      string  `json:"rating"`
+	Language    *string `json:"language"`
+	ReleaseType *int    `json:"releaseType"`
+	Source      string  `json:"source"`
+}
+
+type EpisodeAir struct {
+	SeasonNumber  int     `json:"seasonNumber"`
+	EpisodeNumber int     `json:"episodeNumber"`
+	Title         string  `json:"title"`
+	AirDate       *string `json:"airDate"`
+}
+
+type CreditPerson struct {
+	ID         *string `json:"id"`
+	Name       string  `json:"name"`
+	Role       *string `json:"role"`
+	AvatarPath *string `json:"avatarPath"`
+}
+
+type Credits struct {
+	Directors []CreditPerson `json:"directors"`
+	Writers   []CreditPerson `json:"writers"`
+	Cast      []CreditPerson `json:"cast"`
+}
+
+type MetadataDetail struct {
+	MetadataSummary
+	Genres           []Genre          `json:"genres"`
+	Status           string           `json:"status"`
+	ReleaseDate      *string          `json:"releaseDate"`
+	Runtime          *int             `json:"runtime"`
+	NumberOfSeasons  int              `json:"numberOfSeasons"`
+	Seasons          []MetadataSeason `json:"seasons"`
+	OriginalLanguage *string          `json:"originalLanguage"`
+	Countries        []string         `json:"countries"`
+	Certifications   []Certification  `json:"certifications"`
+	Restricted       bool             `json:"restricted"`
+	NextEpisodeToAir *EpisodeAir      `json:"nextEpisodeToAir"`
+	LastEpisodeToAir *EpisodeAir      `json:"lastEpisodeToAir"`
+	RatingCount      int              `json:"ratingCount"`
+	Credits          *Credits         `json:"credits,omitempty"`
+}
+
+type DiscoverGroup struct {
+	Key   string            `json:"key"`
+	Title string            `json:"title"`
+	Items []MetadataSummary `json:"items"`
+}
+
+type CloudAccountView struct {
+	ID            int64  `json:"id"`
+	CloudClientID string `json:"cloudClientId"`
+	DisplayName   string `json:"displayName"`
+	Status        string `json:"status"`
+	QuotaTotal    *int64 `json:"quotaTotal"`
+	QuotaUsed     *int64 `json:"quotaUsed"`
+	CreatedAt     string `json:"createdAt"`
+}
+
+type CloudClientView struct {
+	ID              string          `json:"id"`
+	Name            string          `json:"name"`
+	Description     string          `json:"description"`
+	Available       bool            `json:"available"`
+	Enabled         bool            `json:"enabled"`
+	LoginMethods    []string        `json:"loginMethods"`
+	CredentialTypes []string        `json:"credentialTypes"`
+	Capabilities    map[string]bool `json:"capabilities"`
+	Accent          string          `json:"accent"`
+	Mark            string          `json:"mark"`
+	ShareHosts      []string        `json:"shareHosts"`
+}
+
+type SubscriptionSeasonSummary struct {
+	SeasonNumber         int     `json:"seasonNumber"`
+	SubscriptionStatus   *string `json:"subscriptionStatus"`
+	CompletionMode       *string `json:"completionMode"`
+	TargetAccountID      *int64  `json:"targetAccountId"`
+	TargetAccountName    *string `json:"targetAccountName"`
+	SubscriberSource     *string `json:"subscriberSource"`
+	SubscriberName       *string `json:"subscriberName"`
+	TotalEpisodes        int     `json:"totalEpisodes"`
+	AiredEpisodes        int     `json:"airedEpisodes"`
+	CoveredEpisodes      int     `json:"coveredEpisodes"`
+	CoveredAiredEpisodes int     `json:"coveredAiredEpisodes"`
+	IgnoredEpisodes      int     `json:"ignoredEpisodes"`
+	IgnoredAiredEpisodes int     `json:"ignoredAiredEpisodes"`
+}
+
+type AccountDistribution struct {
+	AccountID   int64  `json:"accountId"`
+	AccountName string `json:"accountName"`
+	Episodes    int    `json:"episodes"`
+}
+
+type CatalogEntry struct {
+	MediaItemID         *int64                      `json:"mediaItemId"`
+	MetadataSource      string                      `json:"metadataSource"`
+	ExternalID          string                      `json:"externalId"`
+	MediaType           string                      `json:"mediaType"`
+	Title               string                      `json:"title"`
+	Year                *int                        `json:"year"`
+	PosterPath          *string                     `json:"posterPath"`
+	BackdropPath        *string                     `json:"backdropPath"`
+	Overview            string                      `json:"overview"`
+	DirectoryPath       string                      `json:"directoryPath"`
+	DirectoryName       string                      `json:"directoryName"`
+	Status              string                      `json:"status"`
+	MetadataStatus      string                      `json:"metadataStatus"`
+	ReleaseDate         *string                     `json:"releaseDate"`
+	Seasons             []SubscriptionSeasonSummary `json:"seasons"`
+	AccountDistribution []AccountDistribution       `json:"accountDistribution"`
+	SubscriptionStatus  *string                     `json:"subscriptionStatus"`
+	InLibrary           bool                        `json:"inLibrary"`
+}
+
+type EpisodeState struct {
+	MetadataSource string  `json:"metadataSource"`
+	ExternalID     string  `json:"externalId"`
+	SeasonNumber   int     `json:"seasonNumber"`
+	EpisodeNumber  int     `json:"episodeNumber"`
+	Title          string  `json:"title"`
+	AirDate        *string `json:"airDate"`
+	Runtime        *int    `json:"runtime"`
+	State          string  `json:"state"`
+	AccountName    *string `json:"accountName"`
+}
+
+func NowUTC() time.Time { return time.Now().UTC() }

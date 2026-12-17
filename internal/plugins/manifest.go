@@ -1,0 +1,126 @@
+package plugins
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"path"
+	"regexp"
+	"strings"
+)
+
+var (
+	pluginIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	versionPattern   = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
+	capabilitySet    = map[string]bool{"cloud-client": true, "metadata-provider": true, "notification-channel": true, "task": true, "service": true}
+	activationValues = map[string]bool{"required": true, "always-on": true, "toggle": true}
+)
+
+type Permissions struct {
+	Network             []string `json:"network"`
+	Storage             bool     `json:"storage"`
+	Secrets             bool     `json:"secrets"`
+	HTTP                bool     `json:"http"`
+	Scheduler           bool     `json:"scheduler"`
+	Notifications       []string `json:"notifications"`
+	MetadataSources     []string `json:"metadataSources"`
+	Subscriptions       bool     `json:"subscriptions"`
+	CloudClient         bool     `json:"cloudClient"`
+	MetadataProvider    bool     `json:"metadataProvider"`
+	NotificationChannel bool     `json:"notificationChannel"`
+	Services            bool     `json:"services"`
+	DataActions         bool     `json:"dataActions"`
+}
+
+type ConfigField struct {
+	Key          string `json:"key"`
+	Label        string `json:"label"`
+	Type         string `json:"type"`
+	Secret       bool   `json:"secret"`
+	Required     bool   `json:"required"`
+	DefaultValue any    `json:"defaultValue"`
+	Help         string `json:"help"`
+}
+
+type UIPage struct {
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	Icon  string `json:"icon"`
+}
+
+type UIConfig struct {
+	Entry string   `json:"entry"`
+	Pages []UIPage `json:"pages"`
+}
+
+type Manifest struct {
+	SchemaVersion     int           `json:"schemaVersion"`
+	ID                string        `json:"id"`
+	Name              string        `json:"name"`
+	Description       string        `json:"description"`
+	Version           string        `json:"version"`
+	Author            string        `json:"author"`
+	Icon              string        `json:"icon"`
+	APIVersion        string        `json:"apiVersion"`
+	Runtime           string        `json:"runtime"`
+	Activation        string        `json:"activation"`
+	Entry             string        `json:"entry"`
+	Capabilities      []string      `json:"capabilities"`
+	Permissions       Permissions   `json:"permissions"`
+	ConfigFields      []ConfigField `json:"configFields"`
+	UI                UIConfig      `json:"ui"`
+	DataRetentionDays int           `json:"dataRetentionDays"`
+}
+
+func (m Manifest) Validate() error {
+	if m.SchemaVersion != 1 {
+		return fmt.Errorf("manifest.schemaVersion must be 1")
+	}
+	if !pluginIDPattern.MatchString(m.ID) {
+		return errors.New("manifest.id must match ^[a-z0-9][a-z0-9-]{0,63}$")
+	}
+	if strings.TrimSpace(m.Name) == "" {
+		return errors.New("manifest.name is required")
+	}
+	if !versionPattern.MatchString(m.Version) {
+		return errors.New("manifest.version must be a semantic version")
+	}
+	if m.APIVersion != "1.0" {
+		return errors.New("manifest.apiVersion must be 1.0")
+	}
+	if m.Runtime != "wasm" {
+		return errors.New("manifest.runtime must be wasm")
+	}
+	if !activationValues[m.Activation] {
+		return errors.New("manifest.activation must be required, always-on or toggle")
+	}
+	if !safeRelative(m.Entry) || !strings.HasSuffix(m.Entry, ".wasm") {
+		return errors.New("manifest.entry must be a relative .wasm path")
+	}
+	if m.UI.Entry != "" && (!safeRelative(m.UI.Entry) || !strings.HasSuffix(m.UI.Entry, ".html")) {
+		return errors.New("manifest.ui.entry must be a relative .html path")
+	}
+	for _, capability := range m.Capabilities {
+		if !capabilitySet[capability] {
+			return fmt.Errorf("unknown capability %q", capability)
+		}
+	}
+	for _, endpoint := range m.Permissions.Network {
+		parsed, err := url.Parse(endpoint)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			return fmt.Errorf("network permission must be an https URL: %q", endpoint)
+		}
+	}
+	if m.DataRetentionDays < 0 {
+		return errors.New("manifest.dataRetentionDays must not be negative")
+	}
+	return nil
+}
+
+func safeRelative(value string) bool {
+	if value == "" || strings.HasPrefix(value, "/") || strings.Contains(value, "\\") {
+		return false
+	}
+	clean := path.Clean(value)
+	return clean == value && clean != "." && !strings.HasPrefix(clean, "../")
+}

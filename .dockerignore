@@ -18,3 +18,7 @@ docs
 .claude
 .idea
 plugins/third-party
+data
+bin
+web/node_modules
+*.exe

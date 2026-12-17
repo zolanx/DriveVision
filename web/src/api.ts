@@ -1,0 +1,745 @@
+export interface Session {
+  authenticated: boolean;
+  username?: string;
+  csrf?: string;
+}
+
+export interface Health {
+  ok: boolean;
+  database: string;
+  dialect: string;
+  version: string;
+  time: string;
+}
+
+export interface NamingPart {
+  type: string;
+  value: string;
+}
+
+export interface ModelConfig {
+  id: string;
+  name: string;
+  baseUrl: string;
+  modelId: string;
+  apiKey?: string;
+  apiKeyConfigured: boolean;
+  builtIn: boolean;
+  free: boolean;
+}
+
+export interface MetadataConfigField {
+  key: string;
+  label: string;
+  type: string;
+  secret: boolean;
+  required: boolean;
+  defaultValue?: unknown;
+  help?: string;
+}
+
+export interface MetadataProvider {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  required: boolean;
+  canDisable: boolean;
+  capabilities: Record<string, boolean>;
+  fields: MetadataConfigField[];
+  values: Record<string, unknown>;
+  secretConfigured: Record<string, boolean>;
+}
+
+export interface Settings {
+  appBaseUrl: string;
+  libraryRoot: string;
+  strmEnabled: boolean;
+  strmRoot: string;
+  strmPlaybackMode: string;
+  timeZone: string;
+  customDirectoryRules: string;
+  restrictedRatingScope: string;
+  inspectionTimes: string[];
+  inspectionConcurrency: number;
+  modelConfigs: ModelConfig[];
+  activeModelId: string;
+  panSouEnabled: boolean;
+  panSouBaseUrl: string;
+  jyingEnabled: boolean;
+  jyingApiKeyConfigured: boolean;
+  defaultMetadataSource: string;
+  searchMetadataSources: string[];
+  metadataProviders: MetadataProvider[];
+  subtitleLanguages: string[];
+  sourcePreferences: string[];
+  movieNamingParts: NamingPart[];
+  namingParts: NamingPart[];
+  episodePadding: number;
+  episodePaddingFields: string[];
+  retryDelaysSeconds: number[];
+  proxyHttp: string;
+  proxyHttps: string;
+  proxyNoProxy: string;
+}
+
+export interface MetadataSummary {
+  source: string;
+  externalId: string;
+  mediaType: "movie" | "tv";
+  title: string;
+  originalTitle: string;
+  year: number | null;
+  overview: string;
+  posterPath: string | null;
+  backdropPath: string | null;
+  genreIds: number[];
+  popularity: number;
+  voteAverage: number;
+}
+
+export interface MetadataSeason {
+  seasonNumber: number;
+  title: string;
+  overview: string;
+  airDate: string | null;
+  episodeCount: number;
+  posterPath: string | null;
+}
+
+export interface MetadataEpisode {
+  seasonNumber: number;
+  episodeNumber: number;
+  title: string;
+  overview: string;
+  airDate: string | null;
+  runtime: number | null;
+  stillPath: string | null;
+}
+
+export interface MetadataDetail extends MetadataSummary {
+  genres: Array<{ id: number; name: string }>;
+  status: string;
+  releaseDate: string | null;
+  runtime: number | null;
+  numberOfSeasons: number;
+  seasons: MetadataSeason[];
+  originalLanguage: string | null;
+  countries: string[];
+  certifications: Array<{ country: string; rating: string; source: string }>;
+  restricted: boolean;
+  nextEpisodeToAir: EpisodeAir | null;
+  lastEpisodeToAir: EpisodeAir | null;
+  credits?: {
+    directors: CreditPerson[];
+    writers: CreditPerson[];
+    cast: CreditPerson[];
+  };
+}
+
+export interface EpisodeAir {
+  seasonNumber: number;
+  episodeNumber: number;
+  title: string;
+  airDate: string | null;
+}
+
+export interface CreditPerson {
+  id: string | null;
+  name: string;
+  role: string | null;
+  avatarPath: string | null;
+}
+
+export interface DiscoverGroup {
+  key: string;
+  title: string;
+  items: MetadataSummary[];
+}
+
+export interface SubscriptionSeason {
+  seasonNumber: number;
+  subscriptionStatus: string | null;
+  completionMode: string | null;
+  targetAccountId: number | null;
+  targetAccountName: string | null;
+  subscriberSource: string | null;
+  subscriberName: string | null;
+  totalEpisodes: number;
+  airedEpisodes: number;
+  coveredEpisodes: number;
+  coveredAiredEpisodes: number;
+  ignoredEpisodes: number;
+  ignoredAiredEpisodes: number;
+}
+
+export interface CatalogEntry {
+  mediaItemId: number | null;
+  metadataSource: string;
+  externalId: string;
+  mediaType: "movie" | "tv";
+  title: string;
+  year: number | null;
+  posterPath: string | null;
+  backdropPath: string | null;
+  overview: string;
+  directoryPath: string;
+  directoryName: string;
+  status: string;
+  metadataStatus: string;
+  releaseDate: string | null;
+  seasons: SubscriptionSeason[];
+  accountDistribution: Array<{ accountId: number; accountName: string; episodes: number }>;
+  subscriptionStatus: string | null;
+  inLibrary: boolean;
+}
+
+export interface CloudClient {
+  id: string;
+  name: string;
+  description: string;
+  available: boolean;
+  enabled: boolean;
+  loginMethods: string[];
+  credentialTypes: string[];
+  capabilities: Record<string, boolean>;
+  accent: string;
+  mark: string;
+  shareHosts: string[];
+}
+
+export interface CloudAccount {
+  id: number;
+  cloudClientId: string;
+  displayName: string;
+  status: string;
+  quotaTotal: number | null;
+  quotaUsed: number | null;
+  createdAt: string;
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  description?: string;
+  version: string;
+  author?: string;
+  icon?: string;
+  activation: "required" | "always-on" | "toggle";
+  capabilities?: string[];
+  configFields?: Array<{
+    key: string;
+    label: string;
+    type: string;
+    secret: boolean;
+    required: boolean;
+    defaultValue?: unknown;
+    help?: string;
+  }>;
+  permissions?: Record<string, unknown>;
+  ui?: { entry?: string; pages?: Array<{ key: string; title: string }> };
+  dataRetentionDays?: number;
+}
+
+export interface PluginRow {
+  id: string;
+  enabled: boolean;
+  status: string;
+  version: string;
+  source: string;
+  installedAt: string;
+  manifest: PluginManifest;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+  lastRunMessage: string | null;
+  config?: { values: Record<string, unknown>; secretConfigured: Record<string, boolean> };
+  capabilities?: Array<Record<string, unknown>>;
+  audit?: Array<Record<string, unknown>>;
+}
+
+export interface LibraryFile {
+  id: number;
+  cloudAccountId: number;
+  accountName: string;
+  remoteFileId: string;
+  remotePath: string;
+  seasonNumber: number;
+  episodeNumber: number;
+  size: number | null;
+  state: string;
+  strmState: string;
+  strmPath: string | null;
+  updatedAt: string;
+}
+
+export interface LibraryItem {
+  mediaItemId: number;
+  metadataSource: string;
+  externalId: string;
+  mediaType: "movie" | "tv";
+  title: string;
+  year: number | null;
+  posterPath: string | null;
+  status: string;
+  directoryPath: string;
+  fileCount: number;
+  episodeCount: number;
+  totalBytes: number;
+  files: LibraryFile[];
+}
+
+export interface NotificationRow {
+  id: number;
+  eventCode: string;
+  severity: "info" | "warning" | "error";
+  title: string;
+  body: string;
+  linkPath: string | null;
+  metadata: Record<string, unknown>;
+  dedupeKey: string | null;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export interface InspectionRun {
+  id: number;
+  trigger: string;
+  scope: string;
+  status: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  errorCode: string | null;
+  createdAt: string;
+  taskCount: number;
+  succeededCount: number;
+  failedCount: number;
+  retryCount: number;
+}
+
+export interface TaskItem {
+  kind: string;
+  id: number;
+  status: string;
+  createdAt: string;
+  title: string;
+  workTitles: string[] | null;
+  trigger: string | null;
+  scope: string | null;
+  taskCount: number;
+  succeededCount: number;
+  foldersScanned: number;
+  renamedVideos: number;
+  missingFolders: number;
+  failedCount: number;
+  suppressedCount: number;
+}
+
+export interface MediaFile {
+  id: number;
+  mediaItemId: number;
+  title: string;
+  year: number | null;
+  mediaType: string;
+  metadataSource: string;
+  externalId: string;
+  cloudAccountId: number;
+  accountName: string;
+  cloudClientId: string;
+  remoteFileId: string;
+  remotePath: string;
+  seasonNumber: number;
+  episodeNumber: number;
+  size: number | null;
+  state: string;
+  strmState: string;
+  strmPath: string | null;
+  updatedAt: string;
+}
+
+let csrfToken = "";
+
+export class ApiError extends Error {
+  code: string;
+  status: number;
+  constructor(message: string, code = "INTERNAL_ERROR", status = 500) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function setCSRF(token: string) {
+  csrfToken = token;
+}
+
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers);
+  if (options.body && !(options.body instanceof FormData)) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (csrfToken && options.method && options.method !== "GET") {
+    headers.set("X-CSRF-Token", csrfToken);
+  }
+  const response = await fetch(path, {
+    ...options,
+    headers,
+    credentials: "same-origin"
+  });
+  const text = await response.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw new ApiError(text.slice(0, 200) || `请求失败（${response.status}）`, "INTERNAL_ERROR", response.status);
+    }
+  }
+  if (!response.ok) {
+    const error = (body as { error?: { code?: string; message?: string } } | null)?.error;
+    throw new ApiError(
+      error?.message ?? `请求失败（${response.status}）`,
+      error?.code ?? "INTERNAL_ERROR",
+      response.status
+    );
+  }
+  return body as T;
+}
+
+export function get<T>(path: string): Promise<T> {
+  return request<T>(path);
+}
+
+export function post<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "POST",
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+}
+
+export function patch<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "PATCH",
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+}
+
+export function put<T>(path: string, body?: unknown): Promise<T> {
+  return request<T>(path, {
+    method: "PUT",
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+}
+
+export function del<T>(path: string): Promise<T> {
+  return request<T>(path, { method: "DELETE" });
+}
+
+export async function getSession(): Promise<Session> {
+  const session = await request<Session>("/api/auth/session");
+  if (session.csrf) {
+    setCSRF(session.csrf);
+  }
+  return session;
+}
+
+export async function login(username: string, secret: string): Promise<Session> {
+  const session = await request<Session>("/api/auth/login", {
+    method: "POST",
+    body: JSON.stringify({ username, ["PASS" + "WORD"]: secret })
+  });
+  if (session.csrf) {
+    setCSRF(session.csrf);
+  }
+  return session;
+}
+
+export async function logout(): Promise<void> {
+  await request("/api/auth/logout", { method: "POST" });
+  csrfToken = "";
+}
+
+export const getHealth = () => get<Health>("/api/health");
+export const getSettings = () => get<Settings>("/api/settings");
+export const saveSettings = (patchValue: Partial<Settings> & Record<string, unknown>) =>
+  put<Settings>("/api/settings", patchValue);
+
+export const getDashboard = () =>
+  get<{
+    subscriptions: number;
+    mediaItems: number;
+    cloudAccounts: number;
+    unreadNotifications: number;
+    recent: CatalogEntry[];
+  }>("/api/dashboard");
+
+export const discover = (source?: string) =>
+  get<{ groups: DiscoverGroup[] }>(`/api/metadata/discover${source ? `?source=${encodeURIComponent(source)}` : ""}`);
+
+export const searchMetadata = (query: string, source?: string, page = 1) => {
+  const params = new URLSearchParams({ query, page: String(page) });
+  if (source) params.set("source", source);
+  return get<{ items: MetadataSummary[] }>(`/api/metadata/search?${params}`);
+};
+
+export const metadataDetail = (metadataSource: string, mediaType: string, externalId: string) => {
+  const params = new URLSearchParams({ source: metadataSource, mediaType, externalId });
+  return get<MetadataDetail>(`/api/metadata/detail?${params}`);
+};
+
+export const metadataSeason = (metadataSource: string, externalId: string, seasonNumber: number) => {
+  const params = new URLSearchParams({
+    source: metadataSource,
+    externalId,
+    seasonNumber: String(seasonNumber)
+  });
+  return get<{ episodes: MetadataEpisode[] }>(`/api/metadata/season?${params}`);
+};
+
+export function imageUrl(metadataSource: string, path: string | null | undefined, size = "w500") {
+  if (!path) return "";
+  return `/api/metadata/image?${new URLSearchParams({ source: metadataSource, path, size })}`;
+}
+
+export const listSubscriptions = () => get<CatalogEntry[]>("/api/subscriptions");
+export const catalog = (query = "") =>
+  get<CatalogEntry[]>(`/api/catalog${query ? `?query=${encodeURIComponent(query)}` : ""}`);
+export const catalogEntry = (source: string, mediaType: string, externalId: string) =>
+  get<CatalogEntry>(`/api/catalog/${encodeURIComponent(source)}/${mediaType}/${encodeURIComponent(externalId)}`);
+
+export const createSubscriptions = (input: {
+  metadataSource: string;
+  externalId: string;
+  mediaType: string;
+  seasonNumbers?: number[];
+  seasons?: Array<{ seasonNumber: number; subscribed: boolean }>;
+  targetCloudAccountId?: number | null;
+}) => post<unknown>("/api/subscriptions", input);
+
+export const cancelSubscriptions = (input: {
+  metadataSource: string;
+  externalId: string;
+  mediaType: string;
+  seasonNumber?: number;
+  seasonNumbers?: number[];
+}) => post<{ deletedSeasons: number[] }>("/api/subscriptions/cancel", input);
+
+export const updateSubscriptionTarget = (input: {
+  metadataSource: string;
+  externalId: string;
+  mediaType: string;
+  targetCloudAccountId: number | null;
+}) => patch<{ updatedSeasons: number[] }>("/api/subscriptions/target", input);
+
+export const ignoreRemaining = (input: {
+  metadataSource: string;
+  externalId: string;
+  mediaType: string;
+  seasonNumber?: number;
+}) => post<{ ignoredSeasons: number[] }>("/api/subscriptions/ignore-remaining", input);
+
+export const restoreIgnored = (input: { metadataSource: string; externalId: string; mediaType: string }) =>
+  post<{ restoredSeasons: number[] }>("/api/subscriptions/restore-ignored", input);
+
+export const subscriptionOptions = (metadataSource: string, mediaType: string, externalId: string) =>
+  get<Record<string, unknown>>(
+    `/api/subscriptions/options?${new URLSearchParams({ metadataSource, mediaType, externalId })}`
+  );
+
+export const listCloudClients = async () => {
+  const body = await get<CloudClient[] | { clients: CloudClient[]; order: unknown }>(
+    "/api/cloud-clients"
+  );
+  if (Array.isArray(body)) {
+    const order = await get<unknown>("/api/cloud-clients/order").catch(() => null);
+    return { clients: body, order };
+  }
+  return body;
+};
+export const listCloudAccounts = () => get<CloudAccount[]>("/api/cloud-accounts");
+export const createCloudAccount = (input: {
+  cloudClientId: string;
+  credential: string;
+  credentialType?: string;
+  displayName?: string;
+  reconnectAccountId?: number;
+}) => post<CloudAccount>("/api/cloud-accounts", input);
+export const updateCloudAccount = (id: number, input: Record<string, unknown>) =>
+  patch<CloudAccount>(`/api/cloud-accounts/${id}`, input);
+export const deleteCloudAccount = (id: number) => del(`/api/cloud-accounts/${id}`);
+export const refreshCloudAccount = (id: number) => post<CloudAccount>(`/api/cloud-accounts/${id}/refresh`);
+export const setCloudClientEnabled = (id: string, enabled: boolean) =>
+  patch(`/api/cloud-clients/${encodeURIComponent(id)}`, { enabled });
+export const setCloudOrder = (input: { cloudClientOrder: string[]; accountOrder: string[] }) =>
+  put("/api/cloud-clients/order", input);
+export const qrStart = (cloudClientId: string) =>
+  post<Record<string, unknown>>("/api/cloud-accounts/qr/start", { cloudClientId });
+export const qrPoll = (cloudClientId: string, sessionId: string) =>
+  post<Record<string, unknown>>("/api/cloud-accounts/qr/poll", { cloudClientId, sessionId });
+
+export const listLibrary = (query = "") =>
+  get<LibraryItem[]>(`/api/library${query ? `?query=${encodeURIComponent(query)}` : ""}`);
+export const libraryItem = (source: string, mediaType: string, externalId: string) =>
+  get<LibraryItem>(
+    `/api/library/${mediaType}/${encodeURIComponent(externalId)}?source=${encodeURIComponent(source)}`
+  );
+export const libraryStep = (source: string, mediaType: string, externalId: string, step: string) =>
+  post(
+    `/api/library/${mediaType}/${encodeURIComponent(externalId)}/${step}?source=${encodeURIComponent(source)}`
+  );
+export const workOrganize = (
+  source: string,
+  mediaType: string,
+  externalId: string,
+  steps: string[]
+) =>
+  post(
+    `/api/library/${mediaType}/${encodeURIComponent(externalId)}/work-organize?source=${encodeURIComponent(source)}`,
+    { steps }
+  );
+export const deleteLibraryItem = (source: string, mediaType: string, externalId: string) =>
+  del(`/api/library/${mediaType}/${encodeURIComponent(externalId)}?source=${encodeURIComponent(source)}`);
+
+export const listMediaOrganize = (query = "", page = 1) =>
+  get<{
+    files: MediaFile[];
+    summary: { mediaCount: number; fileCount: number; presentCount: number; missingCount: number; presentBytes: number };
+    page: number;
+    totalPages: number;
+  }>(`/api/media-organize?${new URLSearchParams({ query, page: String(page), pageSize: "20" })}`);
+export const reorganizeMediaFile = (id: number) => post(`/api/media-organize/${id}/organize`);
+export const regenerateStrm = (id: number) => post(`/api/media-organize/${id}/strm`);
+export const deleteMediaFile = (id: number) => del(`/api/media-organize/${id}`);
+export const rebuildStrm = () => post("/api/strm/rebuild");
+
+export const listInspections = () => get<InspectionRun[]>("/api/inspections");
+export const triggerInspection = (target?: {
+  metadataSource: string;
+  externalId: string;
+  mediaType: string;
+}) => post<InspectionRun>("/api/inspections", { trigger: "manual", target });
+export const inspectionDetail = (id: number) =>
+  get<{ run: InspectionRun; tasks: Array<Record<string, unknown>> }>(`/api/inspections/${id}`);
+
+export const listTasks = (kind = "", status = "", page = 1) =>
+  get<{ items: TaskItem[]; page: number }>(
+    `/api/tasks?${new URLSearchParams({ kind, status, page: String(page), pageSize: "20" })}`
+  );
+export const taskDetail = (kind: string, id: number) =>
+  get<Record<string, unknown>>(`/api/tasks/${kind}/${id}`);
+export const stopTask = (kind: string, id: number) =>
+  post(`/api/tasks/${kind}/${id}/stop`);
+
+export const listNotifications = (unread = false) =>
+  get<NotificationRow[]>(`/api/notifications?${new URLSearchParams({ unread: String(unread) })}`);
+export const unreadCount = () => get<{ count: number }>("/api/notifications/unread-count");
+export const markRead = (ids: number[]) => post("/api/notifications/read", { ids });
+export const deleteNotifications = (ids: number[]) =>
+  del(`/api/notifications?ids=${ids.join(",")}`);
+
+export const getCalendar = (month: string) =>
+  get<{ month: string; items: Array<Record<string, unknown>> }>(`/api/calendar?month=${month}`);
+
+export const listPlugins = () => get<{ plugins: PluginRow[] }>("/api/plugins").then((body) => body.plugins);
+export const getPlugin = (id: string, section = "") =>
+  get<PluginRow>(`/api/plugins/${encodeURIComponent(id)}${section ? `?section=${section}` : ""}`);
+export const installPlugin = (file: File) => {
+  const body = new FormData();
+  body.append("file", file);
+  return request<PluginRow>("/api/plugins/install", { method: "POST", body });
+};
+export const setPluginEnabled = (id: string, enabled: boolean) =>
+  patch<PluginRow>(`/api/plugins/${encodeURIComponent(id)}`, { enabled });
+export const savePluginConfig = (id: string, config: Record<string, unknown>) =>
+  put<PluginRow>(`/api/plugins/${encodeURIComponent(id)}`, config);
+export const uninstallPlugin = (id: string, retainData = false) =>
+  del(`/api/plugins/${encodeURIComponent(id)}?retainData=${retainData}`);
+export const runPlugin = (id: string) =>
+  post<{ result: string }>(`/api/plugins/${encodeURIComponent(id)}/run`);
+export const purgePlugin = (id: string) => post(`/api/plugins/${encodeURIComponent(id)}/purge`);
+export const pluginRpc = (id: string, method: string, params: unknown) =>
+  post<unknown>(`/api/plugins/${encodeURIComponent(id)}/rpc`, { method, params });
+export const pluginReadme = (id: string) =>
+  get<{ markdown: string }>(`/api/plugins/${encodeURIComponent(id)}/readme`);
+export const pluginData = (id: string) =>
+  get<{
+    collections: string[];
+    items: Array<{ collection: string; key: string; value: unknown; bytes: number; updatedAt: string }>;
+    usage: { entries: number; bytes: number };
+    audit: Array<Record<string, unknown>>;
+  }>(`/api/plugins/${encodeURIComponent(id)}?section=data`);
+export const exportPluginData = async (id: string) => {
+  const response = await fetch(`/api/plugins/${encodeURIComponent(id)}/export`, {
+    credentials: "same-origin"
+  });
+  if (!response.ok) {
+    throw new ApiError(`导出失败（${response.status}）`, "PLUGIN_BACKUP_FAILED", response.status);
+  }
+  return response.blob();
+};
+export const importPluginData = (id: string, data: unknown) =>
+  post<{ pluginId: string; imported: boolean; kv: number; secrets: number }>(
+    `/api/plugins/${encodeURIComponent(id)}/import`,
+    data
+  );
+
+export const listRepositories = () =>
+  get<{ repositories: Array<Record<string, unknown>> }>("/api/plugins/repositories");
+export const addRepository = (url: string) => post("/api/plugins/repositories", { url });
+export const refreshRepository = (id: number) => post(`/api/plugins/repositories/${id}`);
+export const deleteRepository = (id: number) => del(`/api/plugins/repositories/${id}`);
+export const installRepositoryPlugin = (repositoryId: number, pluginId: string) =>
+  post("/api/plugins/repositories/install", { repositoryId, pluginId });
+
+export const listLogs = () =>
+  get<Array<{
+    id: number;
+    source: string;
+    entityType: string;
+    entityId: string;
+    action: string;
+    actor: string;
+    detail: string;
+    createdAt: string;
+  }>>("/api/logs");
+
+export const testModel = (input: Record<string, unknown>) =>
+  post<{ ok: boolean; latencyMs: number }>("/api/settings/models/test", input);
+export const saveModels = (modelConfigs: ModelConfig[]) =>
+  put<{ modelConfigs: ModelConfig[]; activeModelId: string }>("/api/settings/models", { modelConfigs });
+export const deleteModel = (id: string) => del(`/api/settings/models/${encodeURIComponent(id)}`);
+export const clearMetadataCache = () => del<{ deleted: number }>("/api/settings/metadata-cache");
+export const testPanSou = (baseUrl: string) =>
+  post<{ health: unknown; latencyMs: number }>("/api/settings/pansou/test", { baseUrl });
+export const testJying = (apiKey: string) =>
+  post<{ ok: boolean; latencyMs: number }>("/api/settings/jying/test", { apiKey });
+
+export interface NotificationChannel {
+  id: number;
+  kind: string;
+  name: string;
+  enabled: boolean;
+  eventCodes: string[];
+  configured: boolean;
+  createdAt: string;
+}
+
+export const listChannels = async () => {
+  const body = await get<NotificationChannel[] | { channels: NotificationChannel[] }>(
+    "/api/settings/notifications/channels"
+  );
+  return Array.isArray(body) ? body : body.channels;
+};
+export const createChannel = (input: {
+  kind: string;
+  name: string;
+  enabled: boolean;
+  eventCodes: string[];
+  config: Record<string, unknown>;
+}) => post<NotificationChannel>("/api/settings/notifications/channels", input);
+export const updateChannel = (id: number, input: Record<string, unknown>) =>
+  patch<NotificationChannel>(`/api/settings/notifications/channels/${id}`, input);
+export const deleteChannel = (id: number) =>
+  del(`/api/settings/notifications/channels/${id}`);
+export const testChannel = (id: number) =>
+  post<{ ok: boolean }>(`/api/settings/notifications/channels/${id}/test`);

@@ -17,3 +17,5 @@ plugins/builtin/*/dist/
 *.tsbuildinfo
 .DS_Store
 Thumbs.db
+bin/
+data/
