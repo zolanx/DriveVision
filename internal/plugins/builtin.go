@@ -104,6 +104,7 @@ func metadataProviderConfigFields(providerID string) []ConfigField {
 				Required:     field.Required,
 				DefaultValue: field.Default,
 				Help:         field.Help,
+				Options:      field.Options,
 			})
 		}
 		return fields

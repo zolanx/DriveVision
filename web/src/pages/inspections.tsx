@@ -4,8 +4,10 @@ import { ErrorBox, Loading, StatusBadge, formatDate } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
 
 export default function InspectionsPage() {
+  const toast = useToast();
   const [runs, setRuns] = useState<InspectionRun[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [tasks, setTasks] = useState<Array<Record<string, unknown>>>([]);
@@ -28,7 +30,7 @@ export default function InspectionsPage() {
       const detail = await inspectionDetail(id);
       setTasks(detail.tasks ?? []);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "读取巡检失败");
+      toast.error(caught instanceof Error ? caught.message : "读取巡检失败");
     }
   };
 

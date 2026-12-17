@@ -15,7 +15,6 @@ import {
   type PluginRow
 } from "../api";
 import { ErrorBox, Loading, formatDate } from "../ui";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -147,35 +146,39 @@ export default function PluginsPage() {
                         <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold">
                           {plugin.manifest.name}
                         </h2>
+                        <span className="shrink-0 rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
+                          v{plugin.version}
+                        </span>
                       </div>
-                      <p className="mb-0 mt-1 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
-                        {plugin.manifest.description || "没有描述。"}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-2">
-                      <span className="rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
-                        v{plugin.version}
-                      </span>
-                      <PluginIcon
-                        pluginId={plugin.id}
-                        className="size-10 shrink-0 self-center rounded-[10px] object-cover"
-                      />
+                      <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                        <p className="mb-0 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
+                          {plugin.manifest.description || "没有描述。"}
+                        </p>
+                        <PluginIcon
+                          pluginId={plugin.id}
+                          className="size-10 shrink-0 rounded-[10px] object-cover"
+                        />
+                      </div>
                     </div>
                   </div>
                   <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line bg-surface-inset/50 px-3">
-                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
-                      {(plugin.manifest.author || plugin.id).slice(0, 1).toUpperCase()}
-                    </span>
+                    {plugin.source === "builtin" ? (
+                      <img src="/favicon.svg" alt="" className="size-5 shrink-0 rounded-full object-cover" />
+                    ) : (
+                      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
+                        {(plugin.manifest.author || plugin.id).slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
                     <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
                       {plugin.manifest.author || plugin.id}
                     </span>
-                    <Badge className="shrink-0">{pluginTypeLabel(plugin)}</Badge>
+                    <span className="shrink-0 text-xs text-ink-muted">{pluginTypeLabel(plugin)}</span>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button
                           size="icon"
                           variant="ghost"
-                          className="size-7 shrink-0"
+                          className="size-7 shrink-0 border-transparent bg-transparent"
                           aria-label={`${plugin.manifest.name} 操作`}
                         >
                           <EllipsisVertical />

@@ -493,8 +493,8 @@ func (s *Server) handlePluginIcon(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if row.PackagePath == nil {
-		if body, ok := plugins.BuiltinIcon(row.PluginID); ok {
-			w.Header().Set("Content-Type", "image/svg+xml")
+		if body, contentType, ok := plugins.BuiltinIcon(row.PluginID); ok {
+			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("Cache-Control", "private, max-age=600")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			_, _ = w.Write(body)

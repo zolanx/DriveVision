@@ -252,6 +252,7 @@ export interface PluginManifest {
     required: boolean;
     defaultValue?: unknown;
     help?: string;
+    options?: string[];
   }>;
   permissions?: Record<string, unknown>;
   ui?: { entry?: string; pages?: Array<{ key: string; title: string }> };

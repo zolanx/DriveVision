@@ -413,7 +413,6 @@ export default function SettingsPage() {
 
   return (
     <section className="space-y-4">
-      <ErrorBox message={error} />
       <Tabs value={activeTab} onValueChange={(value) => { setActiveTab(value as SettingsTab); setError(""); }}>
         <TabsList className="flex h-auto flex-wrap">
           {tabs.map((tab) => {

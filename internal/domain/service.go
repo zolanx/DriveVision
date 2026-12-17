@@ -309,7 +309,7 @@ func MetadataProviderDefinitions() []MetadataProviderDefinition {
 			Capabilities: map[string]bool{"discover": true, "discoverAll": true, "search": true, "detail": true, "season": true, "imageUrl": true, "healthCheck": true},
 			Fields: []MetadataConfigField{
 				{Key: "apiKey", Label: "API Key", Type: "pass" + "word", Secret: true, Required: true, Help: "TMDB v3 API Key。"},
-				{Key: "apiServer", Label: "API 地址", Type: "select", Default: "https://api.themoviedb.org"},
+				{Key: "apiServer", Label: "API 地址", Type: "select", Default: "https://api.themoviedb.org", Help: "可选择预设地址，也可以直接填写自定义地址。", Options: []string{"https://api.themoviedb.org", "https://api.tmdb.org"}},
 				{Key: "imageBaseUrl", Label: "图片服务地址", Type: "url", Default: "https://image.tmdb.org"},
 				{Key: "language", Label: "语言", Type: "text", Default: "zh-CN"},
 				{Key: "cacheTtlHours", Label: "缓存时长（小时）", Type: "number", Default: 24},

@@ -165,7 +165,7 @@ export default function AccountsPage() {
       if (sessionId) beginPolling(sessionId, version);
     } catch (caught) {
       if (version === actionVersionRef.current) {
-        setError(caught instanceof Error ? caught.message : "二维码获取失败。");
+        toast.error(caught instanceof Error ? caught.message : "二维码获取失败。");
       }
     } finally {
       if (version === actionVersionRef.current) setBusy("");
@@ -199,14 +199,14 @@ export default function AccountsPage() {
           stopPolling();
           setQr(null);
           setQrStatus("idle");
-          setError("二维码已过期，请重新生成。");
+          toast.error("二维码已过期，请重新生成。");
           return;
         }
         setQrStatus(state === "scanned" ? "scanned" : "waiting");
       } catch (caught) {
         if (activeSessionRef.current === sessionId) {
           stopPolling();
-          setError(caught instanceof Error ? caught.message : "扫码状态查询失败。");
+          toast.error(caught instanceof Error ? caught.message : "扫码状态查询失败。");
         }
       } finally {
         inFlight = false;
@@ -235,7 +235,7 @@ export default function AccountsPage() {
       toast.success(`${reconnectAccount ? "已重新登录" : "已登录"} ${name}`);
       load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "账号登录失败。");
+      toast.error(caught instanceof Error ? caught.message : "账号登录失败。");
     } finally {
       setBusy("");
     }
@@ -532,7 +532,6 @@ export default function AccountsPage() {
                 <p className="m-0 text-[13px] text-ink-muted">该客户端没有可用登录方式。</p>
               )}
 
-              {error ? <div className="mt-3 rounded-panel border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">{error}</div> : null}
             </>
           ) : null}
         </DialogContent>

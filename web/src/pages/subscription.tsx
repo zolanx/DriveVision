@@ -81,7 +81,7 @@ export default function SubscriptionPage() {
       const result = await metadataSeason(source, externalId, seasonNumber);
       setEpisodes((current) => ({ ...current, [seasonNumber]: result.episodes ?? [] }));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "读取季集失败");
+      toast.error(caught instanceof Error ? caught.message : "读取季集失败");
     }
   };
 

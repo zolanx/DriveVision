@@ -2,17 +2,18 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Search as SearchIcon } from "lucide-react";
 import { createSubscriptions, getSettings, searchMetadata, type MetadataSummary } from "../api";
-import { ErrorBox, Loading, MediaCard, SuccessBox } from "../ui";
+import { ErrorBox, Loading, MediaCard } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/components/ui/toast";
 
 export default function SearchPage() {
+  const toast = useToast();
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState(params.get("q") ?? "");
   const [source, setSource] = useState(params.get("source") ?? "tmdb");
   const [items, setItems] = useState<MetadataSummary[]>([]);
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState("");
@@ -33,7 +34,6 @@ export default function SearchPage() {
   const run = async (value: string, sourceValue = source) => {
     setLoading(true);
     setError("");
-    setMessage("");
     try {
       const result = await searchMetadata(value, sourceValue);
       setItems(result.items ?? []);
@@ -61,9 +61,9 @@ export default function SearchPage() {
         mediaType: "movie",
         seasonNumbers: [0]
       });
-      setMessage(`已订阅《${item.title}》`);
+      toast.success(`已订阅《${item.title}》`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "订阅失败");
+      toast.error(caught instanceof Error ? caught.message : "订阅失败");
     } finally {
       setBusy("");
     }
@@ -99,7 +99,6 @@ export default function SearchPage() {
         </Button>
       </form>
       <ErrorBox message={error} />
-      <SuccessBox message={message} />
       {loading ? (
         <Loading />
       ) : items.length === 0 ? (

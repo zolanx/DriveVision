@@ -11,12 +11,14 @@ import {
   type LibraryItem,
   type MetadataDetail
 } from "../api";
-import { ErrorBox, Loading, PageHeader, StatusBadge, SuccessBox, formatBytes, imageUrl } from "../ui";
+import { ErrorBox, Loading, PageHeader, StatusBadge, formatBytes, imageUrl } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
 
 export default function MediaPage() {
+  const toast = useToast();
   const [params] = useSearchParams();
   const source = params.get("media_source") ?? "";
   const mediaType = (params.get("media_type") ?? "movie") as "movie" | "tv";
@@ -26,7 +28,6 @@ export default function MediaPage() {
   const [library, setLibrary] = useState<LibraryItem | null>(null);
   const [libraryMissing, setLibraryMissing] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
 
@@ -68,13 +69,12 @@ export default function MediaPage() {
   const runStep = async (step: string) => {
     setBusy(step);
     setError("");
-    setMessage("");
     try {
       await libraryStep(source, mediaType, externalId, step);
-      setMessage("整理完成");
+      toast.success("整理完成");
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "操作失败");
+      toast.error(caught instanceof Error ? caught.message : "操作失败");
     } finally {
       setBusy("");
     }
@@ -84,10 +84,10 @@ export default function MediaPage() {
     setBusy("work");
     try {
       await workOrganize(source, mediaType, externalId, ["scan", "cleanup", "dedupe", "rename"]);
-      setMessage("作品整理完成");
+      toast.success("作品整理完成");
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "操作失败");
+      toast.error(caught instanceof Error ? caught.message : "操作失败");
     } finally {
       setBusy("");
     }
@@ -121,7 +121,7 @@ export default function MediaPage() {
                     await deleteLibraryItem(source, mediaType, externalId);
                     await load();
                   } catch (caught) {
-                    setError(caught instanceof Error ? caught.message : "移除失败");
+                    toast.error(caught instanceof Error ? caught.message : "移除失败");
                   }
                 }}
               >
@@ -132,7 +132,6 @@ export default function MediaPage() {
         }
       />
       <ErrorBox message={error} />
-      <SuccessBox message={message} />
       <Card className="mb-4 flex flex-col gap-5 p-5 sm:flex-row">
         {detail.posterPath ? (
           <img

@@ -20,13 +20,14 @@ type ModelConfig struct {
 }
 
 type MetadataConfigField struct {
-	Key      string `json:"key"`
-	Label    string `json:"label"`
-	Type     string `json:"type"`
-	Secret   bool   `json:"secret"`
-	Required bool   `json:"required"`
-	Default  any    `json:"defaultValue,omitempty"`
-	Help     string `json:"help,omitempty"`
+	Key      string   `json:"key"`
+	Label    string   `json:"label"`
+	Type     string   `json:"type"`
+	Secret   bool     `json:"secret"`
+	Required bool     `json:"required"`
+	Default  any      `json:"defaultValue,omitempty"`
+	Help     string   `json:"help,omitempty"`
+	Options  []string `json:"options,omitempty"`
 }
 
 type MetadataProviderView struct {

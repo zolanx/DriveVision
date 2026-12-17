@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { ChevronDown } from "lucide-react";
 import {
   exportPluginData,
   getPlugin,
@@ -12,13 +13,16 @@ import {
   setPluginEnabled,
   type PluginRow
 } from "../api";
-import { ErrorBox, Loading, PageHeader, StatusBadge, SuccessBox, formatDate } from "../ui";
+import { ErrorBox, Loading, PageHeader, StatusBadge, formatDate } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input, Textarea } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
 
 export default function PluginDetailPage() {
+  const toast = useToast();
   const { id = "" } = useParams();
   const [plugin, setPlugin] = useState<PluginRow | null>(null);
   const [values, setValues] = useState<Record<string, unknown>>({});
@@ -26,7 +30,6 @@ export default function PluginDetailPage() {
   const [data, setData] = useState<Awaited<ReturnType<typeof pluginData>> | null>(null);
   const [readme, setReadme] = useState("");
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const importInput = useRef<HTMLInputElement>(null);
@@ -89,10 +92,10 @@ export default function PluginDetailPage() {
                 setError("");
                 try {
                   await setPluginEnabled(plugin.id, !plugin.enabled);
-                  setMessage(plugin.enabled ? "插件已停用" : "插件已启用");
+                  toast.success(plugin.enabled ? "插件已停用" : "插件已启用");
                   await load();
                 } catch (caught) {
-                  setError(caught instanceof Error ? caught.message : "切换失败");
+                  toast.error(caught instanceof Error ? caught.message : "切换失败");
                 } finally {
                   setBusy("");
                 }
@@ -108,10 +111,10 @@ export default function PluginDetailPage() {
                 setError("");
                 try {
                   const result = await runPlugin(plugin.id);
-                  setMessage(`插件返回：${result.result}`);
+                  toast.success(`插件返回：${result.result}`);
                   await load();
                 } catch (caught) {
-                  setError(caught instanceof Error ? caught.message : "运行失败");
+                  toast.error(caught instanceof Error ? caught.message : "运行失败");
                 } finally {
                   setBusy("");
                 }
@@ -123,7 +126,6 @@ export default function PluginDetailPage() {
         }
       />
       <ErrorBox message={error} />
-      <SuccessBox message={message} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-4">
           <Card className="p-4">
@@ -158,10 +160,10 @@ export default function PluginDetailPage() {
                     try {
                       await savePluginConfig(plugin.id, { ...values, ...secrets });
                       setSecrets({});
-                      setMessage("配置已保存");
+                      toast.success("配置已保存");
                       await load();
                     } catch (caught) {
-                      setError(caught instanceof Error ? caught.message : "保存失败");
+                      toast.error(caught instanceof Error ? caught.message : "保存失败");
                     } finally {
                       setBusy("");
                     }
@@ -180,7 +182,49 @@ export default function PluginDetailPage() {
                       {field.label}
                       {field.required ? <span className="text-danger"> *</span> : null}
                     </span>
-                    {field.type === "textarea" ? (
+                    {field.type === "select" && (field.options?.length ?? 0) > 0 ? (
+                      <div className="relative">
+                        <Input
+                          className="pr-9"
+                          value={
+                            field.secret
+                              ? secrets[field.key] ?? ""
+                              : String(values[field.key] ?? field.defaultValue ?? "")
+                          }
+                          placeholder={field.help || field.label}
+                          onChange={(event) =>
+                            field.secret
+                              ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
+                              : setValues((current) => ({ ...current, [field.key]: event.target.value }))
+                          }
+                        />
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              className="absolute inset-y-0 right-0 grid w-9 place-items-center text-ink-muted hover:text-ink"
+                              aria-label={`选择${field.label}`}
+                            >
+                              <ChevronDown className="size-4" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-56">
+                            {(field.options ?? []).map((option) => (
+                              <DropdownMenuItem
+                                key={option}
+                                onSelect={() =>
+                                  field.secret
+                                    ? setSecrets((current) => ({ ...current, [field.key]: option }))
+                                    : setValues((current) => ({ ...current, [field.key]: option }))
+                                }
+                              >
+                                {option}
+                              </DropdownMenuItem>
+                            ))}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    ) : field.type === "textarea" ? (
                       <Textarea
                         value={
                           field.secret
@@ -264,9 +308,9 @@ export default function PluginDetailPage() {
                         link.download = `${plugin.id}-backup.json`;
                         link.click();
                         URL.revokeObjectURL(address);
-                        setMessage("备份已导出");
+                        toast.success("备份已导出");
                       } catch (caught) {
-                        setError(caught instanceof Error ? caught.message : "导出失败");
+                        toast.error(caught instanceof Error ? caught.message : "导出失败");
                       }
                     }}
                   >
@@ -294,10 +338,10 @@ export default function PluginDetailPage() {
                       try {
                         const backup = JSON.parse(await file.text()) as unknown;
                         const result = await importPluginData(plugin.id, backup);
-                        setMessage(`备份已恢复：${result.kv} 条数据，${result.secrets} 个密钥`);
+                        toast.success(`备份已恢复：${result.kv} 条数据，${result.secrets} 个密钥`);
                         await load();
                       } catch (caught) {
-                        setError(caught instanceof Error ? caught.message : "恢复失败");
+                        toast.error(caught instanceof Error ? caught.message : "恢复失败");
                       }
                     }}
                   />
@@ -308,10 +352,10 @@ export default function PluginDetailPage() {
                       if (!confirm("清理插件所有数据？")) return;
                       try {
                         await purgePlugin(plugin.id);
-                        setMessage("数据已清理");
+                        toast.success("数据已清理");
                         await load();
                       } catch (caught) {
-                        setError(caught instanceof Error ? caught.message : "清理失败");
+                        toast.error(caught instanceof Error ? caught.message : "清理失败");
                       }
                     }}
                   >

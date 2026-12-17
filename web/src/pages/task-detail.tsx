@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { stopTask, taskDetail } from "../api";
-import { ErrorBox, Loading, PageHeader, StatCard, StatusBadge, SuccessBox, formatDate } from "../ui";
+import { ErrorBox, Loading, PageHeader, StatCard, StatusBadge, formatDate } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
 
 export default function TaskDetailPage() {
+  const toast = useToast();
   const { kind = "", id = "" } = useParams();
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
 
   const load = () => {
@@ -54,10 +55,10 @@ export default function TaskDetailPage() {
               onClick={async () => {
                 try {
                   await stopTask(kind, Number(id));
-                  setMessage("已停止");
+                  toast.success("已停止");
                   load();
                 } catch (caught) {
-                  setError(caught instanceof Error ? caught.message : "停止失败");
+                  toast.error(caught instanceof Error ? caught.message : "停止失败");
                 }
               }}
             >
@@ -67,7 +68,6 @@ export default function TaskDetailPage() {
         }
       />
       <ErrorBox message={error} />
-      <SuccessBox message={message} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="状态" value={String(detail.status ?? "-")} />
         <StatCard label="开始" value={formatDate(String(detail.startedAt ?? ""))} />

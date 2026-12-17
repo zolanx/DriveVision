@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Play, Sparkles } from "lucide-react";
 import { createSubscriptions, discover, type DiscoverGroup, type MetadataSummary } from "../api";
-import { ErrorBox, Loading, MediaCard, SuccessBox, imageUrl } from "../ui";
+import { ErrorBox, Loading, MediaCard, imageUrl } from "../ui";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
 
 export default function DiscoverPage() {
+  const toast = useToast();
   const [groups, setGroups] = useState<DiscoverGroup[]>([]);
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
@@ -28,7 +29,6 @@ export default function DiscoverPage() {
   const subscribeMovie = async (item: MetadataSummary) => {
     setBusy(`${item.source}-${item.externalId}`);
     setError("");
-    setMessage("");
     try {
       await createSubscriptions({
         metadataSource: item.source,
@@ -36,9 +36,9 @@ export default function DiscoverPage() {
         mediaType: "movie",
         seasonNumbers: [0]
       });
-      setMessage(`已订阅《${item.title}》`);
+      toast.success(`已订阅《${item.title}》`);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "订阅失败");
+      toast.error(caught instanceof Error ? caught.message : "订阅失败");
     } finally {
       setBusy("");
     }
@@ -47,7 +47,6 @@ export default function DiscoverPage() {
   return (
     <section>
       <ErrorBox message={error} />
-      <SuccessBox message={message} />
       {loading ? (
         <Loading />
       ) : groups.length === 0 ? (

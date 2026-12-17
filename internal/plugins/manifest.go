@@ -33,13 +33,14 @@ type Permissions struct {
 }
 
 type ConfigField struct {
-	Key          string `json:"key"`
-	Label        string `json:"label"`
-	Type         string `json:"type"`
-	Secret       bool   `json:"secret"`
-	Required     bool   `json:"required"`
-	DefaultValue any    `json:"defaultValue"`
-	Help         string `json:"help"`
+	Key          string   `json:"key"`
+	Label        string   `json:"label"`
+	Type         string   `json:"type"`
+	Secret       bool     `json:"secret"`
+	Required     bool     `json:"required"`
+	DefaultValue any      `json:"defaultValue"`
+	Help         string   `json:"help"`
+	Options      []string `json:"options,omitempty"`
 }
 
 type UIPage struct {

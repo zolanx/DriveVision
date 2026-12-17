@@ -7,10 +7,11 @@ import {
   reorganizeMediaFile,
   type MediaFile
 } from "../api";
-import { ErrorBox, Loading, StatCard, StatusBadge, SuccessBox, formatBytes } from "../ui";
+import { ErrorBox, Loading, StatCard, StatusBadge, formatBytes } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useToast } from "@/components/ui/toast";
 
 interface Summary {
   mediaCount: number;
@@ -21,13 +22,13 @@ interface Summary {
 }
 
 export default function MediaOrganizePage() {
+  const toast = useToast();
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<MediaFile[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
 
@@ -59,7 +60,6 @@ export default function MediaOrganizePage() {
   const run = async (id: number, action: "organize" | "strm" | "delete") => {
     setBusy(`${action}-${id}`);
     setError("");
-    setMessage("");
     try {
       if (action === "organize") await reorganizeMediaFile(id);
       if (action === "strm") await regenerateStrm(id);
@@ -67,10 +67,10 @@ export default function MediaOrganizePage() {
         if (!confirm("从媒体库移除这个文件？")) return;
         await deleteMediaFile(id);
       }
-      setMessage("操作完成");
+      toast.success("操作完成");
       load(query, page);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "操作失败");
+      toast.error(caught instanceof Error ? caught.message : "操作失败");
     } finally {
       setBusy("");
     }
@@ -103,7 +103,6 @@ export default function MediaOrganizePage() {
         ) : null}
       </form>
       <ErrorBox message={error} />
-      <SuccessBox message={message} />
       {summary ? (
         <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard label="关联作品" value={summary.mediaCount} />
