@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zolanx/drivevision/internal/config"
@@ -154,5 +155,22 @@ func TestBuiltinSeedRunAndUninstall(t *testing.T) {
 	}
 	if err := manager.Uninstall(ctx, "pan115", false); err == nil {
 		t.Fatal("expected builtin uninstall to be rejected")
+	}
+}
+
+func TestUpdateConfigNormalizesTMDBEndpoint(t *testing.T) {
+	manager, _, _ := testManager(t)
+	ctx := context.Background()
+	if err := manager.SeedBuiltins(ctx); err != nil {
+		t.Fatalf("seed builtins: %v", err)
+	}
+	row, err := manager.UpdateConfig(ctx, "tmdb", map[string]any{
+		"apiServer": "api.tmdb.org",
+	})
+	if err != nil {
+		t.Fatalf("update config: %v", err)
+	}
+	if !strings.Contains(row.Config, `"apiServer":"https://api.tmdb.org"`) {
+		t.Fatalf("expected normalized endpoint, got %s", row.Config)
 	}
 }

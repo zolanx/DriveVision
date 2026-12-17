@@ -21,3 +21,17 @@ func TestBuiltinTMDBManifestIncludesSettings(t *testing.T) {
 	}
 	t.Fatal("TMDB builtin plugin not found")
 }
+
+func TestNormalizeEndpointURL(t *testing.T) {
+	tests := map[string]string{
+		"api.tmdb.org":             "https://api.tmdb.org",
+		"https://api.tmdb.org/":    "https://api.tmdb.org",
+		" http://localhost:8080/ ": "http://localhost:8080",
+		"":                         "",
+	}
+	for input, want := range tests {
+		if got := normalizeEndpointURL(input); got != want {
+			t.Fatalf("normalizeEndpointURL(%q) = %q, want %q", input, got, want)
+		}
+	}
+}

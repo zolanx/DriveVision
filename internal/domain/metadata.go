@@ -184,7 +184,7 @@ func (s *Service) ImageURL(ctx context.Context, source string, path *string, siz
 	if err != nil {
 		return nil
 	}
-	base := metadataString(config, "imageBaseUrl", "https://image.tmdb.org")
+	base := metadataBaseURL(metadataString(config, "imageBaseUrl", "https://image.tmdb.org"))
 	width := map[string]string{"small": "w200", "medium": "w500", "large": "w780", "original": "original"}[size]
 	if width == "" {
 		width = "w500"
@@ -286,9 +286,20 @@ func tmdbConfig(ctx context.Context, s *Service) (map[string]any, string, string
 	if apiKey == "" {
 		return nil, "", "", NewError("TMDB_NOT_CONFIGURED", "尚未配置 TMDB API Key，请在设置中填写。")
 	}
-	apiServer := strings.TrimRight(metadataString(config, "apiServer", "https://api.themoviedb.org"), "/")
+	apiServer := metadataBaseURL(metadataString(config, "apiServer", "https://api.themoviedb.org"))
 	language := metadataString(config, "language", "zh-CN")
 	return config, apiServer, language, nil
+}
+
+func metadataBaseURL(value string) string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return ""
+	}
+	if !strings.Contains(text, "://") {
+		text = "https://" + text
+	}
+	return strings.TrimRight(text, "/")
 }
 
 func (s *Service) tmdbRequest(ctx context.Context, path string, params url.Values, target any) error {

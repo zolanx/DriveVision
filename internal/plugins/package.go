@@ -321,6 +321,12 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[s
 			}
 			continue
 		}
+		if text, ok := value.(string); ok {
+			switch key {
+			case "apiServer", "imageBaseUrl":
+				value = normalizeEndpointURL(text)
+			}
+		}
 		config[key] = value
 	}
 	body, err := json.Marshal(config)
@@ -332,6 +338,17 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[s
 	}
 	_ = m.store.InsertPluginAudit(ctx, pluginID, "config", "updated")
 	return m.store.GetPluginInstallation(ctx, pluginID)
+}
+
+func normalizeEndpointURL(value string) string {
+	text := strings.TrimSpace(value)
+	if text == "" {
+		return ""
+	}
+	if !strings.Contains(text, "://") {
+		text = "https://" + text
+	}
+	return strings.TrimRight(text, "/")
 }
 
 func (m *Manager) PurgeData(ctx context.Context, pluginID string) error {

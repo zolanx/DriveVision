@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestMetadataBaseURL(t *testing.T) {
+	tests := map[string]string{
+		"api.tmdb.org":           "https://api.tmdb.org",
+		"https://api.tmdb.org":   "https://api.tmdb.org",
+		"https://api.tmdb.org/":  "https://api.tmdb.org",
+		"http://127.0.0.1:9000/": "http://127.0.0.1:9000",
+	}
+	for input, want := range tests {
+		if got := metadataBaseURL(input); got != want {
+			t.Fatalf("metadataBaseURL(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestErrorStatusMapping(t *testing.T) {
 	tests := []struct {
 		code   string
