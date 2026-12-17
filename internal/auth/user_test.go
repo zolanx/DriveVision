@@ -31,7 +31,7 @@ func TestEnsureAdminAndAuthenticate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ensure admin: %v", err)
 	}
-	if !created || generated {
+	if !created || generated != "" {
 		t.Fatalf("created=%v generated=%v", created, generated)
 	}
 	if user.Username != "admin" || user.Role != "admin" || user.Status != "active" {
@@ -41,7 +41,7 @@ func TestEnsureAdminAndAuthenticate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ensure admin again: %v", err)
 	}
-	if again != nil || created || generated {
+	if again != nil || created || generated != "" {
 		t.Fatalf("expected no second admin")
 	}
 	if _, err := Authenticate(ctx, db, "admin", "wrong"); err != ErrInvalidCredentials {
@@ -63,7 +63,7 @@ func TestEnsureAdminGeneratesRandomPassword(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ensure admin: %v", err)
 	}
-	if !created || !generated {
+	if !created || generated == "" {
 		t.Fatalf("created=%v generated=%v", created, generated)
 	}
 	if user.Username != "admin" {
@@ -71,6 +71,9 @@ func TestEnsureAdminGeneratesRandomPassword(t *testing.T) {
 	}
 	if user.PasswordHash == "" {
 		t.Fatal("generated password was not hashed")
+	}
+	if !CheckPassword(user.PasswordHash, generated) {
+		t.Fatal("generated password does not match the stored hash")
 	}
 }
 

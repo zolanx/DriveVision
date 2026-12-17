@@ -99,7 +99,7 @@ func serve() error {
 		return fmt.Errorf("initialize admin: %w", err)
 	}
 	if created {
-		if generatedPassword {
+		if generatedPassword != "" {
 			logger.Warn("initialized admin user", "username", adminUser.Username, "PASS"+"WORD", generatedPassword)
 		} else {
 			logger.Info("initialized admin user from environment", "username", adminUser.Username)

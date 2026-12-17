@@ -53,32 +53,33 @@ func DisplayName(user *store.User) string {
 }
 
 // EnsureAdmin creates the first admin only when the users table is empty.
-func EnsureAdmin(ctx context.Context, db *store.Store, username, password string) (*store.User, bool, bool, error) {
+// The third return value is the generated plaintext password, empty when one was supplied.
+func EnsureAdmin(ctx context.Context, db *store.Store, username, password string) (*store.User, bool, string, error) {
 	count, err := db.CountUsers(ctx)
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, "", err
 	}
 	if count > 0 {
-		return nil, false, false, nil
+		return nil, false, "", nil
 	}
 	username = strings.TrimSpace(username)
 	if username == "" {
 		username = "admin"
 	}
 	if len([]rune(username)) > 64 {
-		return nil, false, false, errors.New("username must be at most 64 characters")
+		return nil, false, "", errors.New("username must be at most 64 characters")
 	}
-	generated := false
+	generated := ""
 	if strings.TrimSpace(password) == "" {
 		password, err = randomHex(12)
 		if err != nil {
-			return nil, false, false, err
+			return nil, false, "", err
 		}
-		generated = true
+		generated = password
 	}
 	hash, err := HashPassword(password)
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, "", err
 	}
 	user := &store.User{
 		Username:     username,
@@ -88,7 +89,7 @@ func EnsureAdmin(ctx context.Context, db *store.Store, username, password string
 		Status:       "active",
 	}
 	if err := db.CreateUser(ctx, user); err != nil {
-		return nil, false, false, err
+		return nil, false, "", err
 	}
 	return user, true, generated, nil
 }
