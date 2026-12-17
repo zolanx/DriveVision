@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, RefreshCw } from "lucide-react";
+import { EllipsisVertical, Plus, RefreshCw } from "lucide-react";
 import {
   addRepository,
   deleteRepository,
@@ -18,10 +18,18 @@ import { ErrorBox, Loading, formatDate } from "../ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 
 interface RepositoryRow {
   id: number;
@@ -31,6 +39,53 @@ interface RepositoryRow {
   fetchedAt: string | null;
   error: string | null;
   plugins: Record<string, { name: string; version: string; release: boolean; description: string }>;
+}
+
+function PluginIcon({ pluginId, className }: { pluginId: string; className?: string }) {
+  const [visible, setVisible] = useState(true);
+  if (!visible) return null;
+  return (
+    <img
+      src={`/api/plugins/${pluginId}/icon`}
+      alt=""
+      className={className}
+      onError={() => setVisible(false)}
+    />
+  );
+}
+
+function sourceLabel(source: string) {
+  if (source === "builtin") return "内置";
+  if (source === "upload") return "上传";
+  if (source === "repository" || source.startsWith("http")) return "仓库";
+  return source;
+}
+
+const capabilityLabels: Record<string, string> = {
+  "metadata-provider": "元数据源",
+  "cloud-client": "网盘客户端",
+  "notification-channel": "通知",
+  task: "订阅",
+  service: "服务"
+};
+
+function pluginTypeLabel(plugin: PluginRow) {
+  const capability = plugin.manifest.capabilities?.[0];
+  if (capability) return capabilityLabels[capability] ?? capability;
+  if (plugin.source === "builtin") return "内置";
+  return sourceLabel(plugin.source);
+}
+
+function statusLabel(plugin: PluginRow) {
+  if (plugin.lastRunStatus === "error") return "运行异常";
+  if (!plugin.enabled) return "已禁用";
+  return "已启用";
+}
+
+function statusDotClass(plugin: PluginRow) {
+  if (!plugin.enabled) return "border border-ink-muted";
+  if (plugin.lastRunStatus === "error") return "bg-danger";
+  return "bg-success";
 }
 
 export default function PluginsPage() {
@@ -76,115 +131,126 @@ export default function PluginsPage() {
               还没有插件。上传 manifest.json、plugin.wasm 和 ui/ 组成的 zip 包。
             </div>
           ) : (
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
               {plugins.map((plugin) => (
-                <Card key={plugin.id} className="flex min-w-0 flex-col p-4">
-                  <div className="flex items-start gap-3">
-                    <div className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-raised">
-                      <img
-                        src={`/api/plugins/${plugin.id}/icon`}
-                        alt=""
-                        className="size-full object-cover"
-                        onError={(event) => (event.currentTarget.style.display = "none")}
-                      />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className={`size-2 rounded-full ${plugin.enabled ? "bg-success" : "border border-ink-muted"}`} />
-                        <h2 className="m-0 truncate text-[14px] font-semibold">{plugin.manifest.name}</h2>
-                        <span className="ml-auto shrink-0 font-mono text-[11px] text-ink-muted">v{plugin.version}</span>
+                <Card
+                  key={plugin.id}
+                  className="flex h-[150px] min-w-0 max-w-[350px] flex-col overflow-hidden transition-colors hover:border-line-strong"
+                >
+                  <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className={cn("size-2 shrink-0 rounded-full", statusDotClass(plugin))}
+                          title={statusLabel(plugin)}
+                        />
+                        <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold">
+                          {plugin.manifest.name}
+                        </h2>
                       </div>
-                      <p className="mb-0 mt-1 line-clamp-2 text-xs text-ink-muted">
+                      <p className="mb-0 mt-1 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
                         {plugin.manifest.description || "没有描述。"}
                       </p>
                     </div>
+                    <div className="flex shrink-0 flex-col items-end gap-2">
+                      <span className="rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
+                        v{plugin.version}
+                      </span>
+                      <PluginIcon
+                        pluginId={plugin.id}
+                        className="size-10 shrink-0 self-center rounded-[10px] object-cover"
+                      />
+                    </div>
                   </div>
-                  <div className="mt-3 flex flex-wrap gap-1.5">
-                    <Badge>{plugin.source === "builtin" ? "内置" : plugin.source}</Badge>
-                    {(plugin.manifest.capabilities ?? []).slice(0, 3).map((capability) => (
-                      <Badge key={capability}>{capability}</Badge>
-                    ))}
+                  <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line bg-surface-inset/50 px-3">
+                    <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
+                      {(plugin.manifest.author || plugin.id).slice(0, 1).toUpperCase()}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
+                      {plugin.manifest.author || plugin.id}
+                    </span>
+                    <Badge className="shrink-0">{pluginTypeLabel(plugin)}</Badge>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-7 shrink-0"
+                          aria-label={`${plugin.manifest.name} 操作`}
+                        >
+                          <EllipsisVertical />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-44">
+                        {plugin.manifest.activation === "toggle" ? (
+                          <DropdownMenuItem
+                            onSelect={async () => {
+                              try {
+                                await setPluginEnabled(plugin.id, !plugin.enabled);
+                                await load();
+                              } catch (caught) {
+                                toast.error(caught instanceof Error ? caught.message : "切换失败");
+                              }
+                            }}
+                          >
+                            {plugin.enabled ? "禁用" : "启用"}
+                          </DropdownMenuItem>
+                        ) : null}
+                        <DropdownMenuItem
+                          onSelect={async () => {
+                            try {
+                              const result = await runPlugin(plugin.id);
+                              toast.success(`插件返回：${result.result}`);
+                              await load();
+                            } catch (caught) {
+                              toast.error(caught instanceof Error ? caught.message : "运行失败");
+                            }
+                          }}
+                        >
+                          运行
+                        </DropdownMenuItem>
+                        <DropdownMenuItem asChild>
+                          <Link to={`/plugins/${plugin.id}`}>管理</Link>
+                        </DropdownMenuItem>
+                        {plugin.manifest.ui?.entry ? (
+                          <DropdownMenuItem asChild>
+                            <Link to={`/plugins/${plugin.id}/view`}>打开界面</Link>
+                          </DropdownMenuItem>
+                        ) : null}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={async () => {
+                            if (!confirm("清理插件数据？")) return;
+                            try {
+                              await purgePlugin(plugin.id);
+                              toast.success("插件数据已清理");
+                            } catch (caught) {
+                              toast.error(caught instanceof Error ? caught.message : "清理失败");
+                            }
+                          }}
+                        >
+                          清理数据
+                        </DropdownMenuItem>
+                        {plugin.source !== "builtin" ? (
+                          <DropdownMenuItem
+                            className="text-danger focus:text-danger"
+                            onSelect={async () => {
+                              const retain = confirm("卸载时保留数据？点击“确定”保留，点击“取消”同时清除数据。");
+                              try {
+                                await uninstallPlugin(plugin.id, retain);
+                                toast.success("插件已卸载");
+                                await load();
+                              } catch (caught) {
+                                toast.error(caught instanceof Error ? caught.message : "卸载失败");
+                              }
+                            }}
+                          >
+                            卸载
+                          </DropdownMenuItem>
+                        ) : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
-                  <p className="mb-0 mt-2 text-[11px] text-ink-muted">
-                    {plugin.id} · 安装于 {formatDate(plugin.installedAt)}
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-1.5 border-t border-line pt-3">
-                    {plugin.manifest.activation === "toggle" ? (
-                      <Button
-                        size="sm"
-                        onClick={async () => {
-                          try {
-                            await setPluginEnabled(plugin.id, !plugin.enabled);
-                            await load();
-                          } catch (caught) {
-                            toast.error(caught instanceof Error ? caught.message : "切换失败");
-                          }
-                        }}
-                      >
-                        {plugin.enabled ? "禁用" : "启用"}
-                      </Button>
-                    ) : null}
-                    <Button
-                      size="sm"
-                      onClick={async () => {
-                        try {
-                          const result = await runPlugin(plugin.id);
-                          toast.success(`插件返回：${result.result}`);
-                          await load();
-                        } catch (caught) {
-                          toast.error(caught instanceof Error ? caught.message : "运行失败");
-                        }
-                      }}
-                    >
-                      运行
-                    </Button>
-                    <Button asChild size="sm">
-                      <Link to={`/plugins/${plugin.id}`}>管理</Link>
-                    </Button>
-                    {plugin.manifest.ui?.entry ? (
-                      <Button asChild size="sm">
-                        <Link to={`/plugins/${plugin.id}/view`}>打开界面</Link>
-                      </Button>
-                    ) : null}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={async () => {
-                        if (!confirm("清理插件数据？")) return;
-                        try {
-                          await purgePlugin(plugin.id);
-                          toast.success("插件数据已清理");
-                        } catch (caught) {
-                          toast.error(caught instanceof Error ? caught.message : "清理失败");
-                        }
-                      }}
-                    >
-                      清理数据
-                    </Button>
-                    {plugin.source !== "builtin" ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={async () => {
-                          const retain = confirm("卸载时保留数据？点击“确定”保留，点击“取消”同时清除数据。");
-                          try {
-                            await uninstallPlugin(plugin.id, retain);
-                            toast.success("插件已卸载");
-                            await load();
-                          } catch (caught) {
-                            toast.error(caught instanceof Error ? caught.message : "卸载失败");
-                          }
-                        }}
-                      >
-                        卸载
-                      </Button>
-                    ) : null}
-                  </div>
-                  {plugin.lastRunStatus ? (
-                    <p className="mb-0 mt-2 text-[11px] text-ink-muted">
-                      上次运行：{plugin.lastRunStatus} · {plugin.lastRunMessage ?? ""}
-                    </p>
-                  ) : null}
                 </Card>
               ))}
             </div>

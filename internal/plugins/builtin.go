@@ -81,7 +81,7 @@ func builtinManifest(item builtinPlugin) Manifest {
 	}
 	return Manifest{
 		SchemaVersion: 1, ID: item.id, Name: item.name, Description: item.description,
-		Version: item.version, Author: "DriveVision", APIVersion: "1.0", Runtime: "wasm",
+		Version: item.version, Author: "内置", APIVersion: "1.0", Runtime: "wasm",
 		Activation: item.activation, Entry: "plugin.wasm",
 		Capabilities: []string{item.capability}, Permissions: permissions, ConfigFields: configFields,
 		UI:                UIConfig{Entry: "ui/index.html", Pages: []UIPage{{Key: "data", Title: "插件数据"}}},
