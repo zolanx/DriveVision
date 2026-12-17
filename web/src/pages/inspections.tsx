@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { inspectionDetail, listInspections, triggerInspection, type InspectionRun } from "../api";
-import { ErrorBox, Loading, PageHeader, StatusBadge, SuccessBox, formatDate } from "../ui";
+import { inspectionDetail, listInspections, type InspectionRun } from "../api";
+import { ErrorBox, Loading, StatusBadge, formatDate } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -10,9 +10,7 @@ export default function InspectionsPage() {
   const [selected, setSelected] = useState<number | null>(null);
   const [tasks, setTasks] = useState<Array<Record<string, unknown>>>([]);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
-  const [triggering, setTriggering] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -36,35 +34,7 @@ export default function InspectionsPage() {
 
   return (
     <section>
-      <PageHeader
-        title="巡检"
-        description="按订阅检查分享链接、转存缺失集数。"
-        actions={
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={triggering}
-            onClick={async () => {
-              setTriggering(true);
-              setError("");
-              setMessage("");
-              try {
-                await triggerInspection();
-                setMessage("巡检已开始");
-                load();
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "触发失败");
-              } finally {
-                setTriggering(false);
-              }
-            }}
-          >
-            {triggering ? "触发中…" : "立即巡检"}
-          </Button>
-        }
-      />
       <ErrorBox message={error} />
-      <SuccessBox message={message} />
       {loading ? (
         <Loading />
       ) : runs.length === 0 ? (

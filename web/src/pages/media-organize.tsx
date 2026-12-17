@@ -3,12 +3,11 @@ import { Link } from "react-router-dom";
 import {
   deleteMediaFile,
   listMediaOrganize,
-  rebuildStrm,
   regenerateStrm,
   reorganizeMediaFile,
   type MediaFile
 } from "../api";
-import { ErrorBox, Loading, PageHeader, StatCard, StatusBadge, SuccessBox, formatBytes } from "../ui";
+import { ErrorBox, Loading, StatCard, StatusBadge, SuccessBox, formatBytes } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -79,30 +78,6 @@ export default function MediaOrganizePage() {
 
   return (
     <section>
-      <PageHeader
-        title="媒体整理"
-        description="逐个文件重命名、生成 STRM 或移除关联。"
-        actions={
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={async () => {
-              setBusy("rebuild");
-              try {
-                await rebuildStrm();
-                setMessage("STRM 重建完成");
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "重建失败");
-              } finally {
-                setBusy("");
-              }
-            }}
-            disabled={busy !== ""}
-          >
-            {busy === "rebuild" ? "重建中…" : "重建全部 STRM"}
-          </Button>
-        }
-      />
       <form className="mb-4 flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-3" onSubmit={submit}>
         <Input
           className="min-w-[220px] flex-1"

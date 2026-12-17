@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { getHealth, type Health } from "../api";
 import { useAuth } from "../app";
-import { ErrorBox, PageHeader } from "../ui";
+import { ErrorBox } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
@@ -20,7 +20,6 @@ export default function ProfilePage() {
 
   return (
     <section>
-      <PageHeader title="个人资料" description="当前登录账号。" />
       <ErrorBox message={error} />
       <Card className="max-w-2xl p-5">
         <dl className="m-0 grid grid-cols-[100px_1fr] gap-x-4 gap-y-2.5 text-[13px]">

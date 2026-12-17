@@ -30,7 +30,7 @@ import {
   type NamingPart,
   type Settings
 } from "../api";
-import { ErrorBox, Loading, PageHeader } from "../ui";
+import { ErrorBox, Loading } from "../ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -413,7 +413,6 @@ export default function SettingsPage() {
 
   return (
     <section className="space-y-4">
-      <PageHeader title="设置" description="基本、巡检、模型、命名、STRM、资源和通知配置。" />
       <ErrorBox message={error} />
       <Tabs value={activeTab} onValueChange={(value) => { setActiveTab(value as SettingsTab); setError(""); }}>
         <TabsList className="flex h-auto flex-wrap">

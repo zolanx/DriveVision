@@ -29,7 +29,7 @@ import {
   type CloudAccount,
   type CloudClient
 } from "../api";
-import { ErrorBox, Loading, PageHeader, formatBytes, formatDate } from "../ui";
+import { ErrorBox, Loading, formatBytes, formatDate } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -261,16 +261,6 @@ export default function AccountsPage() {
 
   return (
     <section className="space-y-5">
-      <PageHeader
-        title="网盘账号"
-        description="点击网盘客户端登录；启用或禁用客户端请前往插件页。"
-        actions={
-          <Button size="sm" onClick={load}>
-            <RefreshCw className="size-3.5" />
-            刷新
-          </Button>
-        }
-      />
       <ErrorBox message={error} />
       {loading ? (
         <Loading />

@@ -2,13 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { CalendarDays } from "lucide-react";
 import { getCalendar } from "../api";
-import { ErrorBox, Loading, PageHeader } from "../ui";
-import { Button } from "@/components/ui/button";
+import { ErrorBox, Loading } from "../ui";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 
 export default function CalendarPage() {
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const month = new Date().toISOString().slice(0, 7);
   const [items, setItems] = useState<Array<Record<string, unknown>>>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -37,24 +35,6 @@ export default function CalendarPage() {
 
   return (
     <section>
-      <PageHeader
-        title="更新日历"
-        description="按播出日期查看订阅剧集。"
-        actions={
-          <>
-            <Input
-              type="month"
-              value={month}
-              onChange={(event) => setMonth(event.target.value)}
-              className="w-[150px]"
-              aria-label="选择月份"
-            />
-            <Button variant="primary" size="sm" onClick={() => load(month)}>
-              查看
-            </Button>
-          </>
-        }
-      />
       <ErrorBox message={error} />
       {loading ? (
         <Loading />

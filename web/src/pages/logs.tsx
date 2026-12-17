@@ -1,8 +1,6 @@
 import { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
 import { listLogs } from "../api";
-import { ErrorBox, Loading, PageHeader, formatDate } from "../ui";
-import { Button } from "@/components/ui/button";
+import { ErrorBox, Loading, formatDate } from "../ui";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type LogRow = Awaited<ReturnType<typeof listLogs>>[number];
@@ -24,16 +22,6 @@ export default function LogsPage() {
 
   return (
     <section>
-      <PageHeader
-        title="日志"
-        description="系统审计和插件操作记录。"
-        actions={
-          <Button size="sm" onClick={load} disabled={loading}>
-            <RefreshCw className={loading ? "spinner" : ""} />
-            刷新
-          </Button>
-        }
-      />
       <ErrorBox message={error} />
       {loading ? (
         <Loading />

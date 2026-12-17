@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { listTasks, type TaskItem } from "../api";
-import { ErrorBox, Loading, PageHeader, StatusBadge, formatDate } from "../ui";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ErrorBox, Loading, StatusBadge, formatDate } from "../ui";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +19,7 @@ const KINDS = [
 
 export default function TasksPage() {
   const [kind, setKind] = useState("all");
-  const [status, setStatus] = useState("all");
+  const status = "all";
   const [items, setItems] = useState<TaskItem[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -33,29 +32,10 @@ export default function TasksPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [kind, status]);
+  useEffect(load, [kind]);
 
   return (
     <section>
-      <PageHeader
-        title="任务"
-        description="巡检、整理和对账任务。"
-        actions={
-          <Select value={status} onValueChange={setStatus}>
-            <SelectTrigger className="w-[132px]">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">全部状态</SelectItem>
-              <SelectItem value="running">运行中</SelectItem>
-              <SelectItem value="succeeded">已完成</SelectItem>
-              <SelectItem value="partial">部分完成</SelectItem>
-              <SelectItem value="failed">失败</SelectItem>
-              <SelectItem value="cancelled">已取消</SelectItem>
-            </SelectContent>
-          </Select>
-        }
-      />
       <div className="mb-4 flex flex-wrap gap-1.5">
         {KINDS.map((item) => (
           <button

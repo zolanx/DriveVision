@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Search as SearchIcon } from "lucide-react";
 import { createSubscriptions, getSettings, searchMetadata, type MetadataSummary } from "../api";
-import { ErrorBox, Loading, MediaCard, PageHeader, SuccessBox } from "../ui";
+import { ErrorBox, Loading, MediaCard, SuccessBox } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -71,7 +71,6 @@ export default function SearchPage() {
 
   return (
     <section>
-      <PageHeader title="搜索" description="在 TMDB 和豆瓣中查找作品。" />
       <form className="mb-5 flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-3" onSubmit={submit}>
         <div className="relative min-w-[220px] flex-1">
           <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />

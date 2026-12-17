@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Play, RefreshCw, Sparkles } from "lucide-react";
+import { ChevronLeft, ChevronRight, Play, Sparkles } from "lucide-react";
 import { createSubscriptions, discover, type DiscoverGroup, type MetadataSummary } from "../api";
-import { ErrorBox, Loading, MediaCard, PageHeader, SuccessBox, imageUrl } from "../ui";
+import { ErrorBox, Loading, MediaCard, SuccessBox, imageUrl } from "../ui";
 import { Button } from "@/components/ui/button";
 
 export default function DiscoverPage() {
@@ -46,21 +46,6 @@ export default function DiscoverPage() {
 
   return (
     <section>
-      <PageHeader
-        title="推荐"
-        description="来自 TMDB 的热门电影与剧集。"
-        actions={
-          <>
-            <Button asChild variant="default" size="sm">
-              <Link to="/search">搜索</Link>
-            </Button>
-            <Button variant="default" size="sm" onClick={load} disabled={loading}>
-              <RefreshCw className={loading ? "spinner" : ""} />
-              刷新
-            </Button>
-          </>
-        }
-      />
       <ErrorBox message={error} />
       <SuccessBox message={message} />
       {loading ? (

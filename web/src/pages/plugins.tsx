@@ -1,10 +1,9 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, RefreshCw, Upload } from "lucide-react";
+import { Plus, RefreshCw } from "lucide-react";
 import {
   addRepository,
   deleteRepository,
-  installPlugin,
   installRepositoryPlugin,
   listPlugins,
   listRepositories,
@@ -15,7 +14,7 @@ import {
   uninstallPlugin,
   type PluginRow
 } from "../api";
-import { ErrorBox, Loading, PageHeader, formatDate } from "../ui";
+import { ErrorBox, Loading, formatDate } from "../ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -42,7 +41,6 @@ export default function PluginsPage() {
   const [tab, setTab] = useState("installed");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState("");
 
   const load = async () => {
     setLoading(true);
@@ -62,36 +60,8 @@ export default function PluginsPage() {
     void load();
   }, []);
 
-  const upload = async (file: File | undefined) => {
-    if (!file) return;
-    setBusy("upload");
-    setError("");
-    try {
-      await installPlugin(file);
-      toast.success("插件已安装");
-      await load();
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "安装失败");
-    } finally {
-      setBusy("");
-    }
-  };
-
   return (
     <section>
-      <PageHeader
-        title="插件"
-        description="内置插件由 Go 宿主运行；第三方 WASM 插件包通过沙箱托管界面与数据。"
-        actions={
-          <Button asChild variant="primary" size="sm">
-            <label className="cursor-pointer">
-              <Upload />
-              {busy === "upload" ? "安装中…" : "安装本地插件"}
-              <input type="file" accept=".zip" hidden onChange={(event) => upload(event.target.files?.[0])} />
-            </label>
-          </Button>
-        }
-      />
       <ErrorBox message={error} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

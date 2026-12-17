@@ -7,7 +7,7 @@ import {
   triggerInspection,
   type CatalogEntry
 } from "../api";
-import { ErrorBox, Loading, PageHeader, ProgressBar, StatusBadge, imageUrl } from "../ui";
+import { ErrorBox, Loading, ProgressBar, StatusBadge, imageUrl } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -52,15 +52,6 @@ export default function SubscriptionsPage() {
 
   return (
     <section>
-      <PageHeader
-        title="订阅"
-        description={`${entries.length} 个作品正在跟踪。`}
-        actions={
-          <Button asChild variant="primary" size="sm">
-            <Link to="/discover">新增订阅</Link>
-          </Button>
-        }
-      />
       <ErrorBox message={error} />
       {entries.length === 0 ? (
         <div className="flex min-h-44 flex-col items-start justify-center gap-2 rounded-panel border border-dashed border-line-strong bg-surface/60 p-6">

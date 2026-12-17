@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useSearchParams, type SetURLSearchParams } from "react-router-dom";
 import { Search } from "lucide-react";
 import { catalog, type CatalogEntry } from "../api";
-import { ErrorBox, Loading, PageHeader, ProgressBar, StatusBadge, imageUrl } from "../ui";
+import { ErrorBox, Loading, ProgressBar, StatusBadge, imageUrl } from "../ui";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -51,15 +51,6 @@ function LibraryList({
 
   return (
     <section>
-      <PageHeader
-        title="媒体库"
-        description="已订阅和已入库的作品。"
-        actions={
-          <Button asChild variant="primary" size="sm">
-            <Link to="/discover">发现作品</Link>
-          </Button>
-        }
-      />
       <form className="mb-4 flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-3" onSubmit={submit}>
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-ink-muted" />
