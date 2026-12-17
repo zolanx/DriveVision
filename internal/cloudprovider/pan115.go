@@ -304,6 +304,10 @@ func sizeField(value any) any {
 }
 
 func (p *pan115Provider) LoginStart(ctx context.Context, sessionID string) (*LoginStartResult, error) {
+	return p.LoginStartWithClient(ctx, sessionID, "alipaymini")
+}
+
+func (p *pan115Provider) LoginStartWithClient(ctx context.Context, sessionID, requestedClient string) (*LoginStartResult, error) {
 	session := p.sessions.create(sessionID)
 	client := newHTTPRequest("", "")
 	client.headers.Set("Accept", "application/json, text/plain, */*")
@@ -330,9 +334,19 @@ func (p *pan115Provider) LoginStart(ctx context.Context, sessionID string) (*Log
 	session.set("uid", uid)
 	session.set("time", timestamp)
 	session.set("sign", sign)
-	session.set("client", "alipaymini")
+	qrClient := normalizePan115QRClient(requestedClient)
+	session.set("client", qrClient)
 	qrURL := "https://115.com/scan/dg-" + url.QueryEscape(uid)
-	return &LoginStartResult{SessionID: sessionID, URL: qrURL, QRURL: qrURL, Client: "alipaymini"}, nil
+	return &LoginStartResult{SessionID: sessionID, URL: qrURL, QRURL: qrURL, Client: qrClient}, nil
+}
+
+func normalizePan115QRClient(value string) string {
+	switch strings.TrimSpace(value) {
+	case "alipaymini", "wechatmini", "ios", "android", "harmony", "115ipad", "tv", "web":
+		return strings.TrimSpace(value)
+	default:
+		return "alipaymini"
+	}
 }
 
 func (p *pan115Provider) LoginPoll(ctx context.Context, sessionID string) (*LoginPollResult, error) {

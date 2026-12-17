@@ -149,6 +149,19 @@ func serve() error {
 		_ = json.Unmarshal(result, &output)
 		return output, nil
 	}
+	service.CloudValidate = func(callCtx context.Context, accountID int64) (map[string]any, error) {
+		account, _, err := service.CloudAccountCredential(callCtx, accountID)
+		if err != nil {
+			return nil, err
+		}
+		result, err := manager.Invoke(callCtx, account.CloudClientID, "cloud.validate", map[string]any{"accountId": accountID})
+		if err != nil {
+			return nil, err
+		}
+		output := map[string]any{}
+		_ = json.Unmarshal(result, &output)
+		return output, nil
+	}
 	service.PluginNotification = manager.DeliverNotification
 	server := api.New(cfg, db, service, manager, logger)
 	appCtx, appCancel := context.WithCancel(context.Background())

@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -21,11 +22,26 @@ type CloudClientDefinition struct {
 	CredentialTypes []string
 	Capabilities    map[string]bool
 	CredentialHint  string
+	QRClients       []CloudQRClientView
+	CredentialHints map[string]CloudCredentialHintView
 }
 
 func CloudClientDefinitions() []CloudClientDefinition {
 	return []CloudClientDefinition{
-		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": true, "ed2k": true, "subtitleOffline": true, "strm": true}, CredentialHint: "粘贴 115 的完整 Cookie"},
+		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": true, "ed2k": true, "subtitleOffline": true, "strm": true}, CredentialHint: "粘贴 115 的完整 Cookie",
+			QRClients: []CloudQRClientView{
+				{ID: "alipaymini", Label: "支付宝小程序（推荐）"},
+				{ID: "wechatmini", Label: "微信小程序"},
+				{ID: "ios", Label: "iOS客户端"},
+				{ID: "android", Label: "安卓客户端"},
+				{ID: "harmony", Label: "鸿蒙客户端"},
+				{ID: "115ipad", Label: "iPad客户端"},
+				{ID: "tv", Label: "电视端"},
+				{ID: "web", Label: "网页端（不推荐）"},
+			},
+			CredentialHints: map[string]CloudCredentialHintView{
+				"cookie": {Label: "115 Cookie", Placeholder: "粘贴包含 UID、CID、SEID 的完整 Cookie", Help: "扫码登录后会自动保存；手动粘贴时需包含 UID、CID、SEID。"},
+			}},
 		{ID: "quark", Name: "夸克", Description: "夸克网盘客户端。", Accent: "#5b8cff", Mark: "夸", ShareHosts: []string{"quark.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 pan.quark.cn 的完整 Cookie"},
 		{ID: "uc", Name: "UC", Description: "UC 网盘客户端。", Accent: "#f59e0b", Mark: "UC", ShareHosts: []string{"uc.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 drive.uc.cn 的完整 Cookie"},
 		{ID: "guangya", Name: "光雅", Description: "光雅网盘客户端。", Accent: "#8b5cf6", Mark: "光", ShareHosts: []string{"guangyapan.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴光雅网盘的完整 Cookie"},
@@ -53,14 +69,33 @@ func (s *Service) ListCloudClients(ctx context.Context) ([]CloudClientView, erro
 	for _, row := range rows {
 		enabled[row.PluginID] = row.Enabled && row.Status == "installed"
 	}
+	var accounts []store.CloudAccount
+	if err := s.Store.DB.WithContext(ctx).Where("status <> ?", "disabled").Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	counts := map[string][3]int{}
+	for _, account := range accounts {
+		count := counts[account.CloudClientID]
+		count[0]++
+		if account.Status == "connected" {
+			count[1]++
+		}
+		if account.Status == "expired" {
+			count[2]++
+		}
+		counts[account.CloudClientID] = count
+	}
 	output := make([]CloudClientView, 0)
 	for _, definition := range CloudClientDefinitions() {
+		count := counts[definition.ID]
 		output = append(output, CloudClientView{
 			ID: definition.ID, Name: definition.Name, Description: definition.Description,
-			Available: enabled[definition.ID], Enabled: enabled[definition.ID],
+			Available: true, Enabled: enabled[definition.ID],
+			AccountCount: count[0], ConnectedAccountCount: count[1], ExpiredAccountCount: count[2],
 			LoginMethods: definition.LoginMethods, CredentialTypes: definition.CredentialTypes,
 			Capabilities: definition.Capabilities, Accent: definition.Accent, Mark: definition.Mark,
-			ShareHosts: definition.ShareHosts,
+			ShareHosts: definition.ShareHosts, QRClients: definition.QRClients,
+			CredentialHints: definition.CredentialHints,
 		})
 	}
 	return output, nil
@@ -71,19 +106,86 @@ func (s *Service) ListCloudAccounts(ctx context.Context) ([]CloudAccountView, er
 	if err := s.Store.DB.WithContext(ctx).Where("status <> ?", "disabled").Order("id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	installations, err := s.Store.ListPluginInstallations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	enabled := map[string]bool{}
+	for _, row := range installations {
+		enabled[row.PluginID] = row.Enabled && row.Status == "installed"
+	}
 	output := make([]CloudAccountView, 0, len(rows))
 	for _, row := range rows {
-		output = append(output, cloudAccountView(row))
+		output = append(output, s.cloudAccountView(ctx, row, enabled[row.CloudClientID]))
 	}
 	return output, nil
 }
 
-func cloudAccountView(row store.CloudAccount) CloudAccountView {
-	return CloudAccountView{
+func (s *Service) cloudAccountView(ctx context.Context, row store.CloudAccount, clientEnabled bool) CloudAccountView {
+	definition := FindCloudClient(row.CloudClientID)
+	view := CloudAccountView{
 		ID: row.ID, CloudClientID: row.CloudClientID, DisplayName: row.DisplayName,
-		Status: row.Status, QuotaTotal: row.QuotaTotal, QuotaUsed: row.QuotaUsed,
-		CreatedAt: row.CreatedAt.Format(time.RFC3339),
+		Status: row.Status, CredentialType: row.CredentialType,
+		QuotaTotal: row.QuotaTotal, QuotaUsed: row.QuotaUsed,
+		CreatedAt: row.CreatedAt.Format(time.RFC3339), ClientEnabled: clientEnabled,
 	}
+	if definition != nil {
+		view.CloudClientName = definition.Name
+		view.CloudClientMark = definition.Mark
+		view.CloudClientAccent = definition.Accent
+		view.ClientAvailable = true
+	}
+	if row.LastCheckedAt != nil {
+		view.LastCheckedAt = row.LastCheckedAt.Format(time.RFC3339)
+	}
+	if row.ExternalAccountID != nil {
+		view.MaskedAccountID = maskAccountID(*row.ExternalAccountID)
+	}
+	view.EffectiveStatus = effectiveStatus(row, view.ClientAvailable && clientEnabled)
+	var fileCount int64
+	_ = s.Store.DB.WithContext(ctx).Model(&store.CloudFile{}).
+		Where("cloud_account_id = ? AND state = ?", row.ID, "present").Count(&fileCount).Error
+	view.FileCount = int(fileCount)
+	var subscriptionCount int64
+	_ = s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
+		Where("status = ? AND target_cloud_account_id = ?", "active", row.ID).Count(&subscriptionCount).Error
+	view.ActiveSubscriptionCount = int(subscriptionCount)
+	return view
+}
+
+func effectiveStatus(row store.CloudAccount, clientAvailable bool) string {
+	if row.Status == "expired" {
+		return "expired"
+	}
+	if row.Status == "connected" && clientAvailable {
+		return "connected"
+	}
+	return "unavailable"
+}
+
+func maskAccountID(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.HasPrefix(value, "credential:") {
+		return ""
+	}
+	visible := func(part string) string {
+		runes := []rune(part)
+		if len(runes) <= 2 {
+			return strings.Repeat("*", len(runes))
+		}
+		if len(runes) <= 4 {
+			return string(runes[:1]) + "***"
+		}
+		n := 3
+		if len(runes) < 8 {
+			n = 2
+		}
+		return string(runes[:n]) + "****" + string(runes[len(runes)-n:])
+	}
+	if at := strings.Index(value, "@"); at > 0 {
+		return visible(value[:at]) + value[at:]
+	}
+	return visible(value)
 }
 
 func (s *Service) SaveCloudAccount(ctx context.Context, cloudClientID, credential, credentialType, displayName string, reconnectID *int64) (*CloudAccountView, error) {
@@ -100,6 +202,18 @@ func (s *Service) SaveCloudAccount(ctx context.Context, cloudClientID, credentia
 	}
 	if credentialType != "cookie" && credentialType != "token" && credentialType != "sson" {
 		return nil, NewError("VALIDATION_ERROR", "凭据类型不合法。")
+	}
+	if reconnectID != nil {
+		var existing store.CloudAccount
+		if err := s.Store.DB.WithContext(ctx).First(&existing, *reconnectID).Error; err != nil {
+			return nil, NewError("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		if existing.CloudClientID != cloudClientID {
+			return nil, NewError("CLOUD_CLIENT_ACCOUNT_MISMATCH", "所选网盘账号与登录客户端不一致。")
+		}
+		if existing.Status != "expired" {
+			return nil, NewError("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "该网盘账号当前无需重新登录。")
+		}
 	}
 	encrypted, err := s.Encrypt(credential)
 	if err != nil {
@@ -122,8 +236,8 @@ func (s *Service) SaveCloudAccount(ctx context.Context, cloudClientID, credentia
 			if err := s.Store.DB.WithContext(ctx).Model(&existing).Updates(updates).Error; err != nil {
 				return nil, err
 			}
-			view := cloudAccountView(existing)
-			view.Status = "connected"
+			existing.Status = "connected"
+			view := s.cloudAccountView(ctx, existing, s.clientEnabled(ctx, existing.CloudClientID))
 			return &view, nil
 		}
 	}
@@ -138,7 +252,7 @@ func (s *Service) SaveCloudAccount(ctx context.Context, cloudClientID, credentia
 	if err := s.Store.DB.WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
 	}
-	view := cloudAccountView(row)
+	view := s.cloudAccountView(ctx, row, s.clientEnabled(ctx, row.CloudClientID))
 	return &view, nil
 }
 
@@ -147,13 +261,22 @@ func (s *Service) DeleteCloudAccount(ctx context.Context, id int64) error {
 	if err := s.Store.DB.WithContext(ctx).First(&row, id).Error; err != nil {
 		return NewError("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "账号不存在。")
 	}
-	var count int64
+	var subscriptions int64
 	if err := s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
-		Where("target_cloud_account_id = ? AND status = 'active'", id).Count(&count).Error; err != nil {
+		Where("target_cloud_account_id = ? AND status = 'active'", id).Count(&subscriptions).Error; err != nil {
 		return err
 	}
-	if count > 0 {
-		return NewError("ACCOUNT_IN_USE", "该账号仍被活跃订阅使用。")
+	if subscriptions > 0 {
+		return NewError("ACCOUNT_IN_USE", "该账号仍被活跃订阅引用，请先修改订阅目标账号。")
+	}
+	var files int64
+	if err := s.Store.DB.WithContext(ctx).Model(&store.CloudFile{}).
+		Where("cloud_account_id = ? AND state = ?", id, "present").Count(&files).Error; err != nil {
+		return err
+	}
+	if files > 0 {
+		return s.Store.DB.WithContext(ctx).Model(&row).
+			Updates(map[string]any{"status": "disabled", "updated_at": time.Now().UTC()}).Error
 	}
 	return s.Store.DB.WithContext(ctx).Delete(&row).Error
 }
@@ -164,9 +287,99 @@ func (s *Service) RefreshCloudAccount(ctx context.Context, id int64) (*CloudAcco
 		return nil, NewError("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "账号不存在。")
 	}
 	now := time.Now().UTC()
-	_ = s.Store.DB.WithContext(ctx).Model(&row).Updates(map[string]any{"last_checked_at": now, "updated_at": now}).Error
-	view := cloudAccountView(row)
+	updates := map[string]any{"last_checked_at": now, "updated_at": now}
+	if s.CloudValidate != nil {
+		result, err := s.CloudValidate(ctx, id)
+		if err != nil {
+			var appErr *AppError
+			if errors.As(err, &appErr) && appErr.Code == "CLOUD_CLIENT_AUTH_EXPIRED" {
+				_ = s.Store.DB.WithContext(ctx).Model(&row).
+					Updates(map[string]any{"status": "expired", "updated_at": now}).Error
+				row.Status = "expired"
+			}
+			return nil, err
+		}
+		if value, ok := result["quotaTotal"].(float64); ok {
+			total := int64(value)
+			row.QuotaTotal = &total
+			updates["quota_total"] = total
+		}
+		if value, ok := result["total"].(float64); ok {
+			total := int64(value)
+			row.QuotaTotal = &total
+			updates["quota_total"] = total
+		}
+		if value, ok := result["quotaUsed"].(float64); ok {
+			used := int64(value)
+			row.QuotaUsed = &used
+			updates["quota_used"] = used
+		}
+		if value, ok := result["used"].(float64); ok {
+			used := int64(value)
+			row.QuotaUsed = &used
+			updates["quota_used"] = used
+		}
+		if text, _ := result["externalAccountId"].(string); strings.TrimSpace(text) != "" {
+			row.ExternalAccountID = &text
+			updates["external_account_id"] = text
+		}
+		if row.Status == "connected" {
+			updates["status"] = "connected"
+		}
+	}
+	_ = s.Store.DB.WithContext(ctx).Model(&row).Updates(updates).Error
+	row.LastCheckedAt = &now
+	view := s.cloudAccountView(ctx, row, s.clientEnabled(ctx, row.CloudClientID))
 	return &view, nil
+}
+
+func (s *Service) SaveCloudAccountLogin(ctx context.Context, cloudClientID, credential, credentialType, displayName string, reconnectID *int64, externalAccountID string, quotaTotal, quotaUsed *int64) (*CloudAccountView, error) {
+	externalAccountID = strings.TrimSpace(externalAccountID)
+	if reconnectID != nil && externalAccountID != "" {
+		var existing store.CloudAccount
+		if err := s.Store.DB.WithContext(ctx).First(&existing, *reconnectID).Error; err != nil {
+			return nil, NewError("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		if existing.ExternalAccountID != nil &&
+			strings.TrimSpace(*existing.ExternalAccountID) != "" &&
+			strings.TrimSpace(*existing.ExternalAccountID) != externalAccountID {
+			return nil, NewError("CLOUD_CLIENT_ACCOUNT_MISMATCH", "登录账号与目标网盘账号不一致。")
+		}
+	}
+	view, err := s.SaveCloudAccount(ctx, cloudClientID, credential, credentialType, displayName, reconnectID)
+	if err != nil {
+		return nil, err
+	}
+	updates := map[string]any{}
+	if externalAccountID != "" {
+		updates["external_account_id"] = externalAccountID
+	}
+	if quotaTotal != nil {
+		updates["quota_total"] = *quotaTotal
+	}
+	if quotaUsed != nil {
+		updates["quota_used"] = *quotaUsed
+	}
+	if len(updates) > 0 {
+		if err := s.Store.DB.WithContext(ctx).Model(&store.CloudAccount{}).
+			Where("id = ?", view.ID).Updates(updates).Error; err != nil {
+			return nil, err
+		}
+		var row store.CloudAccount
+		if err := s.Store.DB.WithContext(ctx).First(&row, view.ID).Error; err == nil {
+			updated := s.cloudAccountView(ctx, row, s.clientEnabled(ctx, row.CloudClientID))
+			return &updated, nil
+		}
+	}
+	return view, nil
+}
+
+func (s *Service) clientEnabled(ctx context.Context, cloudClientID string) bool {
+	installation, err := s.Store.GetPluginInstallation(ctx, cloudClientID)
+	if err != nil {
+		return false
+	}
+	return installation.Enabled && installation.Status == "installed"
 }
 
 func (s *Service) CloudAccountCredential(ctx context.Context, id int64) (store.CloudAccount, string, error) {

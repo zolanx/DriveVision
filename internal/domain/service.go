@@ -21,6 +21,7 @@ type Service struct {
 	Config             *config.Config
 	Logger             *slog.Logger
 	CloudTransfer      CloudTransferFunc
+	CloudValidate      CloudValidateFunc
 	PluginNotification PluginNotificationFunc
 	HTTPClient         *http.Client
 
@@ -29,6 +30,8 @@ type Service struct {
 }
 
 type PluginNotificationFunc func(ctx context.Context, pluginID string, config map[string]any, title, body string) error
+
+type CloudValidateFunc func(ctx context.Context, accountID int64) (map[string]any, error)
 
 func NewService(db *store.Store, cfg *config.Config, logger *slog.Logger) *Service {
 	if logger == nil {
@@ -327,6 +330,11 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 		return nil, err
 	}
 	for key, value := range patch {
+		if key == "timeZone" {
+			if _, exists := patch["timeZoneName"]; !exists {
+				key = "timeZoneName"
+			}
+		}
 		switch key {
 		case "jyingApiKey":
 			plain, _ := value.(string)
@@ -471,9 +479,12 @@ func mergeModelConfigs(input []ModelConfig, current []ModelConfig, s *Service) [
 		}
 		seen[model.ID] = true
 		existing := byID[model.ID]
-		if model.APIKey == "" && !model.BuiltIn {
+		if model.ClearAPIKey {
+			model.APIKey = ""
+		} else if model.APIKey == "" && !model.BuiltIn {
 			model.APIKey = existing.APIKey
 		}
+		model.ClearAPIKey = false
 		if model.BuiltIn {
 			model.APIKey = ""
 		}
@@ -533,7 +544,7 @@ func decodeModelConfigPatch(value any) ([]ModelConfig, bool) {
 		}
 		output = append(output, ModelConfig{
 			ID: item.ID, Name: item.Name, BaseURL: item.BaseURL, ModelID: item.ModelID,
-			APIKey: apiKey, BuiltIn: isBuiltinModelID(item.ID), Free: isBuiltinModelID(item.ID),
+			APIKey: apiKey, ClearAPIKey: item.Clear, BuiltIn: isBuiltinModelID(item.ID), Free: isBuiltinModelID(item.ID),
 		})
 	}
 	return output, true

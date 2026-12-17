@@ -201,20 +201,139 @@ type ChannelInput struct {
 	Config     map[string]any `json:"config"`
 }
 
+type NotificationEventView struct {
+	Code            string `json:"code"`
+	Label           string `json:"label"`
+	Description     string `json:"description"`
+	Group           string `json:"group"`
+	DefaultSeverity string `json:"defaultSeverity"`
+	DefaultWecom    bool   `json:"defaultWecom"`
+}
+
+type NotificationEventGroupView struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type NotificationChannelDefinitionView struct {
+	Kind              string                  `json:"kind"`
+	Label             string                  `json:"label"`
+	Description       string                  `json:"description"`
+	ConfigFields      []NotificationFieldView `json:"configFields"`
+	DefaultEventCodes []string                `json:"defaultEventCodes"`
+}
+
+type NotificationFieldView struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Type        string `json:"type"`
+	Required    bool   `json:"required"`
+	Secret      bool   `json:"secret"`
+	Placeholder string `json:"placeholder,omitempty"`
+	Help        string `json:"help,omitempty"`
+}
+
+var notificationEventDefinitions = []NotificationEventView{
+	{Code: "inspection.succeeded", Label: "巡检完成", Description: "巡检完成且本次有新入库内容。", Group: "inspection", DefaultSeverity: "info"},
+	{Code: "inspection.partial_failed", Label: "巡检部分失败", Description: "巡检完成，但部分订阅任务失败。", Group: "inspection", DefaultSeverity: "warning", DefaultWecom: true},
+	{Code: "inspection.failed", Label: "巡检失败", Description: "巡检整体失败或异常终止。", Group: "inspection", DefaultSeverity: "error", DefaultWecom: true},
+	{Code: "inspection.cancelled", Label: "巡检已停止", Description: "用户主动停止巡检。", Group: "inspection", DefaultSeverity: "info"},
+	{Code: "subscription.completed", Label: "订阅完成", Description: "电影或剧集订阅已全部入库。", Group: "inspection", DefaultSeverity: "info"},
+	{Code: "account.auth_expired", Label: "网盘登录失效", Description: "网盘账号从已连接变为登录失效。", Group: "account", DefaultSeverity: "warning", DefaultWecom: true},
+	{Code: "organize.finished", Label: "整理任务完成", Description: "手动整理任务成功、部分失败或失败。", Group: "task", DefaultSeverity: "info"},
+	{Code: "reconcile.finished", Label: "核对任务完成", Description: "手动核对任务成功、部分失败或失败。", Group: "task", DefaultSeverity: "info"},
+	{Code: "media.maintenance.finished", Label: "媒体整理任务完成", Description: "扫描入库、媒体清理、文件去重、重命名或作品整理完成。", Group: "task", DefaultSeverity: "info"},
+	{Code: "plugin.run_finished", Label: "插件任务完成", Description: "插件的一次手动或定时任务执行完成。", Group: "task", DefaultSeverity: "info"},
+	{Code: "system.scheduler_failed", Label: "定时巡检失败", Description: "定时任务调度器执行异常。", Group: "system", DefaultSeverity: "error", DefaultWecom: true},
+}
+
+var notificationEventGroups = []NotificationEventGroupView{
+	{ID: "inspection", Label: "巡检与订阅"},
+	{ID: "account", Label: "网盘账号"},
+	{ID: "task", Label: "手动任务"},
+	{ID: "system", Label: "系统"},
+}
+
+func NotificationEvents() []NotificationEventView {
+	return append([]NotificationEventView(nil), notificationEventDefinitions...)
+}
+
+func NotificationEventGroups() []NotificationEventGroupView {
+	return append([]NotificationEventGroupView(nil), notificationEventGroups...)
+}
+
+func NotificationChannelDefinitions() []NotificationChannelDefinitionView {
+	defaultEvents := make([]string, 0)
+	for _, event := range notificationEventDefinitions {
+		if event.DefaultWecom {
+			defaultEvents = append(defaultEvents, event.Code)
+		}
+	}
+	return []NotificationChannelDefinitionView{{
+		Kind: "wecom_robot", Label: "企业微信群机器人", Description: "通过企业微信群机器人 Webhook 发送 Markdown 通知。",
+		ConfigFields: []NotificationFieldView{{
+			Key: "webhookUrl", Label: "Webhook 地址", Type: "password", Required: true, Secret: true,
+			Placeholder: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...",
+			Help:        "只允许企业微信官方机器人地址，Webhook 会加密保存且不会回传浏览器。",
+		}},
+		DefaultEventCodes: defaultEvents,
+	}}
+}
+
 func (s *Service) SaveNotificationChannel(ctx context.Context, id int64, input ChannelInput) (*ChannelView, error) {
 	kind := strings.TrimSpace(input.Kind)
+	name := strings.TrimSpace(input.Name)
+	var row store.NotificationChannel
+	if id > 0 {
+		if err := s.Store.DB.WithContext(ctx).First(&row, id).Error; err != nil {
+			return nil, NewError("NOTIFICATION_CHANNEL_NOT_FOUND", "通知渠道不存在。")
+		}
+		if kind == "" {
+			kind = row.Kind
+		}
+		if name == "" {
+			name = row.Name
+		}
+	}
 	if kind == "" {
 		kind = "wecom_robot"
 	}
-	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		name = "企业微信机器人"
 	}
 	enabled := true
+	if id > 0 {
+		enabled = row.Enabled
+	}
 	if input.Enabled != nil {
 		enabled = *input.Enabled
 	}
-	configBody, err := json.Marshal(input.Config)
+	eventCodes := input.EventCodes
+	if id > 0 && eventCodes == nil {
+		eventCodes = decodeStringArray(row.EventCodes)
+	}
+	if eventCodes == nil {
+		eventCodes = []string{}
+	}
+	now := time.Now().UTC()
+	config := input.Config
+	if config == nil {
+		config = map[string]any{}
+	}
+	if id > 0 {
+		if row.ConfigEncrypted != "" {
+			if plain, decryptErr := s.Decrypt(row.ConfigEncrypted); decryptErr == nil {
+				existing := map[string]any{}
+				if json.Unmarshal([]byte(plain), &existing) == nil {
+					for key, value := range config {
+						existing[key] = value
+					}
+					config = existing
+				}
+			}
+		}
+	}
+	configBody, err := json.Marshal(config)
 	if err != nil {
 		return nil, NewError("NOTIFICATION_CHANNEL_INVALID", "通知渠道配置无效。")
 	}
@@ -222,31 +341,27 @@ func (s *Service) SaveNotificationChannel(ctx context.Context, id int64, input C
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UTC()
-	var row store.NotificationChannel
 	if id > 0 {
-		if err := s.Store.DB.WithContext(ctx).First(&row, id).Error; err != nil {
-			return nil, NewError("NOTIFICATION_CHANNEL_NOT_FOUND", "通知渠道不存在。")
-		}
 		updates := map[string]any{
 			"kind": kind, "name": name, "enabled": enabled,
-			"event_codes": store.JSONString(input.EventCodes), "config_encrypted": encrypted,
+			"event_codes": store.JSONString(eventCodes), "config_encrypted": encrypted,
 			"updated_at": now,
 		}
 		if err := s.Store.DB.WithContext(ctx).Model(&row).Updates(updates).Error; err != nil {
 			return nil, err
 		}
 		row.Kind, row.Name, row.Enabled = kind, name, enabled
+		row.EventCodes = store.JSONString(eventCodes)
 	} else {
 		row = store.NotificationChannel{
 			Kind: kind, Name: name, Enabled: enabled, ConfigEncrypted: encrypted,
-			EventCodes: store.JSONString(input.EventCodes), CreatedAt: now, UpdatedAt: now,
+			EventCodes: store.JSONString(eventCodes), CreatedAt: now, UpdatedAt: now,
 		}
 		if err := s.Store.DB.WithContext(ctx).Create(&row).Error; err != nil {
 			return nil, err
 		}
 	}
-	return &ChannelView{ID: row.ID, Kind: row.Kind, Name: row.Name, Enabled: row.Enabled, EventCodes: input.EventCodes, Configured: true, CreatedAt: row.CreatedAt}, nil
+	return &ChannelView{ID: row.ID, Kind: row.Kind, Name: row.Name, Enabled: row.Enabled, EventCodes: eventCodes, Configured: true, CreatedAt: row.CreatedAt}, nil
 }
 
 func (s *Service) DeleteNotificationChannel(ctx context.Context, id int64) error {

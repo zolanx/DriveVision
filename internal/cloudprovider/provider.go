@@ -63,6 +63,11 @@ type LoginStartResult struct {
 	Client    string `json:"client,omitempty"`
 }
 
+// LoginClientProvider optionally supports provider-specific QR login clients.
+type LoginClientProvider interface {
+	LoginStartWithClient(ctx context.Context, sessionID, client string) (*LoginStartResult, error)
+}
+
 type LoginPollResult struct {
 	Status            string `json:"status"`
 	Credential        string `json:"credential,omitempty"`

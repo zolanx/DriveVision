@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/auth"
+	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/plugins"
 	"github.com/zolanx/drivevision/internal/store"

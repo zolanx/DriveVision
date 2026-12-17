@@ -166,3 +166,49 @@ func TestNotificationDeliveryRetriesAfterFailure(t *testing.T) {
 		t.Fatalf("unexpected notification: %s", encoded)
 	}
 }
+
+func TestNotificationChannelUpdatePreservesOmittedFields(t *testing.T) {
+	service, db, _ := notificationTestService(t)
+	enabled := true
+	channel, err := service.SaveNotificationChannel(context.Background(), 0, ChannelInput{
+		Kind: "sample-wasm", Name: "Sample channel", Enabled: &enabled,
+		EventCodes: []string{"plugin.run_finished"},
+		Config:     map[string]any{"token": "local"},
+	})
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+
+	disabled := false
+	updated, err := service.SaveNotificationChannel(context.Background(), channel.ID, ChannelInput{
+		Name: "Renamed channel", Enabled: &disabled,
+	})
+	if err != nil {
+		t.Fatalf("update channel: %v", err)
+	}
+	if updated.Kind != "sample-wasm" {
+		t.Fatalf("kind was not preserved: %q", updated.Kind)
+	}
+	if updated.Name != "Renamed channel" || updated.Enabled {
+		t.Fatalf("name or enabled was not updated: %+v", updated)
+	}
+	if len(updated.EventCodes) != 1 || updated.EventCodes[0] != "plugin.run_finished" {
+		t.Fatalf("event codes were not preserved: %#v", updated.EventCodes)
+	}
+
+	var row store.NotificationChannel
+	if err := db.DB.First(&row, channel.ID).Error; err != nil {
+		t.Fatalf("load channel: %v", err)
+	}
+	plain, err := service.Decrypt(row.ConfigEncrypted)
+	if err != nil {
+		t.Fatalf("decrypt config: %v", err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal([]byte(plain), &config); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	if config["token"] != "local" {
+		t.Fatalf("config was not preserved: %#v", config)
+	}
+}

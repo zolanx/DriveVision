@@ -1,742 +1,1035 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Bell,
+  CircleCheck,
+  CircleX,
+  Clock,
+  Database,
+  FileVideo,
+  FolderTree,
+  KeyRound,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Save,
+  Settings2,
+  Tags,
+  Trash2,
+  Wifi,
+  X
+} from "lucide-react";
 import {
   clearMetadataCache,
-  createChannel,
-  deleteChannel,
-  deleteModel,
   getSettings,
-  listChannels,
-  saveModels,
+  rebuildStrm,
   saveSettings,
-  testChannel,
   testJying,
-  testModel,
   testPanSou,
-  updateChannel,
-  type ModelConfig,
-  type NotificationChannel,
+  triggerInspection,
+  type MetadataProvider,
+  type NamingPart,
   type Settings
 } from "../api";
 import { ErrorBox, Loading, PageHeader } from "../ui";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input, Textarea } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from "@/components/ui/dialog";
+import { Input, Label, Textarea } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
+import { ModelSettings } from "@/components/settings-model";
+import { NamingPartsBuilder } from "@/components/settings-naming";
+import { NotificationSettingsPanel } from "@/components/settings-notifications";
+
+const tabs = [
+  { id: "system", label: "系统", icon: Settings2 },
+  { id: "inspection", label: "巡检", icon: RefreshCw },
+  { id: "library", label: "媒体库", icon: FolderTree },
+  { id: "strm", label: "STRM", icon: FileVideo },
+  { id: "resources", label: "资源", icon: Database },
+  { id: "notifications", label: "通知", icon: Bell },
+  { id: "metadata", label: "搜索 & 订阅", icon: Tags }
+] as const;
+
+type SettingsTab = (typeof tabs)[number]["id"];
+type SaveGroup =
+  | Exclude<SettingsTab, "notifications">
+  | "inspectionPreferences"
+  | "model"
+  | "naming";
+
+const saveNotices: Record<SaveGroup, string> = {
+  system: "基础设置已保存。新地址会用于后续通知与 STRM；STRM 已启用时会自动重建全部文件。",
+  inspection: "巡检设置已保存。",
+  inspectionPreferences: "巡检偏好已保存。",
+  library: "媒体库设置已保存。目录变更不会自动移动已有文件。",
+  strm: "STRM 设置已保存。",
+  model: "模型设置已保存，切换的模型从下一次请求生效。",
+  resources: "资源设置已保存，PanSou 与聚影配置从下一次请求生效。",
+  metadata: "搜索数据源已保存，从下一次请求生效。",
+  naming: "整理命名已保存。新规则用于后续入库与手动重新整理，不会自动重命名已有文件。"
+};
+
+const subtitleLanguageOptions = [
+  { value: "zh-CN", label: "简体中文" },
+  { value: "zh-TW", label: "繁体中文" },
+  { value: "en", label: "英文" },
+  { value: "fr", label: "法语" },
+  { value: "de", label: "德语" },
+  { value: "ja", label: "日本语" }
+];
+
+const restrictedRatingScopeOptions = [
+  { value: "source", label: "A：来源国家（地区）分级规则", description: "只依据来源国家（地区）判断是否为限制级" },
+  { value: "all", label: "B：所有国家（地区）分级规则", description: "汇总所有国家（地区），只要有一个是限制级就判断为限制级" }
+];
+
+const directoryPresets = [
+  {
+    id: "simple",
+    name: "简单目录",
+    description: "动画优先，其余按电影、电视剧归档。",
+    rules: `动漫:\n  genre_ids: "16"\n电影:\n  media_type: "movie"\n电视剧:\n  media_type: "tv"\n`
+  },
+  {
+    id: "restricted",
+    name: "限制级目录",
+    description: "先归档限制级，其余再按动画、电影、电视剧归档。",
+    rules: `限制级:\n  restricted: true\n动漫:\n  genre_ids: "16"\n电影:\n  media_type: "movie"\n电视剧:\n  media_type: "tv"\n`
+  },
+  {
+    id: "complex",
+    name: "细分目录",
+    description: "细分限制级、儿童、电影题材与剧集地区，并带兜底目录。",
+    rules: `限制级:\n  restricted: true\n儿童:\n  genre_ids: "10762"\n电影:\n  media_type: "movie"\n  动画电影:\n    genre_ids: "16"\n  华语电影:\n    original_language: "zh,cn,bo,za"\n  外语电影:\n电视剧:\n  media_type: "tv"\n  国漫:\n    genre_ids: "16"\n    country: "CN,TW,HK"\n  日漫:\n    genre_ids: "16"\n    country: "JP"\n  动漫:\n    genre_ids: "16"\n  纪录片:\n    genre_ids: "99"\n  综艺:\n    genre_ids: "10764,10767"\n  国产剧:\n    country: "CN,TW,HK"\n  欧美剧:\n    country: "US,FR,GB,DE,ES,IT,NL,PT,RU,UK"\n  日韩剧:\n    country: "JP,KP,KR,TH,IN,SG"\n  未分类:\n`
+  }
+];
+
+const MAX_INSPECTION_TIMES = 8;
+
+function nextAvailableInspectionTime(times: string[]) {
+  for (let hour = 0; hour < 24; hour += 1) {
+    const candidate = `${String(hour).padStart(2, "0")}:00`;
+    if (!times.includes(candidate)) return candidate;
+  }
+  return "";
+}
+
+function splitList(value: string) {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
 
 export default function SettingsPage() {
   const toast = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [channels, setChannels] = useState<NotificationChannel[]>([]);
-  const [draft, setDraft] = useState<Record<string, unknown>>({});
-  const [providerValues, setProviderValues] = useState<Record<string, Record<string, string>>>({});
-  const [providerSecrets, setProviderSecrets] = useState<Record<string, Record<string, string>>>({});
-  const [models, setModels] = useState<ModelConfig[]>([]);
-  const [error, setError] = useState("");
+  const [form, setForm] = useState<Settings | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("inspection");
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState("");
-  const [channelForm, setChannelForm] = useState({ name: "", webhook: "", events: "" });
+  const [error, setError] = useState("");
+  const [pendingGroup, setPendingGroup] = useState<SaveGroup | null>(null);
+  const [inspectionDraft, setInspectionDraft] = useState("");
+  const [inspectionTimeError, setInspectionTimeError] = useState("");
+  const [triggeringInspection, setTriggeringInspection] = useState(false);
+  const [pendingPreset, setPendingPreset] = useState<(typeof directoryPresets)[number] | null>(null);
+  const [resourceDialog, setResourceDialog] = useState<"pansou" | "jying" | null>(null);
+  const [resourceSnapshot, setResourceSnapshot] = useState<Settings | null>(null);
+  const [panSouTesting, setPanSouTesting] = useState(false);
+  const [panSouResult, setPanSouResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [jyingTesting, setJyingTesting] = useState(false);
+  const [jyingResult, setJyingResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [jyingApiKey, setJyingApiKey] = useState("");
+  const [clearJyingApiKey, setClearJyingApiKey] = useState(false);
+  const [clearCacheOpen, setClearCacheOpen] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [rebuildingStrm, setRebuildingStrm] = useState(false);
+  const [sourcePreferencesText, setSourcePreferencesText] = useState("");
+  const mountedRef = useRef(true);
 
-  const load = async () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    void load();
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  async function load() {
     setLoading(true);
     setError("");
     try {
-      const [settingsValue, channelValue] = await Promise.all([getSettings(), listChannels()]);
-      setSettings(settingsValue);
-      setModels(settingsValue.modelConfigs ?? []);
-      setChannels(channelValue ?? []);
-      setDraft({
-        appBaseUrl: settingsValue.appBaseUrl,
-        libraryRoot: settingsValue.libraryRoot,
-        strmEnabled: settingsValue.strmEnabled,
-        strmRoot: settingsValue.strmRoot,
-        strmPlaybackMode: settingsValue.strmPlaybackMode,
-        timeZone: settingsValue.timeZone,
-        proxyHttp: settingsValue.proxyHttp ?? "",
-        proxyHttps: settingsValue.proxyHttps ?? "",
-        proxyNoProxy: settingsValue.proxyNoProxy ?? "",
-        inspectionTimes: (settingsValue.inspectionTimes ?? []).join(", "),
-        inspectionConcurrency: settingsValue.inspectionConcurrency,
-        panSouEnabled: settingsValue.panSouEnabled,
-        panSouBaseUrl: settingsValue.panSouBaseUrl,
-        jyingEnabled: settingsValue.jyingEnabled,
-        jyingApiKey: "",
-        defaultMetadataSource: settingsValue.defaultMetadataSource,
-        searchMetadataSources: (settingsValue.searchMetadataSources ?? []).join(", "),
-        subtitleLanguages: (settingsValue.subtitleLanguages ?? []).join(", "),
-        sourcePreferences: (settingsValue.sourcePreferences ?? []).join(", "),
-        episodePadding: settingsValue.episodePadding,
-        episodePaddingFields: (settingsValue.episodePaddingFields ?? []).join(", "),
-        retryDelaysSeconds: (settingsValue.retryDelaysSeconds ?? []).join(", "),
-        customDirectoryRules: settingsValue.customDirectoryRules,
-        restrictedRatingScope: settingsValue.restrictedRatingScope
-      });
-      const values: Record<string, Record<string, string>> = {};
-      for (const provider of settingsValue.metadataProviders ?? []) {
-        values[provider.id] = {};
-        for (const field of provider.fields) {
-          if (field.secret) continue;
-          values[provider.id][field.key] = String(provider.values[field.key] ?? "");
-        }
-      }
-      setProviderValues(values);
-      setProviderSecrets({});
+      const value = await getSettings();
+      if (!mountedRef.current) return;
+      setSettings(value);
+      setForm(value);
+      setInspectionDraft(nextAvailableInspectionTime(value.inspectionTimes ?? []));
+      setSourcePreferencesText((value.sourcePreferences ?? []).join(", "));
+      setJyingApiKey("");
+      setClearJyingApiKey(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "加载失败");
+      if (mountedRef.current) setError(caught instanceof Error ? caught.message : "设置加载失败");
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  };
+  }
 
-  useEffect(() => {
-    void load();
-  }, []);
+  function update<K extends keyof Settings>(key: K, value: Settings[K]) {
+    setForm((current) => current ? { ...current, [key]: value } : current);
+  }
 
-  const update = (key: string, value: unknown) => setDraft((current) => ({ ...current, [key]: value }));
-
-  const save = async () => {
-    setBusy("save");
+  async function saveGroup(group: SaveGroup, payload?: Record<string, unknown>, successMessage?: string) {
+    if (!form) return false;
+    setPendingGroup(group);
     setError("");
     try {
-      const patch: Record<string, unknown> = {
-        appBaseUrl: draft.appBaseUrl,
-        libraryRoot: draft.libraryRoot,
-        strmEnabled: draft.strmEnabled,
-        strmRoot: draft.strmRoot,
-        strmPlaybackMode: draft.strmPlaybackMode,
-        timeZone: draft.timeZone,
-        proxyHttp: draft.proxyHttp,
-        proxyHttps: draft.proxyHttps,
-        proxyNoProxy: draft.proxyNoProxy,
-        inspectionTimes: splitList(draft.inspectionTimes),
-        inspectionConcurrency: Number(draft.inspectionConcurrency || 1),
-        panSouEnabled: draft.panSouEnabled,
-        panSouBaseUrl: draft.panSouBaseUrl,
-        jyingEnabled: draft.jyingEnabled,
-        defaultMetadataSource: draft.defaultMetadataSource,
-        searchMetadataSources: splitList(draft.searchMetadataSources),
-        subtitleLanguages: splitList(draft.subtitleLanguages),
-        sourcePreferences: splitList(draft.sourcePreferences),
-        episodePadding: Number(draft.episodePadding || 2),
-        episodePaddingFields: splitList(draft.episodePaddingFields),
-        retryDelaysSeconds: splitList(draft.retryDelaysSeconds).map(Number),
-        customDirectoryRules: draft.customDirectoryRules,
-        restrictedRatingScope: draft.restrictedRatingScope,
-        metadataProviderConfigs: providerValues,
-        metadataProviderSecrets: providerSecrets
-      };
-      if (String(draft.jyingApiKey ?? "").trim()) {
-        patch.jyingApiKey = draft.jyingApiKey;
+      const next = await saveSettings(payload ?? buildGroupPayload(group));
+      const keys = savedKeys(group);
+      setForm((current) => {
+        if (!current) return current;
+        const merged = { ...current };
+        for (const key of keys) {
+          (merged as Record<string, unknown>)[key] = (next as unknown as Record<string, unknown>)[key];
+        }
+        return merged;
+      });
+      setSettings(next);
+      if (group === "inspection") {
+        setInspectionDraft(nextAvailableInspectionTime(next.inspectionTimes ?? []));
+        setInspectionTimeError("");
       }
-      const next = await saveSettings(patch);
-      setSettings(next);
-      toast.success("设置已保存");
+      if (group === "inspectionPreferences") {
+        setSourcePreferencesText((next.sourcePreferences ?? []).join(", "));
+      }
+      if (group === "resources") {
+        setJyingApiKey("");
+        setClearJyingApiKey(false);
+        setJyingResult(null);
+      }
+      toast.success(successMessage ?? saveNotices[group]);
+      return true;
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "保存失败");
+      return false;
     } finally {
-      setBusy("");
+      setPendingGroup(null);
     }
-  };
+  }
 
-  const saveNaming = async () => {
-    if (!settings) return;
-    setBusy("naming");
-    try {
-      const next = await saveSettings({ namingParts: settings.namingParts, movieNamingParts: settings.movieNamingParts });
-      setSettings(next);
-      toast.success("命名规则已保存");
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "保存失败");
-    } finally {
-      setBusy("");
+  function buildGroupPayload(group: SaveGroup): Record<string, unknown> {
+    if (!form) return {};
+    switch (group) {
+      case "system":
+        return { appBaseUrl: form.appBaseUrl };
+      case "inspection":
+        return { inspectionTimes: form.inspectionTimes, inspectionConcurrency: form.inspectionConcurrency };
+      case "inspectionPreferences":
+        return { subtitleLanguages: form.subtitleLanguages, sourcePreferences: splitList(sourcePreferencesText) };
+      case "library":
+        return { libraryRoot: form.libraryRoot, customDirectoryRules: form.customDirectoryRules, restrictedRatingScope: form.restrictedRatingScope };
+      case "strm":
+        return { strmEnabled: form.strmEnabled, strmRoot: form.strmRoot, strmPlaybackMode: form.strmPlaybackMode };
+      case "model":
+        return { modelConfigs: form.modelConfigs, activeModelId: form.activeModelId };
+      case "resources":
+        return {
+          panSouEnabled: form.panSouEnabled,
+          panSouBaseUrl: form.panSouBaseUrl,
+          jyingEnabled: form.jyingEnabled,
+          jyingApiKey: clearJyingApiKey ? "" : jyingApiKey.trim() || undefined
+        };
+      case "metadata":
+        return { searchMetadataSources: form.searchMetadataSources };
+      case "naming":
+        return {
+          movieNamingParts: form.movieNamingParts,
+          namingParts: form.namingParts,
+          episodePadding: form.episodePadding,
+          episodePaddingFields: form.episodePaddingFields
+        };
     }
-  };
+  }
 
-  const saveModelList = async () => {
-    setBusy("models");
-    try {
-      const result = await saveModels(models);
-      setModels(result.modelConfigs);
-      toast.success("模型配置已保存");
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "保存失败");
-    } finally {
-      setBusy("");
+  function savedKeys(group: SaveGroup): (keyof Settings)[] {
+    switch (group) {
+      case "system": return ["appBaseUrl"];
+      case "inspection": return ["inspectionTimes", "inspectionConcurrency"];
+      case "inspectionPreferences": return ["subtitleLanguages", "sourcePreferences"];
+      case "library": return ["libraryRoot", "customDirectoryRules", "restrictedRatingScope"];
+      case "strm": return ["strmEnabled", "strmRoot", "strmPlaybackMode"];
+      case "model": return ["modelConfigs", "activeModelId"];
+      case "resources": return ["panSouEnabled", "panSouBaseUrl", "jyingEnabled", "jyingApiKeyConfigured"];
+      case "metadata": return ["searchMetadataSources", "metadataProviders"];
+      case "naming": return ["movieNamingParts", "namingParts", "episodePadding", "episodePaddingFields"];
     }
-  };
+  }
+
+  function addInspectionTime() {
+    if (!form) return;
+    if (!/^\d{2}:\d{2}$/.test(inspectionDraft)) return setInspectionTimeError("请选择有效的巡检时间。");
+    if (form.inspectionTimes.includes(inspectionDraft)) return setInspectionTimeError("该巡检时间已存在。");
+    if (form.inspectionTimes.length >= MAX_INSPECTION_TIMES) return setInspectionTimeError(`最多添加 ${MAX_INSPECTION_TIMES} 个巡检时间。`);
+    const next = [...form.inspectionTimes, inspectionDraft].sort((left, right) => left.localeCompare(right));
+    update("inspectionTimes", next);
+    setInspectionDraft(nextAvailableInspectionTime(next));
+    setInspectionTimeError("");
+  }
+
+  function removeInspectionTime(time: string) {
+    if (!form) return;
+    if (form.inspectionTimes.length === 1) return setInspectionTimeError("至少保留 1 个巡检时间。");
+    update("inspectionTimes", form.inspectionTimes.filter((item) => item !== time));
+    setInspectionTimeError("");
+  }
+
+  async function triggerInspectionNow() {
+    setTriggeringInspection(true);
+    try {
+      const result = await triggerInspection();
+      toast.success(result.taskCount > 0 ? `巡检已启动，共 ${result.taskCount} 个任务。` : "巡检已创建；当前没有活跃订阅。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "巡检触发失败。");
+    } finally {
+      setTriggeringInspection(false);
+    }
+  }
+
+  async function runPanSouTest() {
+    if (!form) return;
+    const baseUrl = form.panSouBaseUrl.trim();
+    if (!baseUrl) return setPanSouResult({ ok: false, message: "请先填写 PanSou 地址。" });
+    setPanSouTesting(true);
+    setPanSouResult(null);
+    try {
+      const result = await testPanSou(baseUrl);
+      const health = result.health as { status?: string; plugins?: unknown[]; channels?: unknown[] } | undefined;
+      if (health?.status && health.status.toLowerCase() !== "ok") {
+        setPanSouResult({ ok: false, message: `盘搜服务可达，但返回状态：${health.status}。` });
+      } else {
+        const details = [
+          health?.plugins?.length ? `${health.plugins.length} 个插件` : "",
+          health?.channels?.length ? `${health.channels.length} 个频道` : ""
+        ].filter(Boolean).join("、");
+        setPanSouResult({ ok: true, message: `盘搜可用：耗时 ${result.latencyMs} ms${details ? `，已加载 ${details}。` : "。"}` });
+      }
+    } catch (caught) {
+      setPanSouResult({ ok: false, message: `盘搜不可用：${caught instanceof Error ? caught.message : "连接测试失败。"}` });
+    } finally {
+      setPanSouTesting(false);
+    }
+  }
+
+  async function runJyingTest() {
+    if (clearJyingApiKey) return setJyingResult({ ok: false, message: "已选择清除聚影 API Key。" });
+    const apiKey = jyingApiKey.trim();
+    if (!apiKey && !form?.jyingApiKeyConfigured) return setJyingResult({ ok: false, message: "请先填写聚影 API Key。" });
+    setJyingTesting(true);
+    setJyingResult(null);
+    try {
+      const result = await testJying(apiKey);
+      setJyingResult({ ok: true, message: `聚影可用：耗时 ${result.latencyMs} ms。` });
+    } catch (caught) {
+      setJyingResult({ ok: false, message: `聚影不可用：${caught instanceof Error ? caught.message : "连接测试失败。"}` });
+    } finally {
+      setJyingTesting(false);
+    }
+  }
+
+  function openResourceDialog(kind: "pansou" | "jying") {
+    if (!form) return;
+    setResourceSnapshot(form);
+    setPanSouResult(null);
+    setJyingResult(null);
+    setError("");
+    setResourceDialog(kind);
+  }
+
+  function closeResourceDialog() {
+    if (resourceSnapshot) setForm(resourceSnapshot);
+    setResourceSnapshot(null);
+    setJyingApiKey("");
+    setClearJyingApiKey(false);
+    setPanSouResult(null);
+    setJyingResult(null);
+    setError("");
+    setResourceDialog(null);
+  }
+
+  async function saveResourceDialog() {
+    if (resourceDialog === "pansou" && !form?.panSouBaseUrl.trim()) {
+      setError("请填写 PanSou 地址。");
+      return;
+    }
+    const saved = await saveGroup("resources");
+    if (saved) {
+      setResourceSnapshot(null);
+      setResourceDialog(null);
+    }
+  }
+
+  async function rebuildStrmFiles() {
+    setRebuildingStrm(true);
+    try {
+      const result = await rebuildStrm() as { generated?: number; failed?: number; unsupported?: number; skipped?: number };
+      const message = `已生成 ${result.generated ?? 0} 个，失败 ${result.failed ?? 0} 个，不支持 ${result.unsupported ?? 0} 个，跳过 ${result.skipped ?? 0} 个。`;
+      if ((result.failed ?? 0) > 0) toast.warning(message);
+      else toast.success(message);
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "重新生成失败。");
+    } finally {
+      setRebuildingStrm(false);
+    }
+  }
+
+  async function clearCache() {
+    setClearingCache(true);
+    try {
+      const result = await clearMetadataCache();
+      toast.success(`元数据缓存已清理，共删除 ${result.deleted} 条记录。`);
+      setClearCacheOpen(false);
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "清理元数据缓存失败。");
+    } finally {
+      setClearingCache(false);
+    }
+  }
 
   if (loading) return <Loading />;
-  if (!settings) return <ErrorBox message={error || "设置加载失败"} />;
+  if (!settings || !form) return <ErrorBox message={error || "设置加载失败"} />;
+
+  const resourceSources = [
+    form.panSouEnabled ? "PanSou" : "",
+    form.jyingEnabled ? "聚影" : ""
+  ].filter(Boolean);
+  const jyingKeyAvailable = !clearJyingApiKey && Boolean(jyingApiKey.trim() || form.jyingApiKeyConfigured);
 
   return (
-    <section>
-      <PageHeader
-        title="设置"
-        description="基本、元数据、模型、命名和通知配置。"
-        actions={
-          <Button variant="primary" size="sm" onClick={save} disabled={busy !== ""}>
-            {busy === "save" ? "保存中…" : "保存设置"}
-          </Button>
-        }
-      />
+    <section className="space-y-4">
+      <PageHeader title="设置" description="基本、巡检、模型、命名、STRM、资源和通知配置。" />
       <ErrorBox message={error} />
-      <Tabs defaultValue="basic">
-        <TabsList className="mb-4">
-          <TabsTrigger value="basic">基本</TabsTrigger>
-          <TabsTrigger value="metadata">元数据</TabsTrigger>
-          <TabsTrigger value="models">模型</TabsTrigger>
-          <TabsTrigger value="naming">命名</TabsTrigger>
-          <TabsTrigger value="notifications">通知</TabsTrigger>
+      <Tabs value={activeTab} onValueChange={(value) => { setActiveTab(value as SettingsTab); setError(""); }}>
+        <TabsList className="flex h-auto flex-wrap">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <TabsTrigger key={tab.id} value={tab.id} disabled={pendingGroup !== null}>
+                <Icon className="size-4" />
+                {tab.label}
+              </TabsTrigger>
+            );
+          })}
         </TabsList>
-        <TabsContent value="basic" className="space-y-4">
+
+        <TabsContent value="system" className="space-y-4">
           <Card className="p-4">
-            <h2 className="mb-4 mt-0 text-[15px] font-semibold">基础配置</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              <Field label="应用地址">
-                <Input value={String(draft.appBaseUrl ?? "")} onChange={(event) => update("appBaseUrl", event.target.value)} />
-              </Field>
-              <Field label="媒体库根目录">
-                <Input value={String(draft.libraryRoot ?? "")} onChange={(event) => update("libraryRoot", event.target.value)} />
-              </Field>
-              <Field label="时区">
-                <Input value={String(draft.timeZone ?? "")} onChange={(event) => update("timeZone", event.target.value)} />
-              </Field>
-              <Field label="巡检并发数">
-                <Input
-                  type="number"
-                  value={String(draft.inspectionConcurrency ?? 1)}
-                  onChange={(event) => update("inspectionConcurrency", event.target.value)}
-                />
-              </Field>
-              <Field label="巡检时间（逗号分隔）" full>
-                <Input
-                  value={String(draft.inspectionTimes ?? "")}
-                  onChange={(event) => update("inspectionTimes", event.target.value)}
-                />
-              </Field>
-              <Field label="HTTP 代理">
-                <Input value={String(draft.proxyHttp ?? "")} onChange={(event) => update("proxyHttp", event.target.value)} />
-              </Field>
-              <Field label="HTTPS 代理">
-                <Input value={String(draft.proxyHttps ?? "")} onChange={(event) => update("proxyHttps", event.target.value)} />
-              </Field>
-              <Field label="不代理地址" full>
-                <Input value={String(draft.proxyNoProxy ?? "")} onChange={(event) => update("proxyNoProxy", event.target.value)} />
-              </Field>
-              <div className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
-                <div>
-                  <strong className="block text-[13px]">启用 STRM</strong>
-                  <span className="text-[11px] text-ink-muted">生成可直接播放的 STRM 文件</span>
-                </div>
-                <Switch checked={Boolean(draft.strmEnabled)} onCheckedChange={(checked) => update("strmEnabled", checked)} />
-              </div>
-              <Field label="STRM 目录">
-                <Input value={String(draft.strmRoot ?? "")} onChange={(event) => update("strmRoot", event.target.value)} />
-              </Field>
-              <Field label="STRM 播放模式">
-                <Input
-                  value={String(draft.strmPlaybackMode ?? "")}
-                  onChange={(event) => update("strmPlaybackMode", event.target.value)}
-                />
-              </Field>
-              <Field label="盘搜地址">
-                <Input
-                  value={String(draft.panSouBaseUrl ?? "")}
-                  onChange={(event) => update("panSouBaseUrl", event.target.value)}
-                />
-              </Field>
-              <Field label="聚影 API Key">
-                <Input
-                  type="password"
-                  value={String(draft.jyingApiKey ?? "")}
-                  placeholder={settings.jyingApiKeyConfigured ? "已配置，留空不修改" : ""}
-                  onChange={(event) => update("jyingApiKey", event.target.value)}
-                />
-              </Field>
-              <div className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
-                <div>
-                  <strong className="block text-[13px]">启用盘搜</strong>
-                  <span className="text-[11px] text-ink-muted">通过盘搜扩展搜索网盘资源</span>
-                </div>
-                <Switch
-                  checked={Boolean(draft.panSouEnabled)}
-                  onCheckedChange={(checked) => update("panSouEnabled", checked)}
-                />
-              </div>
-              <div className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
-                <div>
-                  <strong className="block text-[13px]">启用聚影</strong>
-                  <span className="text-[11px] text-ink-muted">启用聚影作为资源来源</span>
-                </div>
-                <Switch
-                  checked={Boolean(draft.jyingEnabled)}
-                  onCheckedChange={(checked) => update("jyingEnabled", checked)}
-                />
-              </div>
+            <h2 className="m-0 text-[15px] font-semibold">基础设置</h2>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">服务器的全局功能。</p>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="app-base-url">访问域名</Label>
+              <Input
+                id="app-base-url"
+                type="url"
+                value={form.appBaseUrl}
+                onChange={(event) => update("appBaseUrl", event.target.value)}
+                placeholder="http://192.168.1.10:3000"
+              />
+              <span className="text-[11px] text-ink-muted">
+                外部通知里的“查看详情”和 .strm 播放地址都会使用这个地址，需填写外部设备可访问的盘影 http(s) 地址。
+              </span>
+            </div>
+            <div className="mt-4 rounded-control border border-line bg-surface-inset p-3 text-xs text-ink-muted">
+              保存修改后，STRM 已启用时会自动重建全部 .strm 文件。
+            </div>
+            <div className="mt-4 flex items-center gap-2">
+              <Button variant="primary" size="sm" onClick={() => saveGroup("system")} disabled={pendingGroup !== null}>
+                {pendingGroup === "system" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
             </div>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="inspection" className="space-y-4">
           <Card className="p-4">
-            <h2 className="mb-4 mt-0 text-[15px] font-semibold">目录与检索</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              <Field label="默认元数据源">
-                <Input value={String(draft.defaultMetadataSource ?? "")} onChange={(event) => update("defaultMetadataSource", event.target.value)} />
-              </Field>
-              <Field label="搜索元数据源">
+            <div>
+              <h2 className="m-0 text-[15px] font-semibold">任务</h2>
+              <p className="mb-4 mt-1 text-xs text-ink-muted">设置每日触发时间和同时执行任务数。</p>
+            </div>
+            <div className="grid gap-4">
+              <div className="flex flex-col gap-1.5">
+                <Label>巡检时间</Label>
+                <div className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface-inset p-2">
+                  {form.inspectionTimes.map((time) => (
+                    <span key={time} className="inline-flex items-center gap-1 rounded-control border border-line bg-surface px-2 py-1 text-xs">
+                      <Clock className="size-3.5 text-ink-muted" />
+                      {time}
+                      <button type="button" className="text-ink-muted hover:text-danger" aria-label={`删除巡检时间 ${time}`} onClick={() => removeInspectionTime(time)}>
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                  <div className="inline-flex items-center gap-1">
+                    <Input
+                      type="time"
+                      className="h-8 w-28"
+                      value={inspectionDraft}
+                      disabled={form.inspectionTimes.length >= MAX_INSPECTION_TIMES}
+                      onChange={(event) => {
+                        setInspectionDraft(event.target.value);
+                        setInspectionTimeError("");
+                      }}
+                    />
+                    <Button type="button" size="icon-sm" variant="ghost" aria-label="添加巡检时间" onClick={addInspectionTime}>
+                      <Plus className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+                {inspectionTimeError ? <span className="text-[11px] text-danger">{inspectionTimeError}</span> : null}
+                <span className="text-[11px] text-ink-muted">最多添加 {MAX_INSPECTION_TIMES} 个时间。</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="inspection-concurrency">巡检并发数</Label>
                 <Input
-                  value={String(draft.searchMetadataSources ?? "")}
-                  onChange={(event) => update("searchMetadataSources", event.target.value)}
+                  id="inspection-concurrency"
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={form.inspectionConcurrency}
+                  onChange={(event) => update("inspectionConcurrency", Math.min(10, Math.max(1, Number(event.target.value) || 1)))}
                 />
-              </Field>
-              <Field label="字幕语言">
+                <span className="text-[11px] text-ink-muted">每个网盘账号一次只处理一个任务，不同账号可同时进行。</span>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => saveGroup("inspection")} disabled={pendingGroup !== null}>
+                {pendingGroup === "inspection" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
+              <Button size="sm" onClick={triggerInspectionNow} disabled={pendingGroup !== null || triggeringInspection}>
+                {triggeringInspection ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                立即巡检
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="p-4">
+            <h2 className="m-0 text-[15px] font-semibold">偏好</h2>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">决定巡检时的字幕筛选和候选排序。</p>
+            <div className="grid gap-4">
+              <div className="flex flex-col gap-1.5">
+                <Label>字幕语言</Label>
+                <div className="grid gap-1 rounded-control border border-line bg-surface-inset p-2 sm:grid-cols-3">
+                  {subtitleLanguageOptions.map((option) => {
+                    const checked = form.subtitleLanguages.includes(option.value);
+                    return (
+                      <label key={option.value} className="flex items-center gap-2 rounded-control px-2 py-1 text-xs hover:bg-surface-hover">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            update(
+                              "subtitleLanguages",
+                              checked
+                                ? form.subtitleLanguages.filter((item) => item !== option.value)
+                                : [...form.subtitleLanguages, option.value]
+                            )
+                          }
+                        />
+                        {option.label}
+                      </label>
+                    );
+                  })}
+                </div>
+                <span className="text-[11px] text-ink-muted">可多选，顺序即优先级。</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="source-preferences">片源偏好</Label>
                 <Input
-                  value={String(draft.subtitleLanguages ?? "")}
-                  onChange={(event) => update("subtitleLanguages", event.target.value)}
+                  id="source-preferences"
+                  value={sourcePreferencesText}
+                  placeholder="1080p, WEB-DL, BluRay"
+                  onChange={(event) => setSourcePreferencesText(event.target.value)}
                 />
-              </Field>
-              <Field label="片源偏好">
+                <span className="text-[11px] text-ink-muted">优先根据偏好挑选片源。</span>
+              </div>
+            </div>
+            <div className="mt-4">
+              <Button size="sm" onClick={() => saveGroup("inspectionPreferences")} disabled={pendingGroup !== null}>
+                {pendingGroup === "inspectionPreferences" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="p-4">
+            <ModelSettings
+              models={form.modelConfigs}
+              activeModelId={form.activeModelId}
+              onModelsChange={(models) => update("modelConfigs", models)}
+              onActiveModelChange={(id) => update("activeModelId", id)}
+            />
+            <div className="mt-4">
+              <Button size="sm" onClick={() => saveGroup("model")} disabled={pendingGroup !== null}>
+                {pendingGroup === "model" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="library" className="space-y-4">
+          <Card className="p-4">
+            <h2 className="m-0 text-[15px] font-semibold">分类与目录</h2>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">设置入库路径。</p>
+            <div className="grid gap-4">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="library-root">媒体根目录</Label>
                 <Input
-                  value={String(draft.sourcePreferences ?? "")}
-                  onChange={(event) => update("sourcePreferences", event.target.value)}
+                  id="library-root"
+                  value={form.libraryRoot}
+                  placeholder="/DriveVision"
+                  onChange={(event) => update("libraryRoot", event.target.value)}
                 />
-              </Field>
-              <Field label="重试间隔（秒）">
-                <Input
-                  value={String(draft.retryDelaysSeconds ?? "")}
-                  onChange={(event) => update("retryDelaysSeconds", event.target.value)}
-                />
-              </Field>
-              <Field label="分级范围">
-                <Input
-                  value={String(draft.restrictedRatingScope ?? "")}
-                  onChange={(event) => update("restrictedRatingScope", event.target.value)}
-                />
-              </Field>
-              <Field label="自定义目录规则" full>
+                <span className="text-[11px] text-ink-muted">网盘中的绝对路径。修改后不自动迁移历史文件。</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label>限制级判断规则</Label>
+                <Select value={form.restrictedRatingScope} onValueChange={(value) => update("restrictedRatingScope", value)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {restrictedRatingScopeOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <span className="text-[11px] text-ink-muted">
+                  {restrictedRatingScopeOptions.find((option) => option.value === form.restrictedRatingScope)?.description}
+                </span>
+              </div>
+              <div className="flex flex-col gap-2">
+                <div>
+                  <strong className="text-xs">目录规则预设</strong>
+                  <span className="ml-2 text-[11px] text-ink-muted">点击按钮覆盖下方规则，确认后需点击“保存”。</span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {directoryPresets.map((preset) => (
+                    <Button key={preset.id} type="button" size="sm" title={preset.description} onClick={() => setPendingPreset(preset)}>
+                      {preset.name}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="custom-directory-rules">自定义目录规则</Label>
                 <Textarea
-                  className="min-h-32 font-mono text-xs"
-                  value={String(draft.customDirectoryRules ?? "")}
+                  id="custom-directory-rules"
+                  className="min-h-64 font-mono text-xs"
+                  value={form.customDirectoryRules}
+                  spellCheck={false}
                   onChange={(event) => update("customDirectoryRules", event.target.value)}
                 />
-              </Field>
+                <span className="text-[11px] text-ink-muted">
+                  YAML 键是目录，过滤键作为条件；按从上到下、深度优先命中第一个末级目录。过滤键：media_type、restricted、genre_ids、original_language、country、release_year。
+                </span>
+              </div>
+            </div>
+            <div className="mt-4">
+              <Button size="sm" onClick={() => saveGroup("library")} disabled={pendingGroup !== null}>
+                {pendingGroup === "library" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
             </div>
           </Card>
-        </TabsContent>
-        <TabsContent value="metadata" className="space-y-4">
-          {(settings.metadataProviders ?? []).map((provider) => (
-            <Card className="p-4" key={provider.id}>
-              <div className="mb-3 flex items-start justify-between gap-3">
-                <div>
-                  <h2 className="m-0 text-[15px] font-semibold">{provider.name}</h2>
-                  <p className="mb-0 mt-1 text-xs text-ink-muted">{provider.description}</p>
-                </div>
-                <span className="font-mono text-[11px] text-ink-muted">v{provider.version}</span>
-              </div>
-              <div className="grid gap-3 md:grid-cols-2">
-                {provider.fields.map((field) => (
-                  <Field key={field.key} label={field.label} full={field.type === "textarea"}>
-                    {field.type === "textarea" ? (
-                      <Textarea
-                        value={providerValues[provider.id]?.[field.key] ?? ""}
-                        onChange={(event) =>
-                          setProviderValues((current) => ({
-                            ...current,
-                            [provider.id]: { ...current[provider.id], [field.key]: event.target.value }
-                          }))
-                        }
-                      />
-                    ) : (
-                      <Input
-                        type={field.secret ? "password" : "text"}
-                        value={
-                          field.secret
-                            ? providerSecrets[provider.id]?.[field.key] ?? ""
-                            : providerValues[provider.id]?.[field.key] ?? ""
-                        }
-                        placeholder={field.secret && provider.secretConfigured?.[field.key] ? "已配置，留空不修改" : ""}
-                        onChange={(event) =>
-                          field.secret
-                            ? setProviderSecrets((current) => ({
-                                ...current,
-                                [provider.id]: { ...current[provider.id], [field.key]: event.target.value }
-                              }))
-                            : setProviderValues((current) => ({
-                                ...current,
-                                [provider.id]: { ...current[provider.id], [field.key]: event.target.value }
-                              }))
-                        }
-                      />
-                    )}
-                    {field.help ? <span className="text-[11px] text-ink-muted">{field.help}</span> : null}
-                  </Field>
-                ))}
-              </div>
-            </Card>
-          ))}
-          <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
-            <div>
-              <strong className="block text-[13px]">元数据缓存</strong>
-              <span className="text-[11px] text-ink-muted">清空后下次请求会重新拉取。</span>
-            </div>
-            <Button
-              size="sm"
-              onClick={async () => {
-                try {
-                  const result = await clearMetadataCache();
-                  toast.success(`已清除 ${result.deleted} 条缓存`);
-                } catch (caught) {
-                  toast.error(caught instanceof Error ? caught.message : "清除失败");
-                }
-              }}
-            >
-              清除缓存
-            </Button>
-          </Card>
-        </TabsContent>
-        <TabsContent value="models" className="space-y-4">
+
           <Card className="p-4">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <h2 className="m-0 text-[15px] font-semibold">模型配置</h2>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  onClick={() =>
-                    setModels((current) => [
-                      ...current,
-                      {
-                        id: `model-${Date.now()}`,
-                        name: "新模型",
-                        baseUrl: "https://api.openai.com/v1",
-                        modelId: "",
-                        apiKeyConfigured: false,
-                        builtIn: false,
-                        free: false
-                      }
-                    ])
-                  }
-                >
-                  添加模型
-                </Button>
-                <Button variant="primary" size="sm" onClick={saveModelList} disabled={busy !== ""}>
-                  {busy === "models" ? "保存中…" : "保存模型"}
-                </Button>
+            <h2 className="m-0 text-[15px] font-semibold">整理命名</h2>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">分别决定电影和剧集的入库文件命名；剧集支持集数格式。</p>
+            <div className="grid gap-5">
+              <div className="flex flex-col gap-2">
+                <Label>电影命名</Label>
+                <NamingPartsBuilder
+                  values={form.movieNamingParts}
+                  episodePadding={form.episodePadding}
+                  episodePaddingFields={form.episodePaddingFields}
+                  fields={["titleZh", "titleEn", "year", "resolution", "source", "videoCodec", "audioCodec"]}
+                  showEpisodePadding={false}
+                  movie
+                  onChange={(parts: NamingPart[]) => update("movieNamingParts", parts)}
+                  onEpisodePaddingChange={(value) => update("episodePadding", value)}
+                  onEpisodePaddingFieldsChange={(fields) => update("episodePaddingFields", fields)}
+                />
+              </div>
+              <div className="flex flex-col gap-2">
+                <Label>剧集命名</Label>
+                <NamingPartsBuilder
+                  values={form.namingParts}
+                  episodePadding={form.episodePadding}
+                  episodePaddingFields={form.episodePaddingFields}
+                  onChange={(parts: NamingPart[]) => update("namingParts", parts)}
+                  onEpisodePaddingChange={(value) => update("episodePadding", value)}
+                  onEpisodePaddingFieldsChange={(fields) => update("episodePaddingFields", fields)}
+                />
               </div>
             </div>
-            <div className="space-y-3">
-              {models.map((model, index) => (
-                <div className="rounded-panel border border-line bg-surface-inset p-3" key={model.id}>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <strong className="text-[13px]">{model.name || "未命名模型"}</strong>
-                    {!model.builtIn ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={async () => {
-                          if (!confirm(`删除模型 ${model.name}？`)) return;
-                          try {
-                            await deleteModel(model.id);
-                            setModels((current) => current.filter((item) => item.id !== model.id));
-                            toast.success("模型已删除");
-                          } catch (caught) {
-                            toast.error(caught instanceof Error ? caught.message : "删除失败");
-                          }
-                        }}
-                      >
-                        删除
-                      </Button>
-                    ) : null}
-                  </div>
-                  <div className="grid gap-2 md:grid-cols-2">
-                    <Input
-                      value={model.name}
-                      placeholder="名称"
-                      onChange={(event) =>
-                        setModels((current) =>
-                          current.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, name: event.target.value } : item
-                          )
+            <div className="mt-4">
+              <Button size="sm" onClick={() => saveGroup("naming")} disabled={pendingGroup !== null}>
+                {pendingGroup === "naming" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="strm">
+          <Card className="p-4">
+            <h2 className="m-0 text-[15px] font-semibold">STRM</h2>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">STRM 生成设置。</p>
+            <div className="grid gap-4">
+              <label className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
+                <span>
+                  <strong className="block text-[13px]">启用 STRM</strong>
+                  <span className="text-[11px] text-ink-muted">开启后，新入库或重新整理的视频会生成 .strm 文件。</span>
+                </span>
+                <Switch checked={form.strmEnabled} onCheckedChange={(checked) => update("strmEnabled", checked)} />
+              </label>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="strm-root">STRM 生成目录</Label>
+                <Input id="strm-root" value={form.strmRoot} placeholder="D:\STRM" onChange={(event) => update("strmRoot", event.target.value)} />
+                <span className="text-[11px] text-ink-muted">修改目录不会自动移动已有 STRM 文件。</span>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label>STRM 播放方式</Label>
+                <Select value={form.strmPlaybackMode} onValueChange={(value) => update("strmPlaybackMode", value)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="original">原始画质</SelectItem>
+                    <SelectItem value="transcode">兼容模式</SelectItem>
+                  </SelectContent>
+                </Select>
+                <span className="text-[11px] text-ink-muted">兼容模式仅对夸克生效，优先播放 H.264 转码流；没有可用转码时回退原文件。</span>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => saveGroup("strm")} disabled={pendingGroup !== null}>
+                {pendingGroup === "strm" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
+              <Button size="sm" onClick={rebuildStrmFiles} disabled={rebuildingStrm || !form.strmEnabled}>
+                {rebuildingStrm ? <LoaderCircle className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+                {rebuildingStrm ? "正在生成" : "立即重建"}
+              </Button>
+            </div>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="resources" className="space-y-4">
+          <div>
+            <h2 className="m-0 text-[15px] font-semibold">资源</h2>
+            <p className="mb-0 mt-1 text-xs text-ink-muted">
+              PanSou 与聚影可分别开启或关闭；关闭后巡检不再请求该源，开启的源结果会合并去重。
+            </p>
+          </div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <Card className="p-4">
+              <button type="button" className="w-full text-left" onClick={() => openResourceDialog("pansou")}>
+                <span className="flex items-center gap-2">
+                  <span className={`size-2 rounded-full ${form.panSouEnabled ? "bg-success" : "border border-ink-muted"}`} />
+                  <strong className="text-sm">PanSou</strong>
+                  <Badge>盘搜</Badge>
+                </span>
+                <p className="mb-2 mt-2 text-xs text-ink-muted">公共盘搜或自建实例，参与巡检资源搜索。</p>
+                <span className="block truncate font-mono text-[11px] text-ink-muted">{form.panSouBaseUrl || "未填写地址"}</span>
+                <Badge variant={form.panSouEnabled ? "success" : "default"} className="mt-2">{form.panSouEnabled ? "已启用" : "已停用"}</Badge>
+              </button>
+            </Card>
+            <Card className="p-4">
+              <button type="button" className="w-full text-left" onClick={() => openResourceDialog("jying")}>
+                <span className="flex items-center gap-2">
+                  <span className={`size-2 rounded-full ${form.jyingEnabled && form.jyingApiKeyConfigured ? "bg-success" : "border border-ink-muted"}`} />
+                  <strong className="text-sm">聚影</strong>
+                  <Badge>个人 API</Badge>
+                </span>
+                <p className="mb-2 mt-2 text-xs text-ink-muted">使用个人只读 API Key 查询聚影影片资源。</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <Badge variant={form.jyingApiKeyConfigured ? "info" : "warning"}>{form.jyingApiKeyConfigured ? "已配置 Key" : "待配置 Key"}</Badge>
+                  <Badge variant={form.jyingEnabled ? "success" : "default"}>{form.jyingEnabled ? "已启用" : "已停用"}</Badge>
+                </div>
+              </button>
+            </Card>
+          </div>
+          {resourceSources.length === 0 ? <p className="m-0 text-xs text-ink-muted">当前没有启用任何资源源。</p> : null}
+        </TabsContent>
+
+        <TabsContent value="notifications">
+          <NotificationSettingsPanel />
+        </TabsContent>
+
+        <TabsContent value="metadata" className="space-y-4">
+          <div>
+            <h2 className="m-0 text-[15px] font-semibold">搜索 & 订阅</h2>
+            <p className="mb-0 mt-1 text-xs text-ink-muted">选择参与搜索的元数据源；来源参数在「插件」页的插件设置中维护。</p>
+          </div>
+          <Card className="p-4">
+            <Label>搜索数据源</Label>
+            <div className="mt-2 grid gap-1 rounded-control border border-line bg-surface-inset p-2 sm:grid-cols-2">
+              {form.metadataProviders.filter((provider) => provider.capabilities.search).map((provider) => {
+                const checked = form.searchMetadataSources.includes(provider.id);
+                return (
+                  <label key={provider.id} className="flex items-start gap-2 rounded-control px-2 py-1.5 text-xs hover:bg-surface-hover">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={checked}
+                      onChange={() =>
+                        update(
+                          "searchMetadataSources",
+                          checked
+                            ? form.searchMetadataSources.filter((id) => id !== provider.id)
+                            : [...form.searchMetadataSources, provider.id]
                         )
                       }
                     />
+                    <span>
+                      <strong className="block text-ink">{provider.name}</strong>
+                      <span className="block text-[11px] text-ink-muted">{provider.description}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+            <span className="mt-1 block text-[11px] text-ink-muted">可多选；至少保留一个搜索数据源。</span>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => saveGroup("metadata")} disabled={pendingGroup !== null}>
+                {pendingGroup === "metadata" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
+              <Button size="sm" variant="danger" onClick={() => setClearCacheOpen(true)} disabled={clearingCache}>
+                {clearingCache ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                清理缓存
+              </Button>
+            </div>
+          </Card>
+          <div>
+            <h3 className="mb-2 mt-0 text-sm font-semibold">元数据源</h3>
+            <div className="grid gap-3 md:grid-cols-2">
+              {form.metadataProviders.map((provider) => (
+                <MetadataProviderCard key={provider.id} provider={provider} />
+              ))}
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      <Dialog open={resourceDialog !== null} onOpenChange={(open) => !open && closeResourceDialog()}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{resourceDialog === "pansou" ? "PanSou" : "聚影"}</DialogTitle>
+            <DialogDescription>
+              {resourceDialog === "pansou"
+                ? "配置盘搜地址并测试连通性；停用后巡检不再请求该源。"
+                : "配置聚影个人只读 API Key；Key 只在服务端加密保存。"}
+            </DialogDescription>
+          </DialogHeader>
+          {resourceDialog && form ? (
+            <div className="grid gap-4">
+              <label className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
+                <span>
+                  <strong className="block text-[13px]">{resourceDialog === "pansou" ? "启用 PanSou" : "启用聚影"}</strong>
+                  <span className="text-[11px] text-ink-muted">
+                    {resourceDialog === "pansou"
+                      ? form.panSouEnabled ? "已启用，巡检会请求 PanSou。" : "已停用，巡检不会请求 PanSou。"
+                      : form.jyingEnabled ? "已启用，巡检会请求聚影。" : "已停用，巡检不会请求聚影。"}
+                  </span>
+                </span>
+                <Switch
+                  checked={resourceDialog === "pansou" ? form.panSouEnabled : form.jyingEnabled}
+                  onCheckedChange={(checked) =>
+                    resourceDialog === "pansou" ? update("panSouEnabled", checked) : update("jyingEnabled", checked)
+                  }
+                />
+              </label>
+              {resourceDialog === "pansou" ? (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="pansou-base-url">PanSou 地址</Label>
+                  <div className="flex gap-2">
                     <Input
-                      value={model.baseUrl}
-                      placeholder="Base URL"
-                      onChange={(event) =>
-                        setModels((current) =>
-                          current.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, baseUrl: event.target.value } : item
-                          )
-                        )
-                      }
-                    />
-                    <Input
-                      value={model.modelId}
-                      placeholder="模型 ID"
-                      onChange={(event) =>
-                        setModels((current) =>
-                          current.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, modelId: event.target.value } : item
-                          )
-                        )
-                      }
-                    />
-                    <Input
-                      type="password"
-                      value={model.apiKey ?? ""}
-                      placeholder={model.apiKeyConfigured ? "已配置，留空不修改" : "API Key"}
-                      onChange={(event) =>
-                        setModels((current) =>
-                          current.map((item, itemIndex) =>
-                            itemIndex === index ? { ...item, apiKey: event.target.value } : item
-                          )
-                        )
-                      }
-                    />
-                  </div>
-                  <div className="mt-2">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={async () => {
-                        try {
-                          const result = await testModel({
-                            baseUrl: model.baseUrl,
-                            modelId: model.modelId,
-                            apiKey: model.apiKey
-                          });
-                          toast.success(`连接成功（${result.latencyMs} ms）`);
-                        } catch (caught) {
-                          toast.error(caught instanceof Error ? caught.message : "测试失败");
-                        }
+                      id="pansou-base-url"
+                      value={form.panSouBaseUrl}
+                      placeholder="https://pansou.app"
+                      onChange={(event) => {
+                        update("panSouBaseUrl", event.target.value);
+                        setPanSouResult(null);
                       }}
-                    >
+                    />
+                    <Button size="sm" onClick={runPanSouTest} disabled={panSouTesting || !form.panSouBaseUrl.trim()}>
+                      {panSouTesting ? <LoaderCircle className="size-4 animate-spin" /> : <Wifi className="size-4" />}
                       测试连接
                     </Button>
                   </div>
+                  <span className="text-[11px] text-ink-muted">测试只会访问当前输入地址，不会保存设置。</span>
+                  {panSouResult ? <TestResult result={panSouResult} /> : null}
                 </div>
-              ))}
-            </div>
-          </Card>
-        </TabsContent>
-        <TabsContent value="naming" className="space-y-4">
-          <Card className="p-4">
-            <div className="mb-4 flex items-center justify-between gap-2">
-              <h2 className="m-0 text-[15px] font-semibold">命名规则</h2>
-              <Button size="sm" onClick={saveNaming} disabled={busy !== ""}>
-                {busy === "naming" ? "保存中…" : "保存命名"}
-              </Button>
-            </div>
-            <div className="grid gap-4 lg:grid-cols-2">
-              <NamingEditor
-                title="剧集"
-                parts={settings.namingParts ?? []}
-                onChange={(parts) => setSettings({ ...settings, namingParts: parts })}
-              />
-              <NamingEditor
-                title="电影"
-                parts={settings.movieNamingParts ?? []}
-                onChange={(parts) => setSettings({ ...settings, movieNamingParts: parts })}
-              />
-            </div>
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              <Field label="集数补零">
-                <Input
-                  type="number"
-                  value={String(settings.episodePadding ?? 2)}
-                  onChange={(event) =>
-                    setSettings({ ...settings, episodePadding: Number(event.target.value) })
-                  }
-                />
-              </Field>
-              <Field label="补零字段（逗号分隔）">
-                <Input
-                  value={(settings.episodePaddingFields ?? []).join(", ")}
-                  onChange={(event) =>
-                    setSettings({ ...settings, episodePaddingFields: splitList(event.target.value) })
-                  }
-                />
-              </Field>
-            </div>
-          </Card>
-        </TabsContent>
-        <TabsContent value="notifications" className="space-y-4">
-          <Card className="p-4">
-            <h2 className="mb-3 mt-0 text-[15px] font-semibold">通知渠道</h2>
-            {channels.length === 0 ? (
-              <p className="m-0 text-[13px] text-ink-muted">还没有通知渠道。</p>
-            ) : (
-              <div className="space-y-2">
-                {channels.map((channel) => (
-                  <div className="flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface-inset p-3" key={channel.id}>
-                    <div className="min-w-0 flex-1">
-                      <strong className="block text-[13px]">{channel.name}</strong>
-                      <span className="text-[11px] text-ink-muted">
-                        {channel.kind} · {(channel.eventCodes ?? []).join(" / ") || "未配置事件"}
-                      </span>
-                    </div>
+              ) : (
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="jying-api-key">聚影 API Key</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="jying-api-key"
+                      type="password"
+                      value={jyingApiKey}
+                      placeholder={form.jyingApiKeyConfigured ? "已保存，留空保持不变" : "填写聚影个人 API Key"}
+                      disabled={clearJyingApiKey}
+                      onChange={(event) => {
+                        setJyingApiKey(event.target.value);
+                        setJyingResult(null);
+                      }}
+                    />
                     <Button
                       size="sm"
-                      onClick={async () => {
-                        try {
-                          await testChannel(channel.id);
-                          toast.success("测试通知已发送");
-                        } catch (caught) {
-                          toast.error(caught instanceof Error ? caught.message : "发送失败");
-                        }
-                      }}
+                      onClick={runJyingTest}
+                      disabled={jyingTesting || clearJyingApiKey || (!jyingApiKey.trim() && !form.jyingApiKeyConfigured)}
                     >
-                      测试
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={async () => {
-                        try {
-                          await updateChannel(channel.id, { enabled: !channel.enabled });
-                          await load();
-                        } catch (caught) {
-                          toast.error(caught instanceof Error ? caught.message : "更新失败");
-                        }
-                      }}
-                    >
-                      切换
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={async () => {
-                        if (!confirm(`删除通知渠道 ${channel.name}？`)) return;
-                        try {
-                          await deleteChannel(channel.id);
-                          await load();
-                        } catch (caught) {
-                          toast.error(caught instanceof Error ? caught.message : "删除失败");
-                        }
-                      }}
-                    >
-                      删除
+                      {jyingTesting ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
+                      测试连接
                     </Button>
                   </div>
-                ))}
-              </div>
-            )}
-          </Card>
-          <Card className="p-4">
-            <h2 className="mb-3 mt-0 text-[15px] font-semibold">新增企业微信渠道</h2>
-            <div className="grid gap-3 md:grid-cols-2">
-              <Field label="名称">
-                <Input value={channelForm.name} onChange={(event) => setChannelForm({ ...channelForm, name: event.target.value })} />
-              </Field>
-              <Field label="Webhook">
-                <Input value={channelForm.webhook} onChange={(event) => setChannelForm({ ...channelForm, webhook: event.target.value })} />
-              </Field>
-              <Field label="事件（逗号分隔）" full>
-                <Input value={channelForm.events} onChange={(event) => setChannelForm({ ...channelForm, events: event.target.value })} />
-              </Field>
+                  <span className="text-[11px] text-ink-muted">
+                    使用聚影个人只读接口 X-API-Key；Key 只在服务端加密保存，不会回传到浏览器。
+                  </span>
+                  {form.jyingApiKeyConfigured ? (
+                    <label className="flex items-center gap-2 text-xs text-ink-secondary">
+                      <input
+                        type="checkbox"
+                        checked={clearJyingApiKey}
+                        onChange={(event) => {
+                          setClearJyingApiKey(event.target.checked);
+                          setJyingResult(null);
+                        }}
+                      />
+                      清除已保存的聚影 API Key
+                    </label>
+                  ) : null}
+                  {form.jyingEnabled && !jyingKeyAvailable ? (
+                    <span className="text-[11px] text-warning">已启用但尚未配置 Key；保存后巡检会跳过聚影，补上 Key 才会参与搜索。</span>
+                  ) : null}
+                  {jyingResult ? <TestResult result={jyingResult} /> : null}
+                </div>
+              )}
+              {error ? <p className="m-0 text-xs text-danger">{error}</p> : null}
             </div>
+          ) : null}
+          <DialogFooter>
+            <Button variant="ghost" onClick={closeResourceDialog} disabled={pendingGroup !== null}>取消</Button>
+            <Button variant="primary" onClick={saveResourceDialog} disabled={pendingGroup !== null}>
+              {pendingGroup === "resources" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+              保存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={pendingPreset !== null} onOpenChange={(open) => !open && setPendingPreset(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认覆盖当前规则？</DialogTitle>
+            <DialogDescription>
+              {pendingPreset ? `将用「${pendingPreset.name}」覆盖当前 YAML 规则。覆盖后仍需点击“保存”才会生效。` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setPendingPreset(null)}>取消</Button>
             <Button
-              className="mt-3"
-              variant="primary"
-              size="sm"
-              onClick={async () => {
-                try {
-                  await createChannel({
-                    kind: "wecom",
-                    name: channelForm.name,
-                    enabled: true,
-                    eventCodes: splitList(channelForm.events),
-                    config: { webhook: channelForm.webhook },
-                  });
-                  setChannelForm({ name: "", webhook: "", events: "" });
-                  toast.success("渠道已创建");
-                  await load();
-                } catch (caught) {
-                  toast.error(caught instanceof Error ? caught.message : "创建失败");
-                }
+              variant="danger"
+              onClick={() => {
+                if (!pendingPreset) return;
+                update("customDirectoryRules", pendingPreset.rules);
+                toast.success(`已载入「${pendingPreset.name}」，保存后对新媒体生效。`);
+                setPendingPreset(null);
               }}
             >
-              创建渠道
+              覆盖规则
             </Button>
-          </Card>
-          <Card className="p-4">
-            <h2 className="mb-3 mt-0 text-[15px] font-semibold">外部服务测试</h2>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                onClick={async () => {
-                  try {
-                    const result = await testPanSou(String(draft.panSouBaseUrl ?? ""));
-                    toast.success(`PanSou 正常（${result.latencyMs} ms）`);
-                  } catch (caught) {
-                    toast.error(caught instanceof Error ? caught.message : "测试失败");
-                  }
-                }}
-              >
-                测试 PanSou
-              </Button>
-              <Button
-                size="sm"
-                onClick={async () => {
-                  try {
-                    await testJying(String(draft.jyingApiKey ?? ""));
-                    toast.success("JYing 正常");
-                  } catch (caught) {
-                    toast.error(caught instanceof Error ? caught.message : "测试失败");
-                  }
-                }}
-              >
-                测试 JYing
-              </Button>
-            </div>
-          </Card>
-        </TabsContent>
-      </Tabs>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={clearCacheOpen} onOpenChange={setClearCacheOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>清理元数据缓存？</DialogTitle>
+            <DialogDescription>
+              会删除全部已缓存的元数据详情与季集数据。下一次巡检或页面请求会重新访问对应元数据源。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setClearCacheOpen(false)} disabled={clearingCache}>取消</Button>
+            <Button variant="danger" onClick={clearCache} disabled={clearingCache}>
+              {clearingCache ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+              清理缓存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
 
-function Field({ label, children, full }: { label: string; children: React.ReactNode; full?: boolean }) {
+function TestResult({ result }: { result: { ok: boolean; message: string } }) {
   return (
-    <label className={`flex flex-col gap-1.5 ${full ? "md:col-span-2" : ""}`}>
-      <span className="text-xs font-medium text-ink-secondary">{label}</span>
-      {children}
-    </label>
+    <span className={`flex items-start gap-1.5 text-[11px] ${result.ok ? "text-success" : "text-danger"}`}>
+      {result.ok ? <CircleCheck className="mt-0.5 size-3.5 shrink-0" /> : <CircleX className="mt-0.5 size-3.5 shrink-0" />}
+      <span>{result.message}</span>
+    </span>
   );
 }
 
-function NamingEditor({
-  title,
-  parts,
-  onChange
-}: {
-  title: string;
-  parts: Array<{ type: string; value: string }>;
-  onChange: (parts: Array<{ type: string; value: string }>) => void;
-}) {
+function MetadataProviderCard({ provider }: { provider: MetadataProvider }) {
+  const secretFields = provider.fields.filter((field) => field.secret);
+  const configured = secretFields.filter((field) => provider.secretConfigured[field.key]).length;
+  const secretLabel = secretFields.length === 0
+    ? "无需密钥"
+    : configured === 0
+      ? "未配置"
+      : configured === secretFields.length
+        ? "已配置"
+        : `${configured}/${secretFields.length} 已配置`;
+  const secretVariant = secretFields.length === 0
+    ? "default"
+    : configured === 0
+      ? "default"
+      : configured === secretFields.length
+        ? "success"
+        : "warning";
+  const capabilities = [
+    provider.capabilities.discover ? "发现" : "",
+    provider.capabilities.search ? "搜索" : "",
+    provider.capabilities.detail ? "详情" : "",
+    provider.capabilities.season ? "季集" : "",
+    provider.capabilities.imageUrl ? "图片" : ""
+  ].filter(Boolean).join(" · ");
   return (
-    <div>
-      <h3 className="mb-2 mt-0 text-[13px] font-semibold">{title}</h3>
-      <div className="space-y-2">
-        {parts.map((part, index) => (
-          <div className="flex items-center gap-2" key={`${part.type}-${index}`}>
-            <span className="w-24 shrink-0 text-xs text-ink-muted">{part.type}</span>
-            <Input
-              value={part.value}
-              onChange={(event) =>
-                onChange(parts.map((item, itemIndex) => (itemIndex === index ? { ...item, value: event.target.value } : item)))
-              }
-            />
+    <Card className="p-4">
+      <div className="flex items-start gap-2">
+        <span className={`mt-1 size-2 shrink-0 rounded-full ${secretLabel === "已配置" || secretLabel === "无需密钥" ? "bg-success" : "border border-ink-muted"}`} />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="text-sm">{provider.name}</strong>
+            <Badge variant={secretVariant as "default" | "success" | "warning"}>{secretLabel}</Badge>
+            <Badge variant={provider.required ? "info" : "default"}>{provider.required ? "必需内置" : provider.version}</Badge>
+            <Badge>只读</Badge>
           </div>
-        ))}
-        {parts.length === 0 ? <p className="m-0 text-xs text-ink-muted">暂无命名分段。</p> : null}
+          <p className="mb-0 mt-1 text-xs text-ink-muted">{provider.description}</p>
+          <p className="mb-0 mt-2 text-[11px] text-ink-muted">{capabilities}</p>
+        </div>
       </div>
-    </div>
+    </Card>
   );
-}
-
-function splitList(value: unknown) {
-  return String(value ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
 }

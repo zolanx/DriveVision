@@ -14,6 +14,7 @@ type ModelConfig struct {
 	ModelID          string `json:"modelId"`
 	APIKey           string `json:"apiKey,omitempty"`
 	APIKeyConfigured bool   `json:"apiKeyConfigured"`
+	ClearAPIKey      bool   `json:"clearApiKey,omitempty"`
 	BuiltIn          bool   `json:"builtIn"`
 	Free             bool   `json:"free"`
 }
@@ -170,27 +171,54 @@ type DiscoverGroup struct {
 }
 
 type CloudAccountView struct {
-	ID            int64  `json:"id"`
-	CloudClientID string `json:"cloudClientId"`
-	DisplayName   string `json:"displayName"`
-	Status        string `json:"status"`
-	QuotaTotal    *int64 `json:"quotaTotal"`
-	QuotaUsed     *int64 `json:"quotaUsed"`
-	CreatedAt     string `json:"createdAt"`
+	ID                      int64  `json:"id"`
+	CloudClientID           string `json:"cloudClientId"`
+	CloudClientName         string `json:"cloudClientName"`
+	CloudClientMark         string `json:"cloudClientMark"`
+	CloudClientAccent       string `json:"cloudClientAccent"`
+	ClientEnabled           bool   `json:"clientEnabled"`
+	ClientAvailable         bool   `json:"clientAvailable"`
+	CredentialType          string `json:"credentialType"`
+	DisplayName             string `json:"displayName"`
+	MaskedAccountID         string `json:"maskedAccountId"`
+	Status                  string `json:"status"`
+	EffectiveStatus         string `json:"effectiveStatus"`
+	QuotaTotal              *int64 `json:"quotaTotal"`
+	QuotaUsed               *int64 `json:"quotaUsed"`
+	LastCheckedAt           string `json:"lastCheckedAt"`
+	CreatedAt               string `json:"createdAt"`
+	ActiveSubscriptionCount int    `json:"activeSubscriptionCount"`
+	FileCount               int    `json:"fileCount"`
 }
 
 type CloudClientView struct {
-	ID              string          `json:"id"`
-	Name            string          `json:"name"`
-	Description     string          `json:"description"`
-	Available       bool            `json:"available"`
-	Enabled         bool            `json:"enabled"`
-	LoginMethods    []string        `json:"loginMethods"`
-	CredentialTypes []string        `json:"credentialTypes"`
-	Capabilities    map[string]bool `json:"capabilities"`
-	Accent          string          `json:"accent"`
-	Mark            string          `json:"mark"`
-	ShareHosts      []string        `json:"shareHosts"`
+	ID                    string                             `json:"id"`
+	Name                  string                             `json:"name"`
+	Description           string                             `json:"description"`
+	Available             bool                               `json:"available"`
+	Enabled               bool                               `json:"enabled"`
+	AccountCount          int                                `json:"accountCount"`
+	ConnectedAccountCount int                                `json:"connectedAccountCount"`
+	ExpiredAccountCount   int                                `json:"expiredAccountCount"`
+	LoginMethods          []string                           `json:"loginMethods"`
+	CredentialTypes       []string                           `json:"credentialTypes"`
+	Capabilities          map[string]bool                    `json:"capabilities"`
+	Accent                string                             `json:"accent"`
+	Mark                  string                             `json:"mark"`
+	ShareHosts            []string                           `json:"shareHosts"`
+	QRClients             []CloudQRClientView                `json:"qrClients"`
+	CredentialHints       map[string]CloudCredentialHintView `json:"credentialHints"`
+}
+
+type CloudQRClientView struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type CloudCredentialHintView struct {
+	Label       string `json:"label"`
+	Placeholder string `json:"placeholder"`
+	Help        string `json:"help"`
 }
 
 type SubscriptionSeasonSummary struct {

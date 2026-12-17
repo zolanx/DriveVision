@@ -24,6 +24,7 @@ export interface ModelConfig {
   modelId: string;
   apiKey?: string;
   apiKeyConfigured: boolean;
+  clearApiKey?: boolean;
   builtIn: boolean;
   free: boolean;
 }
@@ -200,22 +201,38 @@ export interface CloudClient {
   description: string;
   available: boolean;
   enabled: boolean;
+  accountCount: number;
+  connectedAccountCount: number;
+  expiredAccountCount: number;
   loginMethods: string[];
   credentialTypes: string[];
   capabilities: Record<string, boolean>;
   accent: string;
   mark: string;
   shareHosts: string[];
+  qrClients: Array<{ id: string; label: string }>;
+  credentialHints: Record<string, { label?: string; placeholder?: string; help?: string }>;
 }
 
 export interface CloudAccount {
   id: number;
   cloudClientId: string;
+  cloudClientName: string;
+  cloudClientMark: string;
+  cloudClientAccent: string;
+  clientEnabled: boolean;
+  clientAvailable: boolean;
+  credentialType: string;
   displayName: string;
+  maskedAccountId: string;
   status: string;
+  effectiveStatus: string;
   quotaTotal: number | null;
   quotaUsed: number | null;
+  lastCheckedAt: string | null;
   createdAt: string;
+  activeSubscriptionCount: number;
+  fileCount: number;
 }
 
 export interface PluginManifest {
@@ -576,6 +593,11 @@ export const qrStart = (cloudClientId: string) =>
   post<Record<string, unknown>>("/api/cloud-accounts/qr/start", { cloudClientId });
 export const qrPoll = (cloudClientId: string, sessionId: string) =>
   post<Record<string, unknown>>("/api/cloud-accounts/qr/poll", { cloudClientId, sessionId });
+export const startCloudLoginQR = (input: {
+  cloudClientId: string;
+  client?: string;
+  reconnectAccountId?: number;
+}) => post<Record<string, unknown>>("/api/cloud-accounts/qr/start", input);
 
 export const listLibrary = (query = "") =>
   get<LibraryItem[]>(`/api/library${query ? `?query=${encodeURIComponent(query)}` : ""}`);
@@ -724,12 +746,51 @@ export interface NotificationChannel {
   createdAt: string;
 }
 
+export interface NotificationEventDefinition {
+  code: string;
+  label: string;
+  description: string;
+  group: string;
+  defaultSeverity: string;
+  defaultWecom: boolean;
+}
+
+export interface NotificationEventGroup {
+  id: string;
+  label: string;
+}
+
+export interface NotificationChannelDefinition {
+  kind: string;
+  label: string;
+  description: string;
+  configFields: Array<{
+    key: string;
+    label: string;
+    type: string;
+    required: boolean;
+    secret?: boolean;
+    placeholder?: string;
+    help?: string;
+  }>;
+  defaultEventCodes: string[];
+}
+
+export interface NotificationSettings {
+  channels: NotificationChannel[];
+  definitions: NotificationChannelDefinition[];
+  events: NotificationEventDefinition[];
+  groups: NotificationEventGroup[];
+}
+
 export const listChannels = async () => {
   const body = await get<NotificationChannel[] | { channels: NotificationChannel[] }>(
     "/api/settings/notifications/channels"
   );
   return Array.isArray(body) ? body : body.channels;
 };
+export const getNotificationSettings = () =>
+  get<NotificationSettings>("/api/settings/notifications");
 export const createChannel = (input: {
   kind: string;
   name: string;
@@ -743,3 +804,5 @@ export const deleteChannel = (id: number) =>
   del(`/api/settings/notifications/channels/${id}`);
 export const testChannel = (id: number) =>
   post<{ ok: boolean }>(`/api/settings/notifications/channels/${id}/test`);
+export const reorderChannels = (channelIds: number[]) =>
+  patch<{ reordered: boolean }>("/api/settings/notifications/channels/order", { channelIds });

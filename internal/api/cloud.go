@@ -173,7 +173,7 @@ func (s *Server) handleDeleteCloudAccount(w http.ResponseWriter, r *http.Request
 		writeAppError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id, "action": "deleted"})
 }
 
 func (s *Server) handleRefreshCloudAccount(w http.ResponseWriter, r *http.Request) {
@@ -198,13 +198,22 @@ func (s *Server) handleCloudQRStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		CloudClientID string `json:"cloudClientId"`
+		CloudClientID      string `json:"cloudClientId"`
+		Client             string `json:"client"`
+		ReconnectAccountID *int64 `json:"reconnectAccountId"`
 	}
 	if err := decodeJSON(r, &input); err != nil || strings.TrimSpace(input.CloudClientID) == "" {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请提供网盘客户端。")
 		return
 	}
-	result, err := s.plugins.Invoke(r.Context(), input.CloudClientID, "cloud.login.start", map[string]any{})
+	params := map[string]any{}
+	if strings.TrimSpace(input.Client) != "" {
+		params["client"] = input.Client
+	}
+	if input.ReconnectAccountID != nil {
+		params["reconnectAccountId"] = *input.ReconnectAccountID
+	}
+	result, err := s.plugins.Invoke(r.Context(), input.CloudClientID, "cloud.login.start", params)
 	if err != nil {
 		writeAppError(w, err)
 		return
@@ -244,6 +253,9 @@ func (s *Server) handleCloudQRPoll(w http.ResponseWriter, r *http.Request) {
 	}
 	var payload map[string]any
 	_ = json.Unmarshal(result, &payload)
+	if sessionID, _ := payload["sessionId"].(string); sessionID == "" && input.SessionID != "" {
+		payload["sessionId"] = input.SessionID
+	}
 	writeJSON(w, http.StatusOK, payload)
 }
 

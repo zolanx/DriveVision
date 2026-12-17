@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zolanx/drivevision/internal/cloudprovider"
@@ -35,6 +36,12 @@ type Manager struct {
 	encryptionKey string
 	logger        *slog.Logger
 	providers     *cloudprovider.Registry
+	loginMu       sync.Mutex
+	loginSessions map[string]cloudLoginSession
+}
+
+type cloudLoginSession struct {
+	reconnectAccountID *int64
 }
 
 func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *domain.Service, logger *slog.Logger) *Manager {
@@ -48,7 +55,8 @@ func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *
 	return &Manager{
 		dataDir: cfg.DataDir, pluginDir: pluginDir, store: db, runtime: runtime, service: service,
 		encryptionKey: cfg.CredentialEncryptionKey, logger: logger,
-		providers: cloudprovider.NewRegistry(),
+		providers:     cloudprovider.NewRegistry(),
+		loginSessions: map[string]cloudLoginSession{},
 	}
 }
 

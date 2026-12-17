@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zolanx/drivevision/internal/cloudprovider"
+	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/store"
 )
 
@@ -220,10 +221,26 @@ func (m *Manager) invokeBuiltin(ctx context.Context, pluginID, method string, pa
 		if sessionID == "" {
 			sessionID = randomBytes(16)
 		}
-		started, err := provider.LoginStart(ctx, sessionID)
+		var started *cloudprovider.LoginStartResult
+		var err error
+		if loginClient, ok := provider.(cloudprovider.LoginClientProvider); ok {
+			started, err = loginClient.LoginStartWithClient(ctx, sessionID, builtinString(values, "client"))
+		} else {
+			started, err = provider.LoginStart(ctx, sessionID)
+		}
 		if err != nil {
 			return nil, true, err
 		}
+		reconnectID := builtinOptionalInt64(values, "reconnectAccountId")
+		if reconnectID != nil {
+			if account, _, err := m.service.CloudAccountCredential(ctx, *reconnectID); err != nil ||
+				account.CloudClientID != pluginID || account.Status != "expired" {
+				return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "该网盘账号当前无法重新登录。")
+			}
+		}
+		m.loginMu.Lock()
+		m.loginSessions[sessionID] = cloudLoginSession{reconnectAccountID: reconnectID}
+		m.loginMu.Unlock()
 		encoded, _ := json.Marshal(started)
 		return encoded, true, nil
 	case "cloud.login.poll", "cloudClient.login.poll":
@@ -237,7 +254,11 @@ func (m *Manager) invokeBuiltin(ctx context.Context, pluginID, method string, pa
 			if credentialType == "" {
 				credentialType = "cookie"
 			}
-			account, saveErr := m.service.SaveCloudAccount(ctx, pluginID, polled.Credential, credentialType, polled.DisplayName, nil)
+			m.loginMu.Lock()
+			session := m.loginSessions[sessionID]
+			delete(m.loginSessions, sessionID)
+			m.loginMu.Unlock()
+			account, saveErr := m.saveCloudLogin(ctx, pluginID, polled, credentialType, session.reconnectAccountID)
 			if saveErr != nil {
 				return nil, true, saveErr
 			}
@@ -248,6 +269,11 @@ func (m *Manager) invokeBuiltin(ctx context.Context, pluginID, method string, pa
 				})
 				return encoded, true, nil
 			}
+		}
+		if polled.Status == "expired" {
+			m.loginMu.Lock()
+			delete(m.loginSessions, sessionID)
+			m.loginMu.Unlock()
 		}
 		encoded, _ := json.Marshal(polled)
 		return encoded, true, nil
@@ -297,6 +323,13 @@ func (m *Manager) invokeBuiltin(ctx context.Context, pluginID, method string, pa
 	}
 	result, err := m.invokeBuiltinPlatform(ctx, pluginID, method, params)
 	return result, true, err
+}
+
+func (m *Manager) saveCloudLogin(ctx context.Context, pluginID string, polled *cloudprovider.LoginPollResult, credentialType string, reconnectID *int64) (*domain.CloudAccountView, error) {
+	return m.service.SaveCloudAccountLogin(
+		ctx, pluginID, polled.Credential, credentialType, polled.DisplayName,
+		reconnectID, polled.ExternalAccountID, polled.QuotaTotal, polled.QuotaUsed,
+	)
 }
 
 func isBuiltinPlugin(id string) bool {
@@ -423,6 +456,18 @@ func builtinInt64(values map[string]any, key string) int64 {
 		return typed
 	}
 	return 0
+}
+
+func builtinOptionalInt64(values map[string]any, key string) *int64 {
+	value, exists := values[key]
+	if !exists || value == nil {
+		return nil
+	}
+	parsed := builtinInt64(values, key)
+	if parsed <= 0 {
+		return nil
+	}
+	return &parsed
 }
 
 func failBuiltin(code, message string) error {
