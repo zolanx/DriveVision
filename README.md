@@ -91,17 +91,53 @@ drivevision reset-password --username admin
 
 ## 本地开发
 
-需要 Go 1.27+；只在构建前端时需要 Node.js 24+。
+需要 Go 1.27+ 和 Node.js 24+。
+
+Windows PowerShell 一键启动（推荐）：
+
+```powershell
+.\scripts\dev.ps1
+```
+
+脚本会在两个 PowerShell 窗口分别启动：
+
+- 后端 `http://localhost:8080`
+- 前端 `http://localhost:5173`，Vite 把 `/api` 代理到 `8080`
+
+分别启动：
+
+```powershell
+.\scripts\dev-backend.ps1
+.\scripts\dev-frontend.ps1
+```
+
+常用参数：
+
+```powershell
+.\scripts\dev.ps1 -NoBrowser
+.\scripts\dev-backend.ps1 -Port 8081
+.\scripts\dev-frontend.ps1 -Port 5174 -BackendPort 8081 -Install
+```
+
+如果执行策略拦截脚本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1
+```
+
+手动启动：
 
 ```bash
 cd web
 npm ci
-npm run build
-cd ..
+npm run dev
+```
+
+```bash
 go run ./cmd/drivevision serve
 ```
 
-也可以使用 `make run`。默认访问 `http://localhost:8080`，数据写入 `./data`。
+默认访问 `http://localhost:5173`；单独打开后端 `http://localhost:8080` 时使用内嵌静态文件。数据写入 `./data`。
 
 构建与测试：
 
