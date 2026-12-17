@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { listPlugins, pluginRpc, type PluginRow } from "../api";
+import { ErrorBox, Loading, PageHeader } from "../ui";
+import { Button } from "@/components/ui/button";
 
 export default function PluginViewPage() {
   const { id } = useParams();
@@ -58,28 +60,24 @@ export default function PluginViewPage() {
     return () => window.removeEventListener("message", handler);
   }, [id]);
 
-  if (error) {
-    return <div className="error">{error}</div>;
-  }
-  if (!plugin) {
-    return <div className="muted">加载中…</div>;
-  }
+  if (error) return <ErrorBox message={error} />;
+  if (!plugin) return <Loading />;
 
   const entry = (plugin.manifest.ui?.entry ?? "ui/index.html").replace(/^ui\//, "");
   const source = `/api/plugins/${encodeURIComponent(plugin.id)}/ui/${entry}`;
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>{plugin.manifest.name}</h1>
-          <p className="muted">插件界面在沙箱 iframe 中运行。</p>
-        </div>
-        <Link className="button" to="/plugins">
-          返回插件
-        </Link>
-      </header>
-      {frameError ? <div className="error">{frameError}</div> : null}
+      <PageHeader
+        title={plugin.manifest.name}
+        description="插件界面在沙箱 iframe 中运行。"
+        actions={
+          <Button asChild size="sm" variant="primary">
+            <Link to="/plugins">返回插件</Link>
+          </Button>
+        }
+      />
+      <ErrorBox message={frameError} />
       <iframe
         ref={frameRef}
         className="plugin-frame"

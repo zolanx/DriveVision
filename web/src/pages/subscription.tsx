@@ -15,9 +15,15 @@ import {
   type MetadataDetail,
   type MetadataEpisode
 } from "../api";
-import { ErrorBox, Loading, StatusBadge, imageUrl } from "../ui";
+import { ErrorBox, Loading, PageHeader, ProgressBar, StatusBadge, imageUrl } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useToast } from "@/components/ui/toast";
 
 export default function SubscriptionPage() {
+  const toast = useToast();
   const [params] = useSearchParams();
   const source = params.get("media_source") ?? "";
   const mediaType = (params.get("media_type") ?? "tv") as "movie" | "tv";
@@ -29,7 +35,6 @@ export default function SubscriptionPage() {
   const [target, setTarget] = useState<string>("");
   const [episodes, setEpisodes] = useState<Record<number, MetadataEpisode[]>>({});
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -84,13 +89,12 @@ export default function SubscriptionPage() {
     if (!detail) return;
     setSaving(true);
     setError("");
-    setMessage("");
     try {
       if (mediaType === "movie") {
         const active = entry?.subscriptionStatus === "active" || entry?.subscriptionStatus === "completed";
         if (active) {
           await cancelSubscriptions({ metadataSource: source, externalId, mediaType });
-          setMessage("已取消订阅");
+          toast.success("已取消订阅");
         } else {
           await createSubscriptions({
             metadataSource: source,
@@ -99,7 +103,7 @@ export default function SubscriptionPage() {
             seasonNumbers: [0],
             targetCloudAccountId: target ? Number(target) : null
           });
-          setMessage("已订阅");
+          toast.success("已订阅");
         }
       } else {
         const seasons = Object.entries(selected).map(([seasonNumber, subscribed]) => ({
@@ -115,11 +119,11 @@ export default function SubscriptionPage() {
             targetCloudAccountId: Number(target)
           });
         }
-        setMessage("订阅状态已更新");
+        toast.success("订阅状态已更新");
       }
       await load();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "保存失败");
+      toast.error(caught instanceof Error ? caught.message : "保存失败");
     } finally {
       setSaving(false);
     }
@@ -128,17 +132,13 @@ export default function SubscriptionPage() {
   const quick = async (action: "ignore" | "restore" | "cancel") => {
     setError("");
     try {
-      if (action === "ignore") {
-        await ignoreRemaining({ metadataSource: source, externalId, mediaType });
-      } else if (action === "restore") {
-        await restoreIgnored({ metadataSource: source, externalId, mediaType });
-      } else {
-        await cancelSubscriptions({ metadataSource: source, externalId, mediaType });
-      }
+      if (action === "ignore") await ignoreRemaining({ metadataSource: source, externalId, mediaType });
+      else if (action === "restore") await restoreIgnored({ metadataSource: source, externalId, mediaType });
+      else await cancelSubscriptions({ metadataSource: source, externalId, mediaType });
       await load();
-      setMessage("操作完成");
+      toast.success("操作完成");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "操作失败");
+      toast.error(caught instanceof Error ? caught.message : "操作失败");
     }
   };
 
@@ -154,104 +154,120 @@ export default function SubscriptionPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <Link className="muted" to="/subscriptions">
-            ← 返回订阅
-          </Link>
-          <h1>{detail.title}</h1>
-          <p className="muted">
-            {detail.originalTitle}
-            {detail.year ? ` · ${detail.year}` : ""} · {mediaType === "tv" ? "剧集" : "电影"}
-          </p>
-        </div>
-        <div className="actions">
-          <Link
-            className="button"
-            to={`/media?media_source=${source}&media_type=${mediaType}&media_id=${externalId}`}
-          >
-            作品详情
-          </Link>
-          <button className="primary" onClick={save} disabled={saving}>
-            {saving ? "保存中…" : "保存订阅"}
-          </button>
-        </div>
-      </header>
+      <Link className="mb-2 inline-block text-xs text-ink-muted hover:text-ink" to="/subscriptions">
+        ← 返回订阅
+      </Link>
+      <PageHeader
+        title={detail.title}
+        description={`${detail.originalTitle}${detail.year ? ` · ${detail.year}` : ""} · ${mediaType === "tv" ? "剧集" : "电影"}`}
+        actions={
+          <>
+            <Button asChild size="sm">
+              <Link to={`/media?media_source=${source}&media_type=${mediaType}&media_id=${externalId}`}>
+                作品详情
+              </Link>
+            </Button>
+            <Button variant="primary" size="sm" onClick={save} disabled={saving}>
+              {saving ? "保存中…" : "保存订阅"}
+            </Button>
+          </>
+        }
+      />
       <ErrorBox message={error} />
-      {message ? <div className="success">{message}</div> : null}
-      <div className="detail-hero card">
-        {detail.posterPath ? <img src={imageUrl(source, detail.posterPath, "w342")} alt={detail.title} /> : null}
-        <div className="detail-body">
-          <p>{detail.overview || "暂无简介。"}</p>
-          <dl className="kv">
-            <dt>状态</dt>
-            <dd>{detail.status || "-"}</dd>
-            <dt>类型</dt>
-            <dd>{detail.genres.map((genre) => genre.name).join(" / ") || "-"}</dd>
-            <dt>评分</dt>
-            <dd>{detail.voteAverage ? detail.voteAverage.toFixed(1) : "-"}</dd>
+      <Card className="mb-4 flex flex-col gap-5 p-5 sm:flex-row">
+        {detail.posterPath ? (
+          <img
+            src={imageUrl(source, detail.posterPath, "w342")}
+            alt={detail.title}
+            className="h-[180px] w-[120px] shrink-0 rounded-panel object-cover"
+          />
+        ) : null}
+        <div className="min-w-0 flex-1 space-y-3">
+          <p className="m-0 text-[13px] leading-relaxed text-ink-secondary">{detail.overview || "暂无简介。"}</p>
+          <dl className="m-0 grid grid-cols-[72px_1fr] gap-x-4 gap-y-1.5 text-[13px]">
+            <dt className="text-ink-muted">状态</dt>
+            <dd className="m-0">{detail.status || "-"}</dd>
+            <dt className="text-ink-muted">类型</dt>
+            <dd className="m-0">{detail.genres.map((genre) => genre.name).join(" / ") || "-"}</dd>
+            <dt className="text-ink-muted">评分</dt>
+            <dd className="m-0 font-mono tabular-nums">{detail.voteAverage ? detail.voteAverage.toFixed(1) : "-"}</dd>
             {detail.runtime ? (
               <>
-                <dt>时长</dt>
-                <dd>{detail.runtime} 分钟</dd>
+                <dt className="text-ink-muted">时长</dt>
+                <dd className="m-0">{detail.runtime} 分钟</dd>
               </>
             ) : null}
           </dl>
-          <div className="progress-row">
-            <span>覆盖进度 {Math.round(progress)}%</span>
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs text-ink-muted">
+              <span>覆盖进度</span>
+              <span className="font-mono tabular-nums">{Math.round(progress)}%</span>
+            </div>
+            <ProgressBar value={progress} />
           </div>
           {entry ? (
-            <p className="muted">
+            <p className="m-0 text-xs text-ink-muted">
               {entry.inLibrary ? "已入库" : "未入库"} · {entry.accountDistribution.length} 个账号有文件
             </p>
           ) : null}
         </div>
-      </div>
-      <div className="card">
-        <h2>目标账号</h2>
-        <select value={target} onChange={(event) => setTarget(event.target.value)}>
-          <option value="">自动选择</option>
-          {accounts.map((account) => (
-            <option value={account.id} key={account.id}>
-              {account.displayName}
-            </option>
-          ))}
-        </select>
-        <p className="muted">仅对新建订阅生效；修改后会同步到所有季。</p>
-      </div>
+      </Card>
+      <Card className="mb-4 p-4">
+        <h2 className="mb-3 mt-0 text-[15px] font-semibold">目标账号</h2>
+        <Select value={target || "auto"} onValueChange={(value) => setTarget(value === "auto" ? "" : value)}>
+          <SelectTrigger className="max-w-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="auto">自动选择</SelectItem>
+            {accounts.map((account) => (
+              <SelectItem value={String(account.id)} key={account.id}>
+                {account.displayName}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="mb-0 mt-2 text-xs text-ink-muted">仅对新建订阅生效；修改后会同步到所有季。</p>
+      </Card>
       {mediaType === "tv" ? (
-        <div className="card">
-          <div className="section-head">
-            <h2>季</h2>
-            <button onClick={() => quick("ignore")}>忽略剩余</button>
+        <Card className="p-4">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="m-0 text-[15px] font-semibold">季</h2>
+            <Button size="sm" variant="ghost" onClick={() => quick("ignore")}>
+              忽略剩余
+            </Button>
           </div>
-          <div className="season-list">
+          <div className="space-y-2">
             {(detail.seasons ?? []).map((season) => {
               const current = entry?.seasons.find((item) => item.seasonNumber === season.seasonNumber);
               return (
-                <div className="season-row" key={season.seasonNumber}>
-                  <label className="checkbox">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(selected[season.seasonNumber])}
-                      onChange={(event) =>
-                        setSelected((value) => ({ ...value, [season.seasonNumber]: event.target.checked }))
-                      }
-                    />
-                    第 {season.seasonNumber} 季
-                  </label>
-                  <span className="muted">
-                    {season.episodeCount} 集
-                    {current?.subscriptionStatus ? ` · ${current.subscriptionStatus}` : ""}
-                    {current ? ` · 覆盖 ${current.coveredAiredEpisodes}/${current.airedEpisodes}` : ""}
-                  </span>
-                  <button className="link-button" onClick={() => loadSeason(season.seasonNumber)}>
-                    查看集
-                  </button>
+                <div className="rounded-panel border border-line bg-surface-inset p-3" key={season.seasonNumber}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="flex items-center gap-2 text-[13px] font-medium">
+                      <Checkbox
+                        checked={Boolean(selected[season.seasonNumber])}
+                        onCheckedChange={(checked) =>
+                          setSelected((value) => ({ ...value, [season.seasonNumber]: checked === true }))
+                        }
+                      />
+                      第 {season.seasonNumber} 季
+                    </label>
+                    <span className="text-xs text-ink-muted">
+                      {season.episodeCount} 集
+                      {current?.subscriptionStatus ? ` · ${current.subscriptionStatus}` : ""}
+                      {current ? ` · 覆盖 ${current.coveredAiredEpisodes}/${current.airedEpisodes}` : ""}
+                    </span>
+                    <Button variant="link" size="sm" className="ml-auto" onClick={() => loadSeason(season.seasonNumber)}>
+                      查看集
+                    </Button>
+                  </div>
                   {episodes[season.seasonNumber] ? (
-                    <div className="episode-list">
+                    <div className="mt-2 flex flex-wrap gap-1.5">
                       {episodes[season.seasonNumber].map((episode) => (
-                        <span key={episode.episodeNumber} className="episode-chip">
+                        <span
+                          key={episode.episodeNumber}
+                          className="rounded-[4px] border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-muted"
+                        >
                           E{episode.episodeNumber} {episode.title}
                         </span>
                       ))}
@@ -261,21 +277,23 @@ export default function SubscriptionPage() {
               );
             })}
           </div>
-          <div className="actions">
-            <button onClick={() => quick("restore")}>恢复忽略</button>
-            <button className="danger" onClick={() => quick("cancel")}>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => quick("restore")}>
+              恢复忽略
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => quick("cancel")}>
               取消全部
-            </button>
+            </Button>
           </div>
-        </div>
+        </Card>
       ) : (
-        <div className="card">
-          <h2>电影订阅</h2>
-          <p className="muted">
+        <Card className="p-4">
+          <h2 className="mb-2 mt-0 text-[15px] font-semibold">电影订阅</h2>
+          <p className="m-0 text-[13px] text-ink-muted">
             当前状态：{entry?.subscriptionStatus ? <StatusBadge status={entry.subscriptionStatus} /> : "未订阅"}
           </p>
-          <p className="muted">保存按钮会创建或取消电影订阅。</p>
-        </div>
+          <p className="mb-0 mt-2 text-xs text-ink-muted">保存按钮会创建或取消电影订阅。</p>
+        </Card>
       )}
     </section>
   );

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
 import { listLogs } from "../api";
-import { ErrorBox, Loading, formatDate } from "../ui";
+import { ErrorBox, Loading, PageHeader, formatDate } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type LogRow = Awaited<ReturnType<typeof listLogs>>[number];
 
@@ -21,47 +24,50 @@ export default function LogsPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>日志</h1>
-          <p className="muted">系统审计和插件操作记录。</p>
-        </div>
-        <button onClick={load}>刷新</button>
-      </header>
+      <PageHeader
+        title="日志"
+        description="系统审计和插件操作记录。"
+        actions={
+          <Button size="sm" onClick={load} disabled={loading}>
+            <RefreshCw className={loading ? "spinner" : ""} />
+            刷新
+          </Button>
+        }
+      />
       <ErrorBox message={error} />
       {loading ? (
         <Loading />
       ) : rows.length === 0 ? (
-        <div className="card empty">
-          <h2>暂无日志</h2>
+        <div className="flex min-h-40 items-center rounded-panel border border-dashed border-line-strong bg-surface/60 p-6 text-[13px] text-ink-muted">
+          暂无日志
         </div>
       ) : (
-        <div className="table-wrap card">
-          <table>
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>来源</th>
-                <th>对象</th>
-                <th>动作</th>
-                <th>详情</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={`${row.source}-${row.id}`}>
-                  <td>{formatDate(row.createdAt)}</td>
-                  <td>{row.source}</td>
-                  <td>
-                    {row.entityType} {row.entityId}
-                  </td>
-                  <td>{row.action}</td>
-                  <td className="path-cell">{row.detail || "-"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>时间</TableHead>
+              <TableHead>来源</TableHead>
+              <TableHead>对象</TableHead>
+              <TableHead>动作</TableHead>
+              <TableHead>详情</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow key={`${row.source}-${row.id}`}>
+                <TableCell className="whitespace-nowrap font-mono text-[12px] tabular-nums">
+                  {formatDate(row.createdAt)}
+                </TableCell>
+                <TableCell>{row.source}</TableCell>
+                <TableCell>
+                  {row.entityType} {row.entityId}
+                </TableCell>
+                <TableCell>{row.action}</TableCell>
+                <TableCell className="max-w-[380px] break-all">{row.detail || "-"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
     </section>
   );

@@ -8,7 +8,10 @@ import {
   reorganizeMediaFile,
   type MediaFile
 } from "../api";
-import { ErrorBox, Loading, StatusBadge, formatBytes } from "../ui";
+import { ErrorBox, Loading, PageHeader, StatCard, StatusBadge, SuccessBox, formatBytes } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 interface Summary {
   mediaCount: number;
@@ -76,39 +79,44 @@ export default function MediaOrganizePage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>媒体整理</h1>
-          <p className="muted">逐个文件重命名、生成 STRM 或移除关联。</p>
-        </div>
-        <button
-          className="primary"
-          onClick={async () => {
-            setBusy("rebuild");
-            try {
-              await rebuildStrm();
-              setMessage("STRM 重建完成");
-            } catch (caught) {
-              setError(caught instanceof Error ? caught.message : "重建失败");
-            } finally {
-              setBusy("");
-            }
-          }}
-          disabled={busy !== ""}
-        >
-          {busy === "rebuild" ? "重建中…" : "重建全部 STRM"}
-        </button>
-      </header>
-      <form className="toolbar card" onSubmit={submit}>
-        <input
+      <PageHeader
+        title="媒体整理"
+        description="逐个文件重命名、生成 STRM 或移除关联。"
+        actions={
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={async () => {
+              setBusy("rebuild");
+              try {
+                await rebuildStrm();
+                setMessage("STRM 重建完成");
+              } catch (caught) {
+                setError(caught instanceof Error ? caught.message : "重建失败");
+              } finally {
+                setBusy("");
+              }
+            }}
+            disabled={busy !== ""}
+          >
+            {busy === "rebuild" ? "重建中…" : "重建全部 STRM"}
+          </Button>
+        }
+      />
+      <form className="mb-4 flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-3" onSubmit={submit}>
+        <Input
+          className="min-w-[220px] flex-1"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="按标题、账号或路径过滤"
+          aria-label="过滤文件"
         />
-        <button type="submit">过滤</button>
+        <Button type="submit" size="sm">过滤</Button>
         {query ? (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={() => {
               setQuery("");
               setPage(1);
@@ -116,97 +124,86 @@ export default function MediaOrganizePage() {
             }}
           >
             清除
-          </button>
+          </Button>
         ) : null}
       </form>
       <ErrorBox message={error} />
-      {message ? <div className="success">{message}</div> : null}
+      <SuccessBox message={message} />
       {summary ? (
-        <div className="grid grid-4">
-          <Stat label="关联作品" value={String(summary.mediaCount)} />
-          <Stat label="网盘文件" value={String(summary.fileCount)} />
-          <Stat label="可用文件" value={String(summary.presentCount)} />
-          <Stat label="可用容量" value={formatBytes(summary.presentBytes)} />
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatCard label="关联作品" value={summary.mediaCount} />
+          <StatCard label="网盘文件" value={summary.fileCount} />
+          <StatCard label="可用文件" value={summary.presentCount} />
+          <StatCard label="可用容量" value={formatBytes(summary.presentBytes)} />
         </div>
       ) : null}
       {loading ? (
         <Loading />
       ) : files.length === 0 ? (
-        <div className="card empty">
-          <h2>还没有关联的网盘文件</h2>
-          <p className="muted">完成一次巡检并入库视频后，文件会出现在这里。</p>
-          <Link className="button" to="/library">
-            查看媒体库
-          </Link>
+        <div className="flex min-h-44 flex-col items-start justify-center gap-2 rounded-panel border border-dashed border-line-strong bg-surface/60 p-6">
+          <h2 className="m-0 text-base font-semibold">还没有关联的网盘文件</h2>
+          <p className="m-0 text-[13px] text-ink-muted">完成一次巡检并入库视频后，文件会出现在这里。</p>
+          <Button asChild size="sm" className="mt-2">
+            <Link to="/library">查看媒体库</Link>
+          </Button>
         </div>
       ) : (
         <>
-          <div className="table-wrap card">
-            <table>
-              <thead>
-                <tr>
-                  <th>作品</th>
-                  <th>季/集</th>
-                  <th>账号</th>
-                  <th>路径</th>
-                  <th>大小</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {files.map((file) => (
-                  <tr key={file.id}>
-                    <td>{file.title}</td>
-                    <td>
-                      S{file.seasonNumber}E{file.episodeNumber}
-                    </td>
-                    <td>{file.accountName}</td>
-                    <td className="path-cell">{file.remotePath}</td>
-                    <td>{formatBytes(file.size)}</td>
-                    <td>
-                      <StatusBadge status={file.state} />
-                    </td>
-                    <td>
-                      <div className="actions">
-                        <button onClick={() => run(file.id, "organize")} disabled={busy !== ""}>
-                          {busy === `organize-${file.id}` ? "整理中…" : "整理"}
-                        </button>
-                        <button onClick={() => run(file.id, "strm")} disabled={busy !== ""}>
-                          {busy === `strm-${file.id}` ? "生成中…" : "STRM"}
-                        </button>
-                        <button className="danger" onClick={() => run(file.id, "delete")} disabled={busy !== ""}>
-                          移除
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="pager">
-            <button disabled={page <= 1} onClick={() => load(query, page - 1)}>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>作品</TableHead>
+                <TableHead>季/集</TableHead>
+                <TableHead>账号</TableHead>
+                <TableHead>路径</TableHead>
+                <TableHead>大小</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {files.map((file) => (
+                <TableRow key={file.id}>
+                  <TableCell className="font-medium text-ink">{file.title}</TableCell>
+                  <TableCell className="font-mono tabular-nums">
+                    S{file.seasonNumber}E{file.episodeNumber}
+                  </TableCell>
+                  <TableCell>{file.accountName}</TableCell>
+                  <TableCell className="max-w-[280px] break-all">{file.remotePath}</TableCell>
+                  <TableCell className="font-mono tabular-nums">{formatBytes(file.size)}</TableCell>
+                  <TableCell>
+                    <StatusBadge status={file.state} />
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button size="sm" onClick={() => run(file.id, "organize")} disabled={busy !== ""}>
+                        {busy === `organize-${file.id}` ? "整理中…" : "整理"}
+                      </Button>
+                      <Button size="sm" onClick={() => run(file.id, "strm")} disabled={busy !== ""}>
+                        {busy === `strm-${file.id}` ? "生成中…" : "STRM"}
+                      </Button>
+                      <Button size="sm" variant="danger" onClick={() => run(file.id, "delete")} disabled={busy !== ""}>
+                        移除
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <div className="mt-4 flex items-center justify-end gap-2 text-xs text-ink-muted">
+            <Button size="sm" disabled={page <= 1} onClick={() => load(query, page - 1)}>
               上一页
-            </button>
-            <span>
+            </Button>
+            <span className="font-mono tabular-nums">
               第 {page} / {totalPages} 页
             </span>
-            <button disabled={page >= totalPages} onClick={() => load(query, page + 1)}>
+            <Button size="sm" disabled={page >= totalPages} onClick={() => load(query, page + 1)}>
               下一页
-            </button>
+            </Button>
           </div>
         </>
       )}
     </section>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="card stat">
-      <span className="muted">{label}</span>
-      <strong>{value}</strong>
-    </div>
   );
 }

@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  deleteNotifications,
-  listNotifications,
-  markRead,
-  type NotificationRow
-} from "../api";
-import { ErrorBox, Loading, formatDate } from "../ui";
+import { Bell } from "lucide-react";
+import { deleteNotifications, listNotifications, markRead, type NotificationRow } from "../api";
+import { ErrorBox, Loading, PageHeader, StatusBadge, SuccessBox, formatDate } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export default function NotificationsPage() {
   const [items, setItems] = useState<NotificationRow[]>([]);
@@ -37,89 +36,87 @@ export default function NotificationsPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>通知</h1>
-          <p className="muted">系统事件与巡检结果。</p>
-        </div>
-        <div className="actions">
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={unreadOnly}
-              onChange={(event) => setUnreadOnly(event.target.checked)}
-            />
-            只看未读
-          </label>
-          <button
-            disabled={selected.length === 0}
-            onClick={async () => {
-              try {
-                await markRead(selected);
-                setMessage("已标记为已读");
-                load();
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "操作失败");
-              }
-            }}
-          >
-            标记已读
-          </button>
-          <button
-            className="danger"
-            disabled={selected.length === 0}
-            onClick={async () => {
-              if (!confirm(`删除 ${selected.length} 条通知？`)) return;
-              try {
-                await deleteNotifications(selected);
-                setMessage("已删除");
-                load();
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "删除失败");
-              }
-            }}
-          >
-            删除
-          </button>
-        </div>
-      </header>
+      <PageHeader
+        title="通知"
+        description="系统事件与巡检结果。"
+        actions={
+          <>
+            <label className="flex items-center gap-2 text-xs text-ink-muted">
+              <Checkbox checked={unreadOnly} onCheckedChange={(checked) => setUnreadOnly(checked === true)} />
+              只看未读
+            </label>
+            <Button
+              size="sm"
+              disabled={selected.length === 0}
+              onClick={async () => {
+                try {
+                  await markRead(selected);
+                  setMessage("已标记为已读");
+                  load();
+                } catch (caught) {
+                  setError(caught instanceof Error ? caught.message : "操作失败");
+                }
+              }}
+            >
+              标记已读
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={selected.length === 0}
+              onClick={async () => {
+                if (!confirm(`删除 ${selected.length} 条通知？`)) return;
+                try {
+                  await deleteNotifications(selected);
+                  setMessage("已删除");
+                  load();
+                } catch (caught) {
+                  setError(caught instanceof Error ? caught.message : "删除失败");
+                }
+              }}
+            >
+              删除
+            </Button>
+          </>
+        }
+      />
       <ErrorBox message={error} />
-      {message ? <div className="success">{message}</div> : null}
+      <SuccessBox message={message} />
       {loading ? (
         <Loading />
       ) : items.length === 0 ? (
-        <div className="card empty">
-          <h2>没有通知</h2>
-          <p className="muted">巡检成功、失败或插件事件会在这里出现。</p>
+        <div className="flex min-h-44 flex-col items-start justify-center gap-2 rounded-panel border border-dashed border-line-strong bg-surface/60 p-6">
+          <Bell className="size-5 text-ink-muted" />
+          <h2 className="m-0 text-base font-semibold">没有通知</h2>
+          <p className="m-0 text-[13px] text-ink-muted">巡检成功、失败或插件事件会在这里出现。</p>
         </div>
       ) : (
-        <div className="stack">
+        <div className="space-y-2">
           {items.map((item) => (
-            <article className={`card notification ${item.readAt ? "" : "unread"}`} key={item.id}>
-              <div className="section-head">
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(item.id)}
-                    onChange={() => toggle(item.id)}
-                  />
-                  <strong>{item.title}</strong>
+            <Card
+              key={item.id}
+              className={`p-4 ${item.readAt ? "" : "border-l-2 border-l-accent"}`}
+            >
+              <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
+                <label className="flex items-center gap-2">
+                  <Checkbox checked={selected.includes(item.id)} onCheckedChange={() => toggle(item.id)} />
+                  <strong className="text-[14px] font-semibold">{item.title}</strong>
                 </label>
-                <span className={`badge ${item.severity === "error" ? "danger" : item.severity === "warning" ? "warn" : ""}`}>
-                  {item.severity}
-                </span>
+                <StatusBadge status={item.severity === "error" ? "failed" : item.severity === "warning" ? "pending" : "completed"} />
               </div>
-              <p>{item.body}</p>
-              <p className="muted">
-                {item.eventCode} · {formatDate(item.createdAt)}
-                {item.readAt ? " · 已读" : ""}
-              </p>
-              {item.linkPath ? (
-                <Link className="button" to={item.linkPath}>
-                  查看
-                </Link>
-              ) : null}
-            </article>
+              <p className="mb-2 mt-0 text-[13px] text-ink-secondary">{item.body}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                <span className="font-mono">
+                  {item.eventCode} · {formatDate(item.createdAt)}
+                  {item.readAt ? " · 已读" : ""}
+                </span>
+                {item.linkPath ? (
+                  <Button asChild variant="link" size="sm">
+                    <Link to={item.linkPath}>查看</Link>
+                  </Button>
+                ) : null}
+              </div>
+            </Card>
           ))}
         </div>
       )}

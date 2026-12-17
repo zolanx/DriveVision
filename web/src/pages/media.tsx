@@ -11,7 +11,10 @@ import {
   type LibraryItem,
   type MetadataDetail
 } from "../api";
-import { ErrorBox, Loading, StatusBadge, formatBytes, imageUrl } from "../ui";
+import { ErrorBox, Loading, PageHeader, StatusBadge, SuccessBox, formatBytes, imageUrl } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export default function MediaPage() {
   const [params] = useSearchParams();
@@ -95,49 +98,52 @@ export default function MediaPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <Link className="muted" to="/library">
-            ← 返回媒体库
-          </Link>
-          <h1>{detail.title}</h1>
-          <p className="muted">
-            {detail.originalTitle}
-            {detail.year ? ` · ${detail.year}` : ""}
-          </p>
-        </div>
-        <div className="actions">
-          <Link
-            className="button"
-            to={`/subscription?media_source=${source}&media_type=${mediaType}&media_id=${externalId}`}
-          >
-            订阅管理
-          </Link>
-          {library ? (
-            <button
-              className="danger"
-              onClick={async () => {
-                if (!confirm("从媒体库移除此作品？")) return;
-                try {
-                  await deleteLibraryItem(source, mediaType, externalId);
-                  await load();
-                } catch (caught) {
-                  setError(caught instanceof Error ? caught.message : "移除失败");
-                }
-              }}
-            >
-              移除入库
-            </button>
-          ) : null}
-        </div>
-      </header>
+      <Link className="mb-2 inline-block text-xs text-ink-muted hover:text-ink" to="/library">
+        ← 返回媒体库
+      </Link>
+      <PageHeader
+        title={detail.title}
+        description={`${detail.originalTitle}${detail.year ? ` · ${detail.year}` : ""}`}
+        actions={
+          <>
+            <Button asChild size="sm">
+              <Link to={`/subscription?media_source=${source}&media_type=${mediaType}&media_id=${externalId}`}>
+                订阅管理
+              </Link>
+            </Button>
+            {library ? (
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={async () => {
+                  if (!confirm("从媒体库移除此作品？")) return;
+                  try {
+                    await deleteLibraryItem(source, mediaType, externalId);
+                    await load();
+                  } catch (caught) {
+                    setError(caught instanceof Error ? caught.message : "移除失败");
+                  }
+                }}
+              >
+                移除入库
+              </Button>
+            ) : null}
+          </>
+        }
+      />
       <ErrorBox message={error} />
-      {message ? <div className="success">{message}</div> : null}
-      <div className="detail-hero card">
-        {detail.posterPath ? <img src={imageUrl(source, detail.posterPath, "w342")} alt={detail.title} /> : null}
-        <div className="detail-body">
+      <SuccessBox message={message} />
+      <Card className="mb-4 flex flex-col gap-5 p-5 sm:flex-row">
+        {detail.posterPath ? (
+          <img
+            src={imageUrl(source, detail.posterPath, "w342")}
+            alt={detail.title}
+            className="h-[180px] w-[120px] shrink-0 rounded-panel object-cover"
+          />
+        ) : null}
+        <div className="min-w-0 flex-1 space-y-3">
           <p>{detail.overview || "暂无简介。"}</p>
-          <dl className="kv">
+          <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-4 gap-y-2 text-[13px]">
             <dt>状态</dt>
             <dd>{detail.status || "-"}</dd>
             <dt>类型</dt>
@@ -158,91 +164,89 @@ export default function MediaPage() {
             ) : null}
           </dl>
           {entry ? (
-            <p className="muted">
+            <p className="m-0 text-[13px] text-ink-muted">
               订阅：{entry.subscriptionStatus ? <StatusBadge status={entry.subscriptionStatus} /> : "无"} ·{" "}
               {entry.inLibrary ? "已入库" : "未入库"}
             </p>
           ) : null}
         </div>
-      </div>
+      </Card>
       {detail.credits?.cast?.length ? (
-        <div className="card">
-          <h2>演员</h2>
-          <div className="chip-row">
+        <Card className="mb-4 p-4">
+          <h2 className="mb-3 mt-0 text-[15px] font-semibold">演员</h2>
+          <div className="flex flex-wrap gap-2">
             {detail.credits.cast.slice(0, 12).map((person) => (
-              <span className="chip" key={`${person.id}-${person.name}`}>
+              <span className="rounded-[4px] border border-line bg-surface-hover px-2 py-1 text-xs text-ink-secondary" key={`${person.id}-${person.name}`}>
                 {person.name}
                 {person.role ? ` · ${person.role}` : ""}
               </span>
             ))}
           </div>
-        </div>
+        </Card>
       ) : null}
-      <div className="card">
-        <div className="section-head">
-          <h2>媒体库</h2>
-          <div className="actions">
-            <button onClick={runWork} disabled={busy !== ""}>
+      <Card className="p-4">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <h2 className="m-0 text-[15px] font-semibold">媒体库</h2>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={runWork} disabled={busy !== ""}>
               {busy === "work" ? "整理中…" : "一键整理"}
-            </button>
+            </Button>
             {["scan", "cleanup", "dedupe", "rename"].map((step) => (
-              <button key={step} onClick={() => runStep(step)} disabled={busy !== ""}>
+              <Button size="sm" key={step} onClick={() => runStep(step)} disabled={busy !== ""}>
                 {busy === step ? "执行中…" : stepLabel(step)}
-              </button>
+              </Button>
             ))}
           </div>
         </div>
         {libraryMissing || !library ? (
-          <p className="muted">尚未入库。完成巡检转存后会自动出现在这里。</p>
+          <p className="m-0 text-[13px] text-ink-muted">尚未入库。完成巡检转存后会自动出现在这里。</p>
         ) : (
           <>
-            <div className="grid grid-4">
+            <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <Stat label="文件" value={String(library.fileCount)} />
               <Stat label="集数" value={String(library.episodeCount)} />
               <Stat label="容量" value={formatBytes(library.totalBytes)} />
               <Stat label="目录" value={library.directoryPath || "未分类"} />
             </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>季/集</th>
-                    <th>账号</th>
-                    <th>路径</th>
-                    <th>大小</th>
-                    <th>状态</th>
-                    <th>STRM</th>
-                  </tr>
-                </thead>
-                <tbody>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>季/集</TableHead>
+                  <TableHead>账号</TableHead>
+                  <TableHead>路径</TableHead>
+                  <TableHead>大小</TableHead>
+                  <TableHead>状态</TableHead>
+                  <TableHead>STRM</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                   {library.files.map((file) => (
-                    <tr key={file.id}>
-                      <td>
+                    <TableRow key={file.id}>
+                      <TableCell>
                         S{file.seasonNumber}E{file.episodeNumber}
-                      </td>
-                      <td>{file.accountName}</td>
-                      <td className="path-cell">{file.remotePath}</td>
-                      <td>{formatBytes(file.size)}</td>
-                      <td>
+                      </TableCell>
+                      <TableCell>{file.accountName}</TableCell>
+                      <TableCell className="max-w-[300px] break-all">{file.remotePath}</TableCell>
+                      <TableCell>{formatBytes(file.size)}</TableCell>
+                      <TableCell>
                         <StatusBadge status={file.state} />
-                      </td>
-                      <td>
+                      </TableCell>
+                      <TableCell>
                         {file.strmState === "generated" ? (
-                          <span className="muted" title={file.strmPath ?? ""}>
+                          <span className="text-ink-muted" title={file.strmPath ?? ""}>
                             已生成
                           </span>
                         ) : (
-                          <span className="muted">{file.strmState || "-"}</span>
+                          <span className="text-ink-muted">{file.strmState || "-"}</span>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
-            </div>
+              </TableBody>
+            </Table>
           </>
         )}
-      </div>
+      </Card>
     </section>
   );
 }
@@ -250,8 +254,8 @@ export default function MediaPage() {
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="stat">
-      <span className="muted">{label}</span>
-      <strong>{value}</strong>
+      <span className="text-xs text-ink-muted">{label}</span>
+      <strong className="font-mono text-[15px] tabular-nums">{value}</strong>
     </div>
   );
 }

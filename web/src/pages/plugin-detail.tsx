@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
-  getPlugin,
   exportPluginData,
+  getPlugin,
   importPluginData,
   pluginData,
   pluginReadme,
@@ -12,7 +12,11 @@ import {
   setPluginEnabled,
   type PluginRow
 } from "../api";
-import { ErrorBox, Loading, formatDate } from "../ui";
+import { ErrorBox, Loading, PageHeader, StatusBadge, SuccessBox, formatDate } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input, Textarea } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export default function PluginDetailPage() {
   const { id = "" } = useParams();
@@ -24,6 +28,7 @@ export default function PluginDetailPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState("");
   const importInput = useRef<HTMLInputElement>(null);
 
   const load = async () => {
@@ -54,231 +59,309 @@ export default function PluginDetailPage() {
   if (loading) return <Loading />;
   if (!plugin) return <ErrorBox message={error || "插件不存在。"} />;
 
+  const fields = plugin.manifest.configFields ?? [];
+
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <Link className="muted" to="/plugins">
-            ← 返回插件
-          </Link>
-          <h1>{plugin.manifest.name}</h1>
-          <p className="muted">
-            {plugin.id} · v{plugin.version} · {plugin.enabled ? "已启用" : "已停用"}
-          </p>
-        </div>
-        <div className="actions">
-          {plugin.manifest.ui?.entry ? (
-            <Link className="button primary" to={`/plugins/${plugin.id}/view`}>
-              打开界面
-            </Link>
-          ) : null}
-          <button
-            onClick={async () => {
-              try {
-                await setPluginEnabled(plugin.id, !plugin.enabled);
-                await load();
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "切换失败");
-              }
-            }}
-          >
-            {plugin.enabled ? "停用" : "启用"}
-          </button>
-          <button
-            onClick={async () => {
-              try {
-                const result = await runPlugin(plugin.id);
-                setMessage(`插件返回：${result.result}`);
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "运行失败");
-              }
-            }}
-          >
-            运行
-          </button>
-        </div>
-      </header>
-      <ErrorBox message={error} />
-      {message ? <div className="success">{message}</div> : null}
-      <div className="card">
-        <h2>说明</h2>
-        <p>{plugin.manifest.description || "没有描述。"}</p>
-        <dl className="kv">
-          <dt>作者</dt>
-          <dd>{plugin.manifest.author || "-"}</dd>
-          <dt>能力</dt>
-          <dd>{plugin.manifest.capabilities?.join(" / ") || "无"}</dd>
-          <dt>安装时间</dt>
-          <dd>{formatDate(plugin.installedAt)}</dd>
-          <dt>数据保留</dt>
-          <dd>{plugin.manifest.dataRetentionDays ? `${plugin.manifest.dataRetentionDays} 天` : "永久"}</dd>
-        </dl>
-      </div>
-      {(plugin.manifest.configFields ?? []).length ? (
-        <div className="card">
-          <div className="section-head">
-            <h2>配置</h2>
-            <button
-              className="primary"
+      <Link className="mb-2 inline-block text-xs text-ink-muted hover:text-ink" to="/plugins">
+        ← 返回插件
+      </Link>
+      <PageHeader
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            {plugin.manifest.name}
+            <StatusBadge status={plugin.enabled ? "active" : "cancelled"} />
+          </span>
+        }
+        description={`${plugin.id} · v${plugin.version} · ${plugin.source === "builtin" ? "内置" : plugin.source}`}
+        actions={
+          <>
+            {plugin.manifest.ui?.entry ? (
+              <Button asChild size="sm" variant="primary">
+                <Link to={`/plugins/${plugin.id}/view`}>打开界面</Link>
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              disabled={busy !== ""}
               onClick={async () => {
+                setBusy("toggle");
+                setError("");
                 try {
-                  await savePluginConfig(plugin.id, { ...values, ...secrets });
-                  setSecrets({});
-                  setMessage("配置已保存");
+                  await setPluginEnabled(plugin.id, !plugin.enabled);
+                  setMessage(plugin.enabled ? "插件已停用" : "插件已启用");
                   await load();
                 } catch (caught) {
-                  setError(caught instanceof Error ? caught.message : "保存失败");
+                  setError(caught instanceof Error ? caught.message : "切换失败");
+                } finally {
+                  setBusy("");
                 }
               }}
             >
-              保存配置
-            </button>
-          </div>
-          <div className="form-grid">
-            {(plugin.manifest.configFields ?? []).map((field) => (
-              <label key={field.key}>
-                {field.label}
-                {field.required ? " *" : ""}
-                <input
-                  type={field.secret ? "pass" + "word" : field.type === "number" ? "number" : "text"}
-                  value={
-                    field.secret
-                      ? secrets[field.key] ?? ""
-                      : String(values[field.key] ?? field.defaultValue ?? "")
-                  }
-                  placeholder={
-                    field.secret && plugin.config?.secretConfigured?.[field.key]
-                      ? "已配置，留空不修改"
-                      : field.help
-                  }
-                  onChange={(event) =>
-                    field.secret
-                      ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
-                      : setValues((current) => ({ ...current, [field.key]: event.target.value }))
-                  }
-                />
-              </label>
-            ))}
-          </div>
-        </div>
-      ) : null}
-      <div className="card">
-        <h2>数据</h2>
-        {data ? (
-          <>
-            <p className="muted">
-              集合：{data.collections.join(", ") || "无"} · {data.usage.entries} 条 · {data.usage.bytes} 字节
-            </p>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>集合</th>
-                    <th>键</th>
-                    <th>值</th>
-                    <th>更新时间</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.items.map((item) => (
-                    <tr key={`${item.collection}-${item.key}`}>
-                      <td>{item.collection}</td>
-                      <td>{item.key}</td>
-                      <td className="path-cell">{JSON.stringify(item.value)}</td>
-                      <td>{formatDate(item.updatedAt)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="actions">
-              <button
-                onClick={async () => {
-                  try {
-                    const blob = await exportPluginData(plugin.id);
-                    const address = URL.createObjectURL(blob);
-                    const link = document.createElement("a");
-                    link.href = address;
-                    link.download = `${plugin.id}-backup.json`;
-                    link.click();
-                    URL.revokeObjectURL(address);
-                    setMessage("备份已导出");
-                  } catch (caught) {
-                    setError(caught instanceof Error ? caught.message : "导出失败");
-                  }
-                }}
-              >
-                导出备份
-              </button>
-              <button
-                onClick={() => {
-                  if (confirm("恢复备份会替换当前插件数据，继续？")) {
-                    importInput.current?.click();
-                  }
-                }}
-              >
-                恢复备份
-              </button>
-              <input
-                ref={importInput}
-                type="file"
-                accept="application/json,.json"
-                style={{ display: "none" }}
-                onChange={async (event) => {
-                  const file = event.target.files?.[0];
-                  event.target.value = "";
-                  if (!file) return;
-                  try {
-                    const backup = JSON.parse(await file.text()) as unknown;
-                    const result = await importPluginData(plugin.id, backup);
-                    setMessage(`备份已恢复：${result.kv} 条数据，${result.secrets} 个密钥`);
-                    await load();
-                  } catch (caught) {
-                    setError(caught instanceof Error ? caught.message : "恢复失败");
-                  }
-                }}
-              />
-              <button
-                className="danger"
-                onClick={async () => {
-                  if (!confirm("清理插件所有数据？")) return;
-                  try {
-                    await purgePlugin(plugin.id);
-                    setMessage("数据已清理");
-                    await load();
-                  } catch (caught) {
-                    setError(caught instanceof Error ? caught.message : "清理失败");
-                  }
-                }}
-              >
-                清理数据
-              </button>
-            </div>
+              {plugin.enabled ? "停用" : "启用"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy !== ""}
+              onClick={async () => {
+                setBusy("run");
+                setError("");
+                try {
+                  const result = await runPlugin(plugin.id);
+                  setMessage(`插件返回：${result.result}`);
+                  await load();
+                } catch (caught) {
+                  setError(caught instanceof Error ? caught.message : "运行失败");
+                } finally {
+                  setBusy("");
+                }
+              }}
+            >
+              运行
+            </Button>
           </>
-        ) : (
-          <p className="muted">没有数据。</p>
-        )}
-      </div>
-      {readme ? (
-        <div className="card">
-          <h2>README</h2>
-          <pre className="readme">{readme}</pre>
-        </div>
-      ) : null}
-      {plugin.audit?.length ? (
-        <div className="card">
-          <h2>审计</h2>
-          <div className="simple-list">
-            {plugin.audit.map((row, index) => (
-              <div className="simple-row" key={index}>
-                <span>{String(row.action ?? "")}</span>
-                <span className="muted">{String(row.detail ?? "")}</span>
-                <span className="muted">{formatDate(String(row.createdAt ?? ""))}</span>
+        }
+      />
+      <ErrorBox message={error} />
+      <SuccessBox message={message} />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-4">
+          <Card className="p-4">
+            <h2 className="mb-3 mt-0 text-[15px] font-semibold">说明</h2>
+            <p className="m-0 text-[13px] leading-relaxed text-ink-secondary">
+              {plugin.manifest.description || "没有描述。"}
+            </p>
+            <dl className="m-0 mt-4 grid grid-cols-[80px_1fr] gap-x-3 gap-y-2 text-[13px]">
+              <dt className="text-ink-muted">作者</dt>
+              <dd className="m-0">{plugin.manifest.author || "-"}</dd>
+              <dt className="text-ink-muted">能力</dt>
+              <dd className="m-0">{(plugin.manifest.capabilities ?? []).join(" / ") || "无"}</dd>
+              <dt className="text-ink-muted">安装时间</dt>
+              <dd className="m-0">{formatDate(plugin.installedAt)}</dd>
+              <dt className="text-ink-muted">数据保留</dt>
+              <dd className="m-0">
+                {plugin.manifest.dataRetentionDays ? `${plugin.manifest.dataRetentionDays} 天` : "永久"}
+              </dd>
+            </dl>
+          </Card>
+          {fields.length ? (
+            <Card className="p-4">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="m-0 text-[15px] font-semibold">配置</h2>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy !== ""}
+                  onClick={async () => {
+                    setBusy("save");
+                    setError("");
+                    try {
+                      await savePluginConfig(plugin.id, { ...values, ...secrets });
+                      setSecrets({});
+                      setMessage("配置已保存");
+                      await load();
+                    } catch (caught) {
+                      setError(caught instanceof Error ? caught.message : "保存失败");
+                    } finally {
+                      setBusy("");
+                    }
+                  }}
+                >
+                  {busy === "save" ? "保存中…" : "保存配置"}
+                </Button>
               </div>
-            ))}
-          </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {fields.map((field) => (
+                  <label
+                    className={`flex flex-col gap-1.5 ${field.type === "textarea" ? "md:col-span-2" : ""}`}
+                    key={field.key}
+                  >
+                    <span className="text-xs font-medium text-ink-secondary">
+                      {field.label}
+                      {field.required ? <span className="text-danger"> *</span> : null}
+                    </span>
+                    {field.type === "textarea" ? (
+                      <Textarea
+                        value={
+                          field.secret
+                            ? secrets[field.key] ?? ""
+                            : String(values[field.key] ?? field.defaultValue ?? "")
+                        }
+                        placeholder={
+                          field.secret && plugin.config?.secretConfigured?.[field.key]
+                            ? "已配置，留空不修改"
+                            : field.help
+                        }
+                        onChange={(event) =>
+                          field.secret
+                            ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
+                            : setValues((current) => ({ ...current, [field.key]: event.target.value }))
+                        }
+                      />
+                    ) : (
+                      <Input
+                        type={field.secret ? "password" : field.type === "number" ? "number" : "text"}
+                        value={
+                          field.secret
+                            ? secrets[field.key] ?? ""
+                            : String(values[field.key] ?? field.defaultValue ?? "")
+                        }
+                        placeholder={
+                          field.secret && plugin.config?.secretConfigured?.[field.key]
+                            ? "已配置，留空不修改"
+                            : field.help
+                        }
+                        onChange={(event) =>
+                          field.secret
+                            ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
+                            : setValues((current) => ({ ...current, [field.key]: event.target.value }))
+                        }
+                      />
+                    )}
+                  </label>
+                ))}
+              </div>
+            </Card>
+          ) : null}
+          <Card className="p-4">
+            <h2 className="mb-3 mt-0 text-[15px] font-semibold">数据</h2>
+            {data ? (
+              <>
+                <p className="mb-3 mt-0 text-xs text-ink-muted">
+                  集合：{data.collections.join(", ") || "无"} · {data.usage.entries} 条 · {data.usage.bytes} 字节
+                </p>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>集合</TableHead>
+                      <TableHead>键</TableHead>
+                      <TableHead>值</TableHead>
+                      <TableHead>更新时间</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {data.items.map((item) => (
+                      <TableRow key={`${item.collection}-${item.key}`}>
+                        <TableCell>{item.collection}</TableCell>
+                        <TableCell>{item.key}</TableCell>
+                        <TableCell className="max-w-[280px] break-all font-mono text-xs">
+                          {JSON.stringify(item.value)}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">{formatDate(item.updatedAt)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        const blob = await exportPluginData(plugin.id);
+                        const address = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = address;
+                        link.download = `${plugin.id}-backup.json`;
+                        link.click();
+                        URL.revokeObjectURL(address);
+                        setMessage("备份已导出");
+                      } catch (caught) {
+                        setError(caught instanceof Error ? caught.message : "导出失败");
+                      }
+                    }}
+                  >
+                    导出备份
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      if (confirm("恢复备份会替换当前插件数据，继续？")) {
+                        importInput.current?.click();
+                      }
+                    }}
+                  >
+                    恢复备份
+                  </Button>
+                  <input
+                    ref={importInput}
+                    type="file"
+                    accept="application/json,.json"
+                    hidden
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (!file) return;
+                      try {
+                        const backup = JSON.parse(await file.text()) as unknown;
+                        const result = await importPluginData(plugin.id, backup);
+                        setMessage(`备份已恢复：${result.kv} 条数据，${result.secrets} 个密钥`);
+                        await load();
+                      } catch (caught) {
+                        setError(caught instanceof Error ? caught.message : "恢复失败");
+                      }
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={async () => {
+                      if (!confirm("清理插件所有数据？")) return;
+                      try {
+                        await purgePlugin(plugin.id);
+                        setMessage("数据已清理");
+                        await load();
+                      } catch (caught) {
+                        setError(caught instanceof Error ? caught.message : "清理失败");
+                      }
+                    }}
+                  >
+                    清理数据
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <p className="m-0 text-[13px] text-ink-muted">没有数据。</p>
+            )}
+          </Card>
+          {readme ? (
+            <Card className="p-4">
+              <h2 className="mb-3 mt-0 text-[15px] font-semibold">README</h2>
+              <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink-secondary">
+                {readme}
+              </pre>
+            </Card>
+          ) : null}
+          {plugin.audit?.length ? (
+            <Card className="p-4">
+              <h2 className="mb-3 mt-0 text-[15px] font-semibold">审计</h2>
+              <div className="divide-y divide-line">
+                {plugin.audit.map((row, index) => (
+                  <div className="flex flex-wrap gap-2 py-2 text-xs" key={index}>
+                    <span className="text-ink-secondary">{String(row.action ?? "")}</span>
+                    <span className="flex-1 text-ink-muted">{String(row.detail ?? "")}</span>
+                    <span className="text-ink-muted">{formatDate(String(row.createdAt ?? ""))}</span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : null}
         </div>
-      ) : null}
+        <div className="space-y-4">
+          <Card className="p-4">
+            <h2 className="mb-3 mt-0 text-[15px] font-semibold">运行信息</h2>
+            <dl className="m-0 grid grid-cols-[80px_1fr] gap-x-3 gap-y-2 text-[13px]">
+              <dt className="text-ink-muted">版本</dt>
+              <dd className="m-0 font-mono tabular-nums">v{plugin.version}</dd>
+              <dt className="text-ink-muted">来源</dt>
+              <dd className="m-0">{plugin.source === "builtin" ? "内置" : plugin.source}</dd>
+              <dt className="text-ink-muted">最近运行</dt>
+              <dd className="m-0">{formatDate(plugin.lastRunAt)}</dd>
+              <dt className="text-ink-muted">运行结果</dt>
+              <dd className="m-0">{plugin.lastRunMessage || "-"}</dd>
+            </dl>
+          </Card>
+        </div>
+      </div>
     </section>
   );
 }

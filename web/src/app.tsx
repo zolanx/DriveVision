@@ -1,14 +1,14 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
+import { createContext, useContext, useEffect, useState } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
 import {
   getSession,
   logout,
   setCSRF,
   type Session
 } from "./api";
+import { AppShell } from "./components/app-shell";
 import AccountsPage from "./pages/accounts";
 import CalendarPage from "./pages/calendar";
-import DashboardPage from "./pages/dashboard";
 import DiscoverPage from "./pages/discover";
 import InspectionsPage from "./pages/inspections";
 import LibraryPage from "./pages/library";
@@ -66,20 +66,20 @@ export default function App() {
   };
 
   if (loading) {
-    return <div className="center-screen">加载中…</div>;
+    return <div className="grid min-h-screen place-items-center bg-canvas text-[13px] text-ink-muted">加载中…</div>;
   }
 
   return (
     <AuthContext.Provider value={{ session, setSession, signOut }}>
       <Routes>
-        <Route path="/login" element={<LoginPage />} />
+        <Route path="/login" element={session.authenticated ? <Navigate to="/discover" replace /> : <LoginPage />} />
         <Route
           path="/*"
           element={
             session.authenticated ? (
-              <Shell>
+              <AppShell session={session} onSignedOut={() => setSession({ authenticated: false })}>
                 <Routes>
-                  <Route path="/" element={<DashboardPage />} />
+                  <Route path="/" element={<Navigate to="/discover" replace />} />
                   <Route path="/discover" element={<DiscoverPage />} />
                   <Route path="/search" element={<SearchPage />} />
                   <Route path="/subscriptions" element={<SubscriptionsPage />} />
@@ -101,7 +101,7 @@ export default function App() {
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
-              </Shell>
+              </AppShell>
             ) : (
               <Navigate to="/login" replace />
             )
@@ -109,88 +109,6 @@ export default function App() {
         />
       </Routes>
     </AuthContext.Provider>
-  );
-}
-
-function Shell({ children }: { children: ReactNode }) {
-  const { session, signOut } = useAuth();
-  const navigate = useNavigate();
-  const groups: Array<{ title: string; items: Array<{ to: string; label: string; end?: boolean }> }> = [
-    {
-      title: "发现",
-      items: [
-        { to: "/", label: "概览", end: true },
-        { to: "/discover", label: "推荐" },
-        { to: "/search", label: "搜索" }
-      ]
-    },
-    {
-      title: "订阅",
-      items: [
-        { to: "/subscriptions", label: "订阅" },
-        { to: "/calendar", label: "日历" }
-      ]
-    },
-    {
-      title: "存储",
-      items: [
-        { to: "/library", label: "媒体库" },
-        { to: "/media-organize", label: "媒体整理" },
-        { to: "/accounts", label: "网盘" }
-      ]
-    },
-    {
-      title: "任务",
-      items: [
-        { to: "/inspections", label: "巡检" },
-        { to: "/tasks", label: "任务" }
-      ]
-    },
-    {
-      title: "系统",
-      items: [
-        { to: "/notifications", label: "通知" },
-        { to: "/logs", label: "日志" },
-        { to: "/plugins", label: "插件" },
-        { to: "/settings", label: "设置" },
-        { to: "/profile", label: "个人资料" }
-      ]
-    }
-  ];
-  return (
-    <div className="layout">
-      <aside className="sidebar">
-        <Link to="/" className="brand">
-          <span className="brand-mark">D</span>
-          <span>盘影</span>
-        </Link>
-        <nav>
-          {groups.map((group) => (
-            <div className="nav-group" key={group.title}>
-              <span className="nav-group-title">{group.title}</span>
-              {group.items.map((item) => (
-                <NavLink key={item.to} to={item.to} end={item.end}>
-                  {item.label}
-                </NavLink>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="sidebar-footer">
-          <span>{session.username}</span>
-          <button
-            className="link-button"
-            onClick={async () => {
-              await signOut();
-              navigate("/login");
-            }}
-          >
-            退出
-          </button>
-        </div>
-      </aside>
-      <main className="content">{children}</main>
-    </div>
   );
 }
 

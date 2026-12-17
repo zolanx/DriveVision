@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
-import {
-  inspectionDetail,
-  listInspections,
-  triggerInspection,
-  type InspectionRun
-} from "../api";
-import { ErrorBox, Loading, StatusBadge, formatDate } from "../ui";
+import { inspectionDetail, listInspections, triggerInspection, type InspectionRun } from "../api";
+import { ErrorBox, Loading, PageHeader, StatusBadge, SuccessBox, formatDate } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export default function InspectionsPage() {
   const [runs, setRuns] = useState<InspectionRun[]>([]);
@@ -38,91 +36,94 @@ export default function InspectionsPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>巡检</h1>
-          <p className="muted">按订阅检查分享链接、转存缺失集数。</p>
-        </div>
-        <button
-          className="primary"
-          disabled={triggering}
-          onClick={async () => {
-            setTriggering(true);
-            setError("");
-            setMessage("");
-            try {
-              await triggerInspection();
-              setMessage("巡检已开始");
-              load();
-            } catch (caught) {
-              setError(caught instanceof Error ? caught.message : "触发失败");
-            } finally {
-              setTriggering(false);
-            }
-          }}
-        >
-          {triggering ? "触发中…" : "立即巡检"}
-        </button>
-      </header>
+      <PageHeader
+        title="巡检"
+        description="按订阅检查分享链接、转存缺失集数。"
+        actions={
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={triggering}
+            onClick={async () => {
+              setTriggering(true);
+              setError("");
+              setMessage("");
+              try {
+                await triggerInspection();
+                setMessage("巡检已开始");
+                load();
+              } catch (caught) {
+                setError(caught instanceof Error ? caught.message : "触发失败");
+              } finally {
+                setTriggering(false);
+              }
+            }}
+          >
+            {triggering ? "触发中…" : "立即巡检"}
+          </Button>
+        }
+      />
       <ErrorBox message={error} />
-      {message ? <div className="success">{message}</div> : null}
+      <SuccessBox message={message} />
       {loading ? (
         <Loading />
       ) : runs.length === 0 ? (
-        <div className="card empty">
-          <h2>还没有巡检记录</h2>
-          <p className="muted">触发一次手动巡检，或等待定时任务。</p>
+        <div className="flex min-h-44 flex-col items-start justify-center gap-2 rounded-panel border border-dashed border-line-strong bg-surface/60 p-6">
+          <h2 className="m-0 text-base font-semibold">还没有巡检记录</h2>
+          <p className="m-0 text-[13px] text-ink-muted">触发一次手动巡检，或等待定时任务。</p>
         </div>
       ) : (
-        <div className="stack">
+        <div className="space-y-4">
           {runs.map((run) => (
-            <article className="card" key={run.id}>
-              <div className="section-head">
+            <Card className="p-4" key={run.id}>
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2>
+                  <h2 className="m-0 flex items-center gap-2 text-[15px] font-semibold">
                     巡检 #{run.id} <StatusBadge status={run.status} />
                   </h2>
-                  <p className="muted">
+                  <p className="mb-0 mt-1 text-xs text-ink-muted">
                     {run.trigger} · {run.scope} · {formatDate(run.createdAt)}
                   </p>
                 </div>
-                <button onClick={() => open(run.id)}>查看任务</button>
+                <Button size="sm" onClick={() => open(run.id)}>
+                  查看任务
+                </Button>
               </div>
-              <div className="grid grid-4">
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <Stat label="任务" value={run.taskCount} />
                 <Stat label="成功" value={run.succeededCount} />
                 <Stat label="失败" value={run.failedCount} />
                 <Stat label="重试" value={run.retryCount} />
               </div>
               {selected === run.id ? (
-                <div className="table-wrap">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>作品</th>
-                        <th>季</th>
-                        <th>状态</th>
-                        <th>尝试</th>
-                        <th>错误</th>
-                      </tr>
-                    </thead>
-                    <tbody>
+                <div className="mt-4">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>作品</TableHead>
+                        <TableHead>季</TableHead>
+                        <TableHead>状态</TableHead>
+                        <TableHead>尝试</TableHead>
+                        <TableHead>错误</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
                       {tasks.map((task, index) => (
-                        <tr key={String(task.id ?? index)}>
-                          <td>{String(task.title ?? "-")}</td>
-                          <td>{String(task.seasonNumber ?? "-")}</td>
-                          <td>
+                        <TableRow key={String(task.id ?? index)}>
+                          <TableCell className="font-medium text-ink">{String(task.title ?? "-")}</TableCell>
+                          <TableCell>{String(task.seasonNumber ?? "-")}</TableCell>
+                          <TableCell>
                             <StatusBadge status={String(task.status ?? "")} />
-                          </td>
-                          <td>{String(task.attempts ?? 0)}</td>
-                          <td className="path-cell">{String(task.errorMessage ?? "-")}</td>
-                        </tr>
+                          </TableCell>
+                          <TableCell className="font-mono tabular-nums">{String(task.attempts ?? 0)}</TableCell>
+                          <TableCell className="max-w-[320px] break-all">{String(task.errorMessage ?? "-")}</TableCell>
+                        </TableRow>
                       ))}
-                    </tbody>
-                  </table>
+                    </TableBody>
+                  </Table>
                 </div>
               ) : null}
-            </article>
+            </Card>
           ))}
         </div>
       )}
@@ -132,9 +133,9 @@ export default function InspectionsPage() {
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="stat">
-      <span className="muted">{label}</span>
-      <strong>{value}</strong>
+    <div>
+      <div className="text-xs text-ink-muted">{label}</div>
+      <div className="mt-1 font-mono text-lg font-semibold tabular-nums">{value}</div>
     </div>
   );
 }

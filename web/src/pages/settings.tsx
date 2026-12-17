@@ -13,29 +13,20 @@ import {
   testModel,
   testPanSou,
   updateChannel,
-  type MetadataProvider,
   type ModelConfig,
-  type NamingPart,
   type NotificationChannel,
   type Settings
 } from "../api";
-import { ErrorBox, Loading, formatDate } from "../ui";
-
-const NAMING_FIELDS = [
-  "titleZh",
-  "titleEn",
-  "year",
-  "season",
-  "episodeE",
-  "episodeNumber",
-  "episodeZh",
-  "resolution",
-  "source",
-  "videoCodec",
-  "audioCodec"
-];
+import { ErrorBox, Loading, PageHeader } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input, Textarea } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useToast } from "@/components/ui/toast";
 
 export default function SettingsPage() {
+  const toast = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [channels, setChannels] = useState<NotificationChannel[]>([]);
   const [draft, setDraft] = useState<Record<string, unknown>>({});
@@ -43,7 +34,6 @@ export default function SettingsPage() {
   const [providerSecrets, setProviderSecrets] = useState<Record<string, Record<string, string>>>({});
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [channelForm, setChannelForm] = useState({ name: "", webhook: "", events: "" });
@@ -71,6 +61,7 @@ export default function SettingsPage() {
         panSouEnabled: settingsValue.panSouEnabled,
         panSouBaseUrl: settingsValue.panSouBaseUrl,
         jyingEnabled: settingsValue.jyingEnabled,
+        jyingApiKey: "",
         defaultMetadataSource: settingsValue.defaultMetadataSource,
         searchMetadataSources: (settingsValue.searchMetadataSources ?? []).join(", "),
         subtitleLanguages: (settingsValue.subtitleLanguages ?? []).join(", "),
@@ -107,7 +98,6 @@ export default function SettingsPage() {
   const save = async () => {
     setBusy("save");
     setError("");
-    setMessage("");
     try {
       const patch: Record<string, unknown> = {
         appBaseUrl: draft.appBaseUrl,
@@ -136,11 +126,14 @@ export default function SettingsPage() {
         metadataProviderConfigs: providerValues,
         metadataProviderSecrets: providerSecrets
       };
+      if (String(draft.jyingApiKey ?? "").trim()) {
+        patch.jyingApiKey = draft.jyingApiKey;
+      }
       const next = await saveSettings(patch);
       setSettings(next);
-      setMessage("设置已保存");
+      toast.success("设置已保存");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "保存失败");
+      toast.error(caught instanceof Error ? caught.message : "保存失败");
     } finally {
       setBusy("");
     }
@@ -149,17 +142,12 @@ export default function SettingsPage() {
   const saveNaming = async () => {
     if (!settings) return;
     setBusy("naming");
-    setError("");
-    setMessage("");
     try {
-      const next = await saveSettings({
-        namingParts: settings.namingParts,
-        movieNamingParts: settings.movieNamingParts
-      });
+      const next = await saveSettings({ namingParts: settings.namingParts, movieNamingParts: settings.movieNamingParts });
       setSettings(next);
-      setMessage("命名规则已保存");
+      toast.success("命名规则已保存");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "保存失败");
+      toast.error(caught instanceof Error ? caught.message : "保存失败");
     } finally {
       setBusy("");
     }
@@ -167,14 +155,12 @@ export default function SettingsPage() {
 
   const saveModelList = async () => {
     setBusy("models");
-    setError("");
-    setMessage("");
     try {
       const result = await saveModels(models);
       setModels(result.modelConfigs);
-      setMessage("模型配置已保存");
+      toast.success("模型配置已保存");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "保存失败");
+      toast.error(caught instanceof Error ? caught.message : "保存失败");
     } finally {
       setBusy("");
     }
@@ -185,559 +171,567 @@ export default function SettingsPage() {
 
   return (
     <section>
-      <header className="page-header">
-        <div>
-          <h1>设置</h1>
-          <p className="muted">基本、元数据、模型、命名和通知配置。</p>
-        </div>
-        <button className="primary" onClick={save} disabled={busy !== ""}>
-          {busy === "save" ? "保存中…" : "保存设置"}
-        </button>
-      </header>
+      <PageHeader
+        title="设置"
+        description="基本、元数据、模型、命名和通知配置。"
+        actions={
+          <Button variant="primary" size="sm" onClick={save} disabled={busy !== ""}>
+            {busy === "save" ? "保存中…" : "保存设置"}
+          </Button>
+        }
+      />
       <ErrorBox message={error} />
-      {message ? <div className="success">{message}</div> : null}
-
-      <div className="card">
-        <h2>基本</h2>
-        <div className="form-grid">
-          <Field label="应用地址" value={draft.appBaseUrl} onChange={(value) => update("appBaseUrl", value)} />
-          <Field label="媒体库根目录" value={draft.libraryRoot} onChange={(value) => update("libraryRoot", value)} />
-          <Field label="时区" value={draft.timeZone} onChange={(value) => update("timeZone", value)} />
-          <Field label="HTTP 代理" value={draft.proxyHttp} onChange={(value) => update("proxyHttp", value)} />
-          <Field label="HTTPS 代理" value={draft.proxyHttps} onChange={(value) => update("proxyHttps", value)} />
-          <Field
-            label="不走代理的地址（逗号分隔）"
-            value={draft.proxyNoProxy}
-            onChange={(value) => update("proxyNoProxy", value)}
-          />
-          <Field
-            label="巡检时间（逗号分隔）"
-            value={draft.inspectionTimes}
-            onChange={(value) => update("inspectionTimes", value)}
-          />
-          <Field
-            label="巡检并发"
-            type="number"
-            value={draft.inspectionConcurrency}
-            onChange={(value) => update("inspectionConcurrency", value)}
-          />
-          <Field
-            label="重试间隔（秒，逗号分隔）"
-            value={draft.retryDelaysSeconds}
-            onChange={(value) => update("retryDelaysSeconds", value)}
-          />
-          <Field
-            label="字幕语言（逗号分隔）"
-            value={draft.subtitleLanguages}
-            onChange={(value) => update("subtitleLanguages", value)}
-          />
-          <Field
-            label="来源偏好（逗号分隔）"
-            value={draft.sourcePreferences}
-            onChange={(value) => update("sourcePreferences", value)}
-          />
-          <Field
-            label="默认元数据源"
-            value={draft.defaultMetadataSource}
-            onChange={(value) => update("defaultMetadataSource", value)}
-          />
-          <Field
-            label="搜索元数据源（逗号分隔）"
-            value={draft.searchMetadataSources}
-            onChange={(value) => update("searchMetadataSources", value)}
-          />
-        </div>
-        <div className="checkbox-row">
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={Boolean(draft.strmEnabled)}
-              onChange={(event) => update("strmEnabled", event.target.checked)}
-            />
-            启用 STRM
-          </label>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={Boolean(draft.panSouEnabled)}
-              onChange={(event) => update("panSouEnabled", event.target.checked)}
-            />
-            启用盘搜
-          </label>
-          <label className="checkbox">
-            <input
-              type="checkbox"
-              checked={Boolean(draft.jyingEnabled)}
-              onChange={(event) => update("jyingEnabled", event.target.checked)}
-            />
-            启用聚影
-          </label>
-        </div>
-        <div className="form-grid">
-          <Field label="STRM 根目录" value={draft.strmRoot} onChange={(value) => update("strmRoot", value)} />
-          <Field label="STRM 播放模式" value={draft.strmPlaybackMode} onChange={(value) => update("strmPlaybackMode", value)} />
-          <Field label="盘搜地址" value={draft.panSouBaseUrl} onChange={(value) => update("panSouBaseUrl", value)} />
-          <Field
-            label="聚影 API Key"
-            type={"pass" + "word"}
-            value={draft.jyingApiKey ?? ""}
-            onChange={(value) => update("jyingApiKey", value)}
-            placeholder={settings.jyingApiKeyConfigured ? "已配置，留空不修改" : ""}
-          />
-        </div>
-        <div className="actions">
-          <button
-            onClick={async () => {
-              try {
-                const result = await testPanSou(String(draft.panSouBaseUrl ?? ""));
-                setMessage(`盘搜正常，延迟 ${result.latencyMs}ms`);
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "盘搜测试失败");
-              }
-            }}
-          >
-            测试盘搜
-          </button>
-          <button
-            onClick={async () => {
-              try {
-                const result = await testJying(String(draft.jyingApiKey ?? ""));
-                setMessage(`聚影正常，延迟 ${result.latencyMs}ms`);
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "聚影测试失败");
-              }
-            }}
-          >
-            测试聚影
-          </button>
-          <button
-            onClick={async () => {
-              try {
-                const result = await clearMetadataCache();
-                setMessage(`已清理 ${result.deleted} 条缓存`);
-              } catch (caught) {
-                setError(caught instanceof Error ? caught.message : "清理失败");
-              }
-            }}
-          >
-            清理元数据缓存
-          </button>
-        </div>
-      </div>
-
-      <div className="card">
-        <h2>目录规则</h2>
-        <textarea
-          rows={8}
-          value={String(draft.customDirectoryRules ?? "")}
-          onChange={(event) => update("customDirectoryRules", event.target.value)}
-        />
-        <Field
-          label="限制级判定范围"
-          value={draft.restrictedRatingScope}
-          onChange={(value) => update("restrictedRatingScope", value)}
-        />
-      </div>
-
-      <div className="card">
-        <h2>元数据源</h2>
-        {(settings.metadataProviders ?? []).map((provider) => (
-          <ProviderBlock
-            key={provider.id}
-            provider={provider}
-            values={providerValues[provider.id] ?? {}}
-            secrets={providerSecrets[provider.id] ?? {}}
-            onValue={(key, value) =>
-              setProviderValues((current) => ({
-                ...current,
-                [provider.id]: { ...(current[provider.id] ?? {}), [key]: value }
-              }))
-            }
-            onSecret={(key, value) =>
-              setProviderSecrets((current) => ({
-                ...current,
-                [provider.id]: { ...(current[provider.id] ?? {}), [key]: value }
-              }))
-            }
-          />
-        ))}
-      </div>
-
-      <div className="card">
-        <div className="section-head">
-          <h2>命名规则</h2>
-          <button onClick={saveNaming} disabled={busy !== ""}>
-            {busy === "naming" ? "保存中…" : "保存命名"}
-          </button>
-        </div>
-        <NamingEditor
-          label="剧集"
-          parts={settings.namingParts}
-          onChange={(parts) => setSettings({ ...settings, namingParts: parts })}
-        />
-        <NamingEditor
-          label="电影"
-          parts={settings.movieNamingParts}
-          onChange={(parts) => setSettings({ ...settings, movieNamingParts: parts })}
-        />
-        <div className="form-grid">
-          <Field
-            label="集数补零"
-            type="number"
-            value={settings.episodePadding}
-            onChange={(value) =>
-              setSettings({ ...settings, episodePadding: Number(value) })
-            }
-          />
-          <Field
-            label="补零字段（逗号分隔）"
-            value={settings.episodePaddingFields.join(", ")}
-            onChange={(value) =>
-              setSettings({ ...settings, episodePaddingFields: splitList(value) })
-            }
-          />
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="section-head">
-          <h2>模型</h2>
-          <div className="actions">
-            <button
-              onClick={() =>
-                setModels((current) => [
-                  ...current,
-                  {
-                    id: `model-${Date.now()}`,
-                    name: "自定义模型",
-                    baseUrl: "https://api.openai.com/v1",
-                    modelId: "gpt-4o-mini",
-                    apiKey: "",
-                    apiKeyConfigured: false,
-                    builtIn: false,
-                    free: false
-                  }
-                ])
-              }
+      <Tabs defaultValue="basic">
+        <TabsList className="mb-4">
+          <TabsTrigger value="basic">基本</TabsTrigger>
+          <TabsTrigger value="metadata">元数据</TabsTrigger>
+          <TabsTrigger value="models">模型</TabsTrigger>
+          <TabsTrigger value="naming">命名</TabsTrigger>
+          <TabsTrigger value="notifications">通知</TabsTrigger>
+        </TabsList>
+        <TabsContent value="basic" className="space-y-4">
+          <Card className="p-4">
+            <h2 className="mb-4 mt-0 text-[15px] font-semibold">基础配置</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              <Field label="应用地址">
+                <Input value={String(draft.appBaseUrl ?? "")} onChange={(event) => update("appBaseUrl", event.target.value)} />
+              </Field>
+              <Field label="媒体库根目录">
+                <Input value={String(draft.libraryRoot ?? "")} onChange={(event) => update("libraryRoot", event.target.value)} />
+              </Field>
+              <Field label="时区">
+                <Input value={String(draft.timeZone ?? "")} onChange={(event) => update("timeZone", event.target.value)} />
+              </Field>
+              <Field label="巡检并发数">
+                <Input
+                  type="number"
+                  value={String(draft.inspectionConcurrency ?? 1)}
+                  onChange={(event) => update("inspectionConcurrency", event.target.value)}
+                />
+              </Field>
+              <Field label="巡检时间（逗号分隔）" full>
+                <Input
+                  value={String(draft.inspectionTimes ?? "")}
+                  onChange={(event) => update("inspectionTimes", event.target.value)}
+                />
+              </Field>
+              <Field label="HTTP 代理">
+                <Input value={String(draft.proxyHttp ?? "")} onChange={(event) => update("proxyHttp", event.target.value)} />
+              </Field>
+              <Field label="HTTPS 代理">
+                <Input value={String(draft.proxyHttps ?? "")} onChange={(event) => update("proxyHttps", event.target.value)} />
+              </Field>
+              <Field label="不代理地址" full>
+                <Input value={String(draft.proxyNoProxy ?? "")} onChange={(event) => update("proxyNoProxy", event.target.value)} />
+              </Field>
+              <div className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
+                <div>
+                  <strong className="block text-[13px]">启用 STRM</strong>
+                  <span className="text-[11px] text-ink-muted">生成可直接播放的 STRM 文件</span>
+                </div>
+                <Switch checked={Boolean(draft.strmEnabled)} onCheckedChange={(checked) => update("strmEnabled", checked)} />
+              </div>
+              <Field label="STRM 目录">
+                <Input value={String(draft.strmRoot ?? "")} onChange={(event) => update("strmRoot", event.target.value)} />
+              </Field>
+              <Field label="STRM 播放模式">
+                <Input
+                  value={String(draft.strmPlaybackMode ?? "")}
+                  onChange={(event) => update("strmPlaybackMode", event.target.value)}
+                />
+              </Field>
+              <Field label="盘搜地址">
+                <Input
+                  value={String(draft.panSouBaseUrl ?? "")}
+                  onChange={(event) => update("panSouBaseUrl", event.target.value)}
+                />
+              </Field>
+              <Field label="聚影 API Key">
+                <Input
+                  type="password"
+                  value={String(draft.jyingApiKey ?? "")}
+                  placeholder={settings.jyingApiKeyConfigured ? "已配置，留空不修改" : ""}
+                  onChange={(event) => update("jyingApiKey", event.target.value)}
+                />
+              </Field>
+              <div className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
+                <div>
+                  <strong className="block text-[13px]">启用盘搜</strong>
+                  <span className="text-[11px] text-ink-muted">通过盘搜扩展搜索网盘资源</span>
+                </div>
+                <Switch
+                  checked={Boolean(draft.panSouEnabled)}
+                  onCheckedChange={(checked) => update("panSouEnabled", checked)}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
+                <div>
+                  <strong className="block text-[13px]">启用聚影</strong>
+                  <span className="text-[11px] text-ink-muted">启用聚影作为资源来源</span>
+                </div>
+                <Switch
+                  checked={Boolean(draft.jyingEnabled)}
+                  onCheckedChange={(checked) => update("jyingEnabled", checked)}
+                />
+              </div>
+            </div>
+          </Card>
+          <Card className="p-4">
+            <h2 className="mb-4 mt-0 text-[15px] font-semibold">目录与检索</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              <Field label="默认元数据源">
+                <Input value={String(draft.defaultMetadataSource ?? "")} onChange={(event) => update("defaultMetadataSource", event.target.value)} />
+              </Field>
+              <Field label="搜索元数据源">
+                <Input
+                  value={String(draft.searchMetadataSources ?? "")}
+                  onChange={(event) => update("searchMetadataSources", event.target.value)}
+                />
+              </Field>
+              <Field label="字幕语言">
+                <Input
+                  value={String(draft.subtitleLanguages ?? "")}
+                  onChange={(event) => update("subtitleLanguages", event.target.value)}
+                />
+              </Field>
+              <Field label="片源偏好">
+                <Input
+                  value={String(draft.sourcePreferences ?? "")}
+                  onChange={(event) => update("sourcePreferences", event.target.value)}
+                />
+              </Field>
+              <Field label="重试间隔（秒）">
+                <Input
+                  value={String(draft.retryDelaysSeconds ?? "")}
+                  onChange={(event) => update("retryDelaysSeconds", event.target.value)}
+                />
+              </Field>
+              <Field label="分级范围">
+                <Input
+                  value={String(draft.restrictedRatingScope ?? "")}
+                  onChange={(event) => update("restrictedRatingScope", event.target.value)}
+                />
+              </Field>
+              <Field label="自定义目录规则" full>
+                <Textarea
+                  className="min-h-32 font-mono text-xs"
+                  value={String(draft.customDirectoryRules ?? "")}
+                  onChange={(event) => update("customDirectoryRules", event.target.value)}
+                />
+              </Field>
+            </div>
+          </Card>
+        </TabsContent>
+        <TabsContent value="metadata" className="space-y-4">
+          {(settings.metadataProviders ?? []).map((provider) => (
+            <Card className="p-4" key={provider.id}>
+              <div className="mb-3 flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="m-0 text-[15px] font-semibold">{provider.name}</h2>
+                  <p className="mb-0 mt-1 text-xs text-ink-muted">{provider.description}</p>
+                </div>
+                <span className="font-mono text-[11px] text-ink-muted">v{provider.version}</span>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {provider.fields.map((field) => (
+                  <Field key={field.key} label={field.label} full={field.type === "textarea"}>
+                    {field.type === "textarea" ? (
+                      <Textarea
+                        value={providerValues[provider.id]?.[field.key] ?? ""}
+                        onChange={(event) =>
+                          setProviderValues((current) => ({
+                            ...current,
+                            [provider.id]: { ...current[provider.id], [field.key]: event.target.value }
+                          }))
+                        }
+                      />
+                    ) : (
+                      <Input
+                        type={field.secret ? "password" : "text"}
+                        value={
+                          field.secret
+                            ? providerSecrets[provider.id]?.[field.key] ?? ""
+                            : providerValues[provider.id]?.[field.key] ?? ""
+                        }
+                        placeholder={field.secret && provider.secretConfigured?.[field.key] ? "已配置，留空不修改" : ""}
+                        onChange={(event) =>
+                          field.secret
+                            ? setProviderSecrets((current) => ({
+                                ...current,
+                                [provider.id]: { ...current[provider.id], [field.key]: event.target.value }
+                              }))
+                            : setProviderValues((current) => ({
+                                ...current,
+                                [provider.id]: { ...current[provider.id], [field.key]: event.target.value }
+                              }))
+                        }
+                      />
+                    )}
+                    {field.help ? <span className="text-[11px] text-ink-muted">{field.help}</span> : null}
+                  </Field>
+                ))}
+              </div>
+            </Card>
+          ))}
+          <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div>
+              <strong className="block text-[13px]">元数据缓存</strong>
+              <span className="text-[11px] text-ink-muted">清空后下次请求会重新拉取。</span>
+            </div>
+            <Button
+              size="sm"
+              onClick={async () => {
+                try {
+                  const result = await clearMetadataCache();
+                  toast.success(`已清除 ${result.deleted} 条缓存`);
+                } catch (caught) {
+                  toast.error(caught instanceof Error ? caught.message : "清除失败");
+                }
+              }}
             >
-              添加
-            </button>
-            <button onClick={saveModelList} disabled={busy !== ""}>
-              {busy === "models" ? "保存中…" : "保存模型"}
-            </button>
-          </div>
-        </div>
-        <div className="stack">
-          {models.map((model, index) => (
-            <div className="model-row" key={model.id}>
-              <Field
-                label="名称"
-                value={model.name}
-                onChange={(value) => updateModel(index, { name: value }, models, setModels)}
-              />
-              <Field
-                label="Base URL"
-                value={model.baseUrl}
-                onChange={(value) => updateModel(index, { baseUrl: value }, models, setModels)}
-              />
-              <Field
-                label="Model ID"
-                value={model.modelId}
-                onChange={(value) => updateModel(index, { modelId: value }, models, setModels)}
-              />
-              <Field
-                label="API Key"
-                type={"pass" + "word"}
-                value={model.apiKey ?? ""}
-                placeholder={model.apiKeyConfigured ? "已配置" : ""}
-                onChange={(value) => updateModel(index, { apiKey: value }, models, setModels)}
-              />
-              <div className="actions">
-                <button
-                  onClick={async () => {
-                    try {
-                      const result = await testModel({ id: model.id });
-                      setMessage(`模型正常，延迟 ${result.latencyMs}ms`);
-                    } catch (caught) {
-                      setError(caught instanceof Error ? caught.message : "模型测试失败");
-                    }
-                  }}
-                >
-                  测试
-                </button>
-                {!model.builtIn ? (
-                  <button
-                    className="danger"
-                    onClick={async () => {
-                      try {
-                        const next = [...models];
-                        next.splice(index, 1);
-                        setModels(next);
-                        await deleteModel(model.id);
-                      } catch (caught) {
-                        setError(caught instanceof Error ? caught.message : "删除失败");
+              清除缓存
+            </Button>
+          </Card>
+        </TabsContent>
+        <TabsContent value="models" className="space-y-4">
+          <Card className="p-4">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 className="m-0 text-[15px] font-semibold">模型配置</h2>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  onClick={() =>
+                    setModels((current) => [
+                      ...current,
+                      {
+                        id: `model-${Date.now()}`,
+                        name: "新模型",
+                        baseUrl: "https://api.openai.com/v1",
+                        modelId: "",
+                        apiKeyConfigured: false,
+                        builtIn: false,
+                        free: false
                       }
-                    }}
-                  >
-                    删除
-                  </button>
-                ) : null}
+                    ])
+                  }
+                >
+                  添加模型
+                </Button>
+                <Button variant="primary" size="sm" onClick={saveModelList} disabled={busy !== ""}>
+                  {busy === "models" ? "保存中…" : "保存模型"}
+                </Button>
               </div>
             </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="card">
-        <h2>通知渠道</h2>
-        <div className="channel-list">
-          {channels.length === 0 ? <p className="muted">还没有通知渠道。</p> : null}
-          {channels.map((channel) => (
-            <div className="channel-row" key={channel.id}>
-              <div>
-                <strong>{channel.name}</strong>
-                <p className="muted">
-                  {channel.kind} · {channel.enabled ? "启用" : "停用"} ·{" "}
-                  {channel.eventCodes.length ? channel.eventCodes.join(", ") : "全部事件"} ·{" "}
-                  {formatDate(channel.createdAt)}
-                </p>
-              </div>
-              <div className="actions">
-                <button
-                  onClick={async () => {
-                    try {
-                      await testChannel(channel.id);
-                      setMessage("测试通知已发送");
-                    } catch (caught) {
-                      setError(caught instanceof Error ? caught.message : "发送失败");
-                    }
-                  }}
-                >
-                  测试
-                </button>
-                <button
-                  onClick={async () => {
-                    try {
-                      await updateChannel(channel.id, {
-                        kind: channel.kind,
-                        name: channel.name,
-                        enabled: !channel.enabled,
-                        eventCodes: channel.eventCodes
-                      });
-                      load();
-                    } catch (caught) {
-                      setError(caught instanceof Error ? caught.message : "更新失败");
-                    }
-                  }}
-                >
-                  {channel.enabled ? "停用" : "启用"}
-                </button>
-                <button
-                  className="danger"
-                  onClick={async () => {
-                    if (!confirm(`删除通知渠道 ${channel.name}？`)) return;
-                    try {
-                      await deleteChannel(channel.id);
-                      load();
-                    } catch (caught) {
-                      setError(caught instanceof Error ? caught.message : "删除失败");
-                    }
-                  }}
-                >
-                  删除
-                </button>
-              </div>
+            <div className="space-y-3">
+              {models.map((model, index) => (
+                <div className="rounded-panel border border-line bg-surface-inset p-3" key={model.id}>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <strong className="text-[13px]">{model.name || "未命名模型"}</strong>
+                    {!model.builtIn ? (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={async () => {
+                          if (!confirm(`删除模型 ${model.name}？`)) return;
+                          try {
+                            await deleteModel(model.id);
+                            setModels((current) => current.filter((item) => item.id !== model.id));
+                            toast.success("模型已删除");
+                          } catch (caught) {
+                            toast.error(caught instanceof Error ? caught.message : "删除失败");
+                          }
+                        }}
+                      >
+                        删除
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="grid gap-2 md:grid-cols-2">
+                    <Input
+                      value={model.name}
+                      placeholder="名称"
+                      onChange={(event) =>
+                        setModels((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, name: event.target.value } : item
+                          )
+                        )
+                      }
+                    />
+                    <Input
+                      value={model.baseUrl}
+                      placeholder="Base URL"
+                      onChange={(event) =>
+                        setModels((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, baseUrl: event.target.value } : item
+                          )
+                        )
+                      }
+                    />
+                    <Input
+                      value={model.modelId}
+                      placeholder="模型 ID"
+                      onChange={(event) =>
+                        setModels((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, modelId: event.target.value } : item
+                          )
+                        )
+                      }
+                    />
+                    <Input
+                      type="password"
+                      value={model.apiKey ?? ""}
+                      placeholder={model.apiKeyConfigured ? "已配置，留空不修改" : "API Key"}
+                      onChange={(event) =>
+                        setModels((current) =>
+                          current.map((item, itemIndex) =>
+                            itemIndex === index ? { ...item, apiKey: event.target.value } : item
+                          )
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="mt-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={async () => {
+                        try {
+                          const result = await testModel({
+                            baseUrl: model.baseUrl,
+                            modelId: model.modelId,
+                            apiKey: model.apiKey
+                          });
+                          toast.success(`连接成功（${result.latencyMs} ms）`);
+                        } catch (caught) {
+                          toast.error(caught instanceof Error ? caught.message : "测试失败");
+                        }
+                      }}
+                    >
+                      测试连接
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
-        <h3>新增企业微信机器人</h3>
-        <div className="form-grid">
-          <Field
-            label="名称"
-            value={channelForm.name}
-            onChange={(value) => setChannelForm({ ...channelForm, name: value })}
-          />
-          <Field
-            label="Webhook 地址"
-            value={channelForm.webhook}
-            onChange={(value) => setChannelForm({ ...channelForm, webhook: value })}
-          />
-          <Field
-            label="事件代码（逗号分隔，留空为全部）"
-            value={channelForm.events}
-            onChange={(value) => setChannelForm({ ...channelForm, events: value })}
-          />
-        </div>
-        <button
-          onClick={async () => {
-            try {
-              await createChannel({
-                kind: "wecom_robot",
-                name: channelForm.name || "企业微信机器人",
-                enabled: true,
-                eventCodes: splitList(channelForm.events),
-                config: { webhookUrl: channelForm.webhook }
-              });
-              setChannelForm({ name: "", webhook: "", events: "" });
-              setMessage("通知渠道已添加");
-              load();
-            } catch (caught) {
-              setError(caught instanceof Error ? caught.message : "添加失败");
-            }
-          }}
-        >
-          添加渠道
-        </button>
-      </div>
+          </Card>
+        </TabsContent>
+        <TabsContent value="naming" className="space-y-4">
+          <Card className="p-4">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h2 className="m-0 text-[15px] font-semibold">命名规则</h2>
+              <Button size="sm" onClick={saveNaming} disabled={busy !== ""}>
+                {busy === "naming" ? "保存中…" : "保存命名"}
+              </Button>
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              <NamingEditor
+                title="剧集"
+                parts={settings.namingParts ?? []}
+                onChange={(parts) => setSettings({ ...settings, namingParts: parts })}
+              />
+              <NamingEditor
+                title="电影"
+                parts={settings.movieNamingParts ?? []}
+                onChange={(parts) => setSettings({ ...settings, movieNamingParts: parts })}
+              />
+            </div>
+            <div className="mt-4 grid gap-3 md:grid-cols-2">
+              <Field label="集数补零">
+                <Input
+                  type="number"
+                  value={String(settings.episodePadding ?? 2)}
+                  onChange={(event) =>
+                    setSettings({ ...settings, episodePadding: Number(event.target.value) })
+                  }
+                />
+              </Field>
+              <Field label="补零字段（逗号分隔）">
+                <Input
+                  value={(settings.episodePaddingFields ?? []).join(", ")}
+                  onChange={(event) =>
+                    setSettings({ ...settings, episodePaddingFields: splitList(event.target.value) })
+                  }
+                />
+              </Field>
+            </div>
+          </Card>
+        </TabsContent>
+        <TabsContent value="notifications" className="space-y-4">
+          <Card className="p-4">
+            <h2 className="mb-3 mt-0 text-[15px] font-semibold">通知渠道</h2>
+            {channels.length === 0 ? (
+              <p className="m-0 text-[13px] text-ink-muted">还没有通知渠道。</p>
+            ) : (
+              <div className="space-y-2">
+                {channels.map((channel) => (
+                  <div className="flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface-inset p-3" key={channel.id}>
+                    <div className="min-w-0 flex-1">
+                      <strong className="block text-[13px]">{channel.name}</strong>
+                      <span className="text-[11px] text-ink-muted">
+                        {channel.kind} · {(channel.eventCodes ?? []).join(" / ") || "未配置事件"}
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await testChannel(channel.id);
+                          toast.success("测试通知已发送");
+                        } catch (caught) {
+                          toast.error(caught instanceof Error ? caught.message : "发送失败");
+                        }
+                      }}
+                    >
+                      测试
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={async () => {
+                        try {
+                          await updateChannel(channel.id, { enabled: !channel.enabled });
+                          await load();
+                        } catch (caught) {
+                          toast.error(caught instanceof Error ? caught.message : "更新失败");
+                        }
+                      }}
+                    >
+                      切换
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={async () => {
+                        if (!confirm(`删除通知渠道 ${channel.name}？`)) return;
+                        try {
+                          await deleteChannel(channel.id);
+                          await load();
+                        } catch (caught) {
+                          toast.error(caught instanceof Error ? caught.message : "删除失败");
+                        }
+                      }}
+                    >
+                      删除
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+          <Card className="p-4">
+            <h2 className="mb-3 mt-0 text-[15px] font-semibold">新增企业微信渠道</h2>
+            <div className="grid gap-3 md:grid-cols-2">
+              <Field label="名称">
+                <Input value={channelForm.name} onChange={(event) => setChannelForm({ ...channelForm, name: event.target.value })} />
+              </Field>
+              <Field label="Webhook">
+                <Input value={channelForm.webhook} onChange={(event) => setChannelForm({ ...channelForm, webhook: event.target.value })} />
+              </Field>
+              <Field label="事件（逗号分隔）" full>
+                <Input value={channelForm.events} onChange={(event) => setChannelForm({ ...channelForm, events: event.target.value })} />
+              </Field>
+            </div>
+            <Button
+              className="mt-3"
+              variant="primary"
+              size="sm"
+              onClick={async () => {
+                try {
+                  await createChannel({
+                    kind: "wecom",
+                    name: channelForm.name,
+                    enabled: true,
+                    eventCodes: splitList(channelForm.events),
+                    config: { webhook: channelForm.webhook },
+                  });
+                  setChannelForm({ name: "", webhook: "", events: "" });
+                  toast.success("渠道已创建");
+                  await load();
+                } catch (caught) {
+                  toast.error(caught instanceof Error ? caught.message : "创建失败");
+                }
+              }}
+            >
+              创建渠道
+            </Button>
+          </Card>
+          <Card className="p-4">
+            <h2 className="mb-3 mt-0 text-[15px] font-semibold">外部服务测试</h2>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                onClick={async () => {
+                  try {
+                    const result = await testPanSou(String(draft.panSouBaseUrl ?? ""));
+                    toast.success(`PanSou 正常（${result.latencyMs} ms）`);
+                  } catch (caught) {
+                    toast.error(caught instanceof Error ? caught.message : "测试失败");
+                  }
+                }}
+              >
+                测试 PanSou
+              </Button>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  try {
+                    await testJying(String(draft.jyingApiKey ?? ""));
+                    toast.success("JYing 正常");
+                  } catch (caught) {
+                    toast.error(caught instanceof Error ? caught.message : "测试失败");
+                  }
+                }}
+              >
+                测试 JYing
+              </Button>
+            </div>
+          </Card>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }
 
-function Field({
-  label,
-  value,
-  onChange,
-  type = "text",
-  placeholder
-}: {
-  label: string;
-  value: unknown;
-  onChange: (value: string) => void;
-  type?: string;
-  placeholder?: string;
-}) {
+function Field({ label, children, full }: { label: string; children: React.ReactNode; full?: boolean }) {
   return (
-    <label>
-      {label}
-      <input
-        type={type}
-        value={String(value ?? "")}
-        placeholder={placeholder}
-        onChange={(event) => onChange(event.target.value)}
-      />
+    <label className={`flex flex-col gap-1.5 ${full ? "md:col-span-2" : ""}`}>
+      <span className="text-xs font-medium text-ink-secondary">{label}</span>
+      {children}
     </label>
   );
 }
 
-function ProviderBlock({
-  provider,
-  values,
-  secrets,
-  onValue,
-  onSecret
-}: {
-  provider: MetadataProvider;
-  values: Record<string, string>;
-  secrets: Record<string, string>;
-  onValue: (key: string, value: string) => void;
-  onSecret: (key: string, value: string) => void;
-}) {
-  return (
-    <div className="provider-block">
-      <div className="section-head">
-        <div>
-          <h3>
-            {provider.name} <span className="muted">v{provider.version}</span>
-          </h3>
-          <p className="muted">{provider.description}</p>
-        </div>
-        {provider.required ? <span className="badge">必需</span> : null}
-      </div>
-      <div className="form-grid">
-        {provider.fields.map((field) => (
-          <Field
-            key={field.key}
-            label={`${field.label}${field.required ? " *" : ""}`}
-            type={field.secret ? "password" : field.type === "number" ? "number" : "text"}
-            value={field.secret ? secrets[field.key] ?? "" : values[field.key] ?? ""}
-            placeholder={
-              field.secret && provider.secretConfigured[field.key] ? "已配置，留空不修改" : field.help
-            }
-            onChange={(value) => (field.secret ? onSecret(field.key, value) : onValue(field.key, value))}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function NamingEditor({
-  label,
+  title,
   parts,
   onChange
 }: {
-  label: string;
-  parts: NamingPart[];
-  onChange: (parts: NamingPart[]) => void;
+  title: string;
+  parts: Array<{ type: string; value: string }>;
+  onChange: (parts: Array<{ type: string; value: string }>) => void;
 }) {
   return (
-    <div className="naming-block">
-      <h3>{label}</h3>
-      <div className="stack">
+    <div>
+      <h3 className="mb-2 mt-0 text-[13px] font-semibold">{title}</h3>
+      <div className="space-y-2">
         {parts.map((part, index) => (
-          <div className="naming-row" key={index}>
-            <select
-              value={part.type}
-              onChange={(event) => {
-                const next = [...parts];
-                next[index] = { ...part, type: event.target.value };
-                onChange(next);
-              }}
-            >
-              <option value="separator">分隔符</option>
-              <option value="field">字段</option>
-            </select>
-            {part.type === "field" ? (
-              <select
-                value={part.value}
-                onChange={(event) => {
-                  const next = [...parts];
-                  next[index] = { ...part, value: event.target.value };
-                  onChange(next);
-                }}
-              >
-                {NAMING_FIELDS.map((field) => (
-                  <option value={field} key={field}>
-                    {field}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                value={part.value}
-                onChange={(event) => {
-                  const next = [...parts];
-                  next[index] = { ...part, value: event.target.value };
-                  onChange(next);
-                }}
-              />
-            )}
-            <button
-              className="danger"
-              onClick={() => onChange(parts.filter((_, partIndex) => partIndex !== index))}
-            >
-              删除
-            </button>
+          <div className="flex items-center gap-2" key={`${part.type}-${index}`}>
+            <span className="w-24 shrink-0 text-xs text-ink-muted">{part.type}</span>
+            <Input
+              value={part.value}
+              onChange={(event) =>
+                onChange(parts.map((item, itemIndex) => (itemIndex === index ? { ...item, value: event.target.value } : item)))
+              }
+            />
           </div>
         ))}
-      </div>
-      <div className="actions">
-        <button onClick={() => onChange([...parts, { type: "field", value: "titleZh" }])}>添加字段</button>
-        <button onClick={() => onChange([...parts, { type: "separator", value: " " }])}>添加分隔符</button>
+        {parts.length === 0 ? <p className="m-0 text-xs text-ink-muted">暂无命名分段。</p> : null}
       </div>
     </div>
   );
-}
-
-function updateModel(
-  index: number,
-  patch: Partial<ModelConfig>,
-  models: ModelConfig[],
-  setModels: (models: ModelConfig[]) => void
-) {
-  const next = [...models];
-  next[index] = { ...next[index], ...patch };
-  setModels(next);
 }
 
 function splitList(value: unknown) {
