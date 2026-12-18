@@ -2,8 +2,10 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    env_file:
-      - .env
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-drivevision}"
+      POSTGRES_USER: "${POSTGRES_USER:-drivevision}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -18,14 +20,26 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NODE_IMAGE: "${NODE_IMAGE:-node:24-alpine}"
+        GO_IMAGE: "${GO_IMAGE:-golang:1.27-alpine}"
+        NPM_REGISTRY: "${NPM_REGISTRY:-https://registry.npmmirror.com}"
+        GOPROXY: "${GOPROXY:-https://goproxy.cn,direct}"
     restart: unless-stopped
-    env_file:
-      - .env
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
       TZ: "${TZ:-Asia/Shanghai}"
       DATA_DIR: "/data"
+      ADDR: "${ADDR:-:8080}"
+      DATABASE_URL: "${DATABASE_URL:-postgresql://${POSTGRES_USER:-drivevision}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-drivevision}}"
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
+      SESSION_COOKIE_SECURE: "${SESSION_COOKIE_SECURE:-false}"
+      SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-}"
+      API_TOKEN: "${API_TOKEN:-}"
+      CONFIG_PATH: "${CONFIG_PATH:-}"
+      CREDENTIAL_ENCRYPTION_KEY: "${CREDENTIAL_ENCRYPTION_KEY:-}"
     volumes:
       - drivevision_data:/data
     ports:

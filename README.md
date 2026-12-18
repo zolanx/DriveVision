@@ -41,6 +41,8 @@ ADMIN_PASSWORD=CHANGEME_ADMIN
 SESSION_COOKIE_SECURE=false
 ```
 
+`.env` 是可选的：也可以直接通过 shell 环境变量或 `docker compose --env-file <path>` 传入上述变量，其中 `POSTGRES_PASSWORD` 必填。
+
 2. 启动：
 
 ```bash

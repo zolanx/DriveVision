@@ -80,7 +80,79 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.normalizeLegacyArrayColumns(ctx); err != nil {
 		return err
 	}
+	if err := s.reconcileLegacySchema(ctx); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (s *Store) reconcileLegacySchema(ctx context.Context) error {
+	if !s.IsPostgres() {
+		return nil
+	}
+	renames := []struct {
+		table  string
+		legacy string
+		column string
+	}{
+		{"candidate", "password_encrypted", "access_code_encrypted"},
+		{"inspection_run", "trigger", "trigger_kind"},
+	}
+	for _, item := range renames {
+		legacyExists, err := s.hasColumn(ctx, item.table, item.legacy)
+		if err != nil {
+			return err
+		}
+		currentExists, err := s.hasColumn(ctx, item.table, item.column)
+		if err != nil {
+			return err
+		}
+		switch {
+		case legacyExists && !currentExists:
+			statement := fmt.Sprintf(
+				`ALTER TABLE "%s" RENAME COLUMN "%s" TO "%s"`,
+				item.table, item.legacy, item.column,
+			)
+			if err := s.DB.WithContext(ctx).Exec(statement).Error; err != nil {
+				return fmt.Errorf("rename legacy column %s.%s: %w", item.table, item.legacy, err)
+			}
+		case legacyExists && currentExists:
+			statement := fmt.Sprintf(
+				`UPDATE "%s" SET "%s" = "%s" WHERE "%s" IS NULL`,
+				item.table, item.column, item.legacy, item.column,
+			)
+			if err := s.DB.WithContext(ctx).Exec(statement).Error; err != nil {
+				return fmt.Errorf("copy legacy column %s.%s: %w", item.table, item.legacy, err)
+			}
+		}
+	}
+	statements := []string{
+		`ALTER TABLE inspection_run ADD COLUMN IF NOT EXISTS error_message TEXT`,
+		`ALTER TABLE inspection_run ALTER COLUMN trigger_kind SET DEFAULT 'manual'`,
+		`ALTER TABLE subscription_source ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ`,
+		`UPDATE subscription_source SET updated_at = COALESCE(created_at, now()) WHERE updated_at IS NULL`,
+		`ALTER TABLE subscription_source ALTER COLUMN updated_at SET DEFAULT now()`,
+		`ALTER TABLE subscription_source ALTER COLUMN updated_at SET NOT NULL`,
+	}
+	for _, statement := range statements {
+		if err := s.DB.WithContext(ctx).Exec(statement).Error; err != nil {
+			return fmt.Errorf("reconcile legacy schema: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *Store) hasColumn(ctx context.Context, table, column string) (bool, error) {
+	var count int64
+	err := s.DB.WithContext(ctx).Raw(
+		`SELECT COUNT(*) FROM information_schema.columns
+		 WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
+		table, column,
+	).Scan(&count).Error
+	if err != nil {
+		return false, fmt.Errorf("inspect column %s.%s: %w", table, column, err)
+	}
+	return count > 0, nil
 }
 
 func (s *Store) normalizeLegacyArrayColumns(ctx context.Context) error {

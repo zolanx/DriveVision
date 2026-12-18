@@ -488,10 +488,16 @@ func (s *Service) Catalog(ctx context.Context, options CatalogQuery) ([]CatalogE
 		if options.MediaType != "" {
 			q = q.Where("media_type = ?", options.MediaType)
 		}
-		if err := q.Group("metadata_source, external_id, media_type").Find(&subs).Error; err != nil {
+		if err := q.Order("updated_at desc").Find(&subs).Error; err != nil {
 			return nil, err
 		}
+		seen := map[string]struct{}{}
 		for _, sub := range subs {
+			key := sub.MetadataSource + "\x00" + sub.ExternalID + "\x00" + sub.MediaType
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
 			items = append(items, store.MediaItem{
 				MetadataSource: sub.MetadataSource, ExternalID: sub.ExternalID, MediaType: sub.MediaType,
 				Title: sub.Title, Year: sub.Year, Status: "subscribed", Overview: "",
