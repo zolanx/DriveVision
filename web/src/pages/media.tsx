@@ -1,270 +1,499 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
-  catalogEntry,
-  deleteLibraryItem,
-  libraryItem,
-  libraryStep,
+  ArrowLeft,
+  Settings2,
+  Star,
+  StarHalf,
+  UserRound
+} from "lucide-react";
+import {
+  getSettings,
+  imageUrl,
+  mediaStatus,
   metadataDetail,
-  workOrganize,
-  type CatalogEntry,
-  type LibraryItem,
+  type MediaStatus,
   type MetadataDetail
 } from "../api";
-import { ErrorBox, Loading, PageHeader, StatusBadge, formatBytes, imageUrl } from "../ui";
+import { Loading } from "../ui";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { useToast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/ui/empty-state";
+import { MediaLinkControls } from "@/components/media-link-controls";
+import { SubscriptionHeart } from "@/components/subscription-heart";
+import {
+  mediaTypeLabel,
+  parseMediaIdentity,
+  subscriptionDetailHref,
+  type MediaIdentity
+} from "@/lib/media-routes";
+
+const regionNames = new Intl.DisplayNames(["zh-CN"], { type: "region" });
+const numberFormat = new Intl.NumberFormat("zh-CN");
 
 export default function MediaPage() {
-  const toast = useToast();
   const [params] = useSearchParams();
-  const source = params.get("media_source") ?? "";
-  const mediaType = (params.get("media_type") ?? "movie") as "movie" | "tv";
-  const externalId = params.get("media_id") ?? "";
-  const [detail, setDetail] = useState<MetadataDetail | null>(null);
-  const [entry, setEntry] = useState<CatalogEntry | null>(null);
-  const [library, setLibrary] = useState<LibraryItem | null>(null);
-  const [libraryMissing, setLibraryMissing] = useState(false);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState("");
-
-  const load = async () => {
-    if (!source || !externalId) {
-      setError("页面地址无效。");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError("");
-    try {
-      const [detailValue, entryValue] = await Promise.all([
-        metadataDetail(source, mediaType, externalId),
-        catalogEntry(source, mediaType, externalId).catch(() => null)
-      ]);
-      setDetail(detailValue);
-      setEntry(entryValue);
-      try {
-        const libraryValue = await libraryItem(source, mediaType, externalId);
-        setLibrary(libraryValue);
-        setLibraryMissing(false);
-      } catch {
-        setLibrary(null);
-        setLibraryMissing(true);
-      }
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "加载失败");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, mediaType, externalId]);
-
-  const runStep = async (step: string) => {
-    setBusy(step);
-    setError("");
-    try {
-      await libraryStep(source, mediaType, externalId, step);
-      toast.success("整理完成");
-      await load();
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "操作失败");
-    } finally {
-      setBusy("");
-    }
-  };
-
-  const runWork = async () => {
-    setBusy("work");
-    try {
-      await workOrganize(source, mediaType, externalId, ["scan", "cleanup", "dedupe", "rename"]);
-      toast.success("作品整理完成");
-      await load();
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "操作失败");
-    } finally {
-      setBusy("");
-    }
-  };
-
-  if (loading) return <Loading />;
-  if (!detail) return <ErrorBox message={error || "作品不存在。"} />;
-
-  return (
-    <section>
-      <Link className="mb-2 inline-block text-xs text-ink-muted hover:text-ink" to="/library">
-        ← 返回媒体库
-      </Link>
-      <PageHeader
-        title={detail.title}
-        description={`${detail.originalTitle}${detail.year ? ` · ${detail.year}` : ""}`}
-        actions={
-          <>
-            <Button asChild size="sm">
-              <Link to={`/subscription?media_source=${source}&media_type=${mediaType}&media_id=${externalId}`}>
-                订阅管理
-              </Link>
-            </Button>
-            {library ? (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={async () => {
-                  if (!confirm("从媒体库移除此作品？")) return;
-                  try {
-                    await deleteLibraryItem(source, mediaType, externalId);
-                    await load();
-                  } catch (caught) {
-                    toast.error(caught instanceof Error ? caught.message : "移除失败");
-                  }
-                }}
-              >
-                移除入库
-              </Button>
-            ) : null}
-          </>
-        }
+  const parsed = parseMediaIdentity(params);
+  if (parsed.status !== "valid") {
+    return (
+      <EmptyState
+        title="页面不存在"
+        description={parsed.status === "invalid" ? "页面地址无效。" : "缺少作品信息。"}
       />
-      <ErrorBox message={error} />
-      <Card className="mb-4 flex flex-col gap-5 p-5 sm:flex-row">
-        {detail.posterPath ? (
-          <img
-            src={imageUrl(source, detail.posterPath, "w342")}
-            alt={detail.title}
-            className="h-[180px] w-[120px] shrink-0 rounded-panel object-cover"
-          />
-        ) : null}
-        <div className="min-w-0 flex-1 space-y-3">
-          <p>{detail.overview || "暂无简介。"}</p>
-          <dl className="m-0 grid grid-cols-[96px_1fr] gap-x-4 gap-y-2 text-[13px]">
-            <dt>状态</dt>
-            <dd>{detail.status || "-"}</dd>
-            <dt>类型</dt>
-            <dd>{detail.genres.map((genre) => genre.name).join(" / ") || "-"}</dd>
-            <dt>语言</dt>
-            <dd>{detail.originalLanguage ?? "-"}</dd>
-            <dt>地区</dt>
-            <dd>{detail.countries.join(" / ") || "-"}</dd>
-            <dt>上映</dt>
-            <dd>{detail.releaseDate ?? "-"}</dd>
-            <dt>评分</dt>
-            <dd>{detail.voteAverage ? detail.voteAverage.toFixed(1) : "-"}</dd>
-            {detail.certifications.length ? (
-              <>
-                <dt>分级</dt>
-                <dd>{detail.certifications.map((item) => `${item.country}:${item.rating}`).join(" / ")}</dd>
-              </>
-            ) : null}
-          </dl>
-          {entry ? (
-            <p className="m-0 text-[13px] text-ink-muted">
-              订阅：{entry.subscriptionStatus ? <StatusBadge status={entry.subscriptionStatus} /> : "无"} ·{" "}
-              {entry.inLibrary ? "已入库" : "未入库"}
-            </p>
-          ) : null}
-        </div>
-      </Card>
-      {detail.credits?.cast?.length ? (
-        <Card className="mb-4 p-4">
-          <h2 className="mb-3 mt-0 text-[15px] font-semibold">演员</h2>
-          <div className="flex flex-wrap gap-2">
-            {detail.credits.cast.slice(0, 12).map((person) => (
-              <span className="rounded-[4px] border border-line bg-surface-hover px-2 py-1 text-xs text-ink-secondary" key={`${person.id}-${person.name}`}>
-                {person.name}
-                {person.role ? ` · ${person.role}` : ""}
-              </span>
-            ))}
-          </div>
-        </Card>
-      ) : null}
-      <Card className="p-4">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <h2 className="m-0 text-[15px] font-semibold">媒体库</h2>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={runWork} disabled={busy !== ""}>
-              {busy === "work" ? "整理中…" : "一键整理"}
-            </Button>
-            {["scan", "cleanup", "dedupe", "rename"].map((step) => (
-              <Button size="sm" key={step} onClick={() => runStep(step)} disabled={busy !== ""}>
-                {busy === step ? "执行中…" : stepLabel(step)}
-              </Button>
-            ))}
-          </div>
-        </div>
-        {libraryMissing || !library ? (
-          <p className="m-0 text-[13px] text-ink-muted">尚未入库。完成巡检转存后会自动出现在这里。</p>
-        ) : (
-          <>
-            <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <Stat label="文件" value={String(library.fileCount)} />
-              <Stat label="集数" value={String(library.episodeCount)} />
-              <Stat label="容量" value={formatBytes(library.totalBytes)} />
-              <Stat label="目录" value={library.directoryPath || "未分类"} />
-            </div>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>季/集</TableHead>
-                  <TableHead>账号</TableHead>
-                  <TableHead>路径</TableHead>
-                  <TableHead>大小</TableHead>
-                  <TableHead>状态</TableHead>
-                  <TableHead>STRM</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                  {library.files.map((file) => (
-                    <TableRow key={file.id}>
-                      <TableCell>
-                        S{file.seasonNumber}E{file.episodeNumber}
-                      </TableCell>
-                      <TableCell>{file.accountName}</TableCell>
-                      <TableCell className="max-w-[300px] break-all">{file.remotePath}</TableCell>
-                      <TableCell>{formatBytes(file.size)}</TableCell>
-                      <TableCell>
-                        <StatusBadge status={file.state} />
-                      </TableCell>
-                      <TableCell>
-                        {file.strmState === "generated" ? (
-                          <span className="text-ink-muted" title={file.strmPath ?? ""}>
-                            已生成
-                          </span>
-                        ) : (
-                          <span className="text-ink-muted">{file.strmState || "-"}</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-              </TableBody>
-            </Table>
-          </>
-        )}
-      </Card>
-    </section>
+    );
+  }
+  return (
+    <MediaDetailView
+      key={`${parsed.identity.metadataSource}-${parsed.identity.mediaType}-${parsed.identity.externalId}`}
+      identity={parsed.identity}
+      from={params.get("from") ?? ""}
+      q={params.get("q") ?? ""}
+    />
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function MediaDetailView({
+  identity,
+  from,
+  q
+}: {
+  identity: MediaIdentity;
+  from: string;
+  q: string;
+}) {
+  const [detail, setDetail] = useState<MetadataDetail | null>(null);
+  const [status, setStatus] = useState<MediaStatus | null>(null);
+  const [providerName, setProviderName] = useState(identity.metadataSource);
+  const [canSubscribe, setCanSubscribe] = useState(identity.mediaType === "movie");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const searchHref = q ? `/search?q=${encodeURIComponent(q)}` : "/search";
+  const backLink =
+    from === "discover"
+      ? { href: "/discover", label: "返回推荐" }
+      : { href: searchHref, label: "返回搜索" };
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    void Promise.all([
+      metadataDetail(
+        identity.metadataSource,
+        identity.mediaType,
+        identity.externalId
+      ),
+      mediaStatus(
+        identity.metadataSource,
+        identity.mediaType,
+        identity.externalId
+      ),
+      getSettings()
+    ])
+      .then(([detailValue, statusValue, settings]) => {
+        if (cancelled) return;
+        const provider = settings.metadataProviders.find(
+          (item) => item.id === identity.metadataSource
+        );
+        setDetail(detailValue);
+        setStatus(statusValue);
+        setProviderName(provider?.name ?? identity.metadataSource);
+        setCanSubscribe(
+          identity.mediaType === "movie" ||
+            Boolean(provider?.capabilities?.season)
+        );
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setError(caught instanceof Error ? caught.message : "加载失败");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [identity.metadataSource, identity.mediaType, identity.externalId]);
+
+  const subscribedSeasonSet = useMemo(
+    () => new Set(status?.subscribedSeasons ?? []),
+    [status]
+  );
+
+  async function refreshStatus() {
+    try {
+      setStatus(
+        await mediaStatus(
+          identity.metadataSource,
+          identity.mediaType,
+          identity.externalId
+        )
+      );
+    } catch {
+      // Keep the current state when a background refresh fails.
+    }
+  }
+
+  if (loading) return <Loading />;
+  if (!detail) {
+    return (
+      <>
+        <BackLink href={backLink.href} label={backLink.label} />
+        <EmptyState
+          title="无法加载作品"
+          description={error || "请稍后重试。"}
+        />
+      </>
+    );
+  }
+
+  const credits = detail.credits;
+  const directors = credits?.directors ?? [];
+  const writers = credits?.writers ?? [];
+  const cast = credits?.cast ?? [];
+  const hasSubscription = status?.subscribed ?? false;
+  const fullyIngested = status?.fullyIngested ?? false;
+  const subscribeHref = subscriptionDetailHref(identity, { from: "media" });
+  const backdropUrl = imageUrl(
+    identity.metadataSource,
+    detail.backdropPath,
+    "original"
+  );
+  const posterUrl = imageUrl(
+    identity.metadataSource,
+    detail.posterPath,
+    "medium"
+  );
+
   return (
-    <div className="stat">
-      <span className="text-xs text-ink-muted">{label}</span>
-      <strong className="font-mono text-[15px] tabular-nums">{value}</strong>
+    <>
+      <BackLink href={backLink.href} label={backLink.label} />
+      <section className="media-detail-hero">
+        <div className="media-detail-backdrop">
+          {backdropUrl ? (
+            <img
+              src={backdropUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+            />
+          ) : null}
+        </div>
+        <div className="media-detail-inner">
+          <div className="media-detail-poster">
+            {posterUrl ? (
+              <img
+                src={posterUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="poster-placeholder">
+                {detail.title.slice(0, 1)}
+              </div>
+            )}
+          </div>
+          <div className="media-detail-copy">
+            <div className="media-detail-kicker">
+              {providerName} ·{" "}
+              {mediaTypeLabel(detail.mediaType, detail.genreIds)}
+            </div>
+            <h1>
+              {detail.title}
+              {detail.year ? <span>（{detail.year}）</span> : null}
+            </h1>
+            {detail.originalTitle && detail.originalTitle !== detail.title ? (
+              <div className="media-detail-original">
+                {detail.originalTitle}
+              </div>
+            ) : null}
+            <div className="media-detail-facts">
+              {detail.runtime ? <span>{detail.runtime} 分钟</span> : null}
+              {detail.genres.length > 0 ? (
+                <span>
+                  {detail.genres.map((genre) => genre.name).join("、")}
+                </span>
+              ) : null}
+              {detail.countries.length > 0 ? (
+                <span>
+                  {detail.countries.map(countryLabel).join("、")}
+                </span>
+              ) : null}
+              {detail.status ? (
+                <span>{mediaStatusLabel(detail.status)}</span>
+              ) : null}
+            </div>
+            <div className="media-detail-actions">
+              {canSubscribe ? (
+                <>
+                  <SubscriptionHeart
+                    metadataSource={identity.metadataSource}
+                    externalId={identity.externalId}
+                    mediaType={identity.mediaType}
+                    title={detail.title}
+                    subscribed={hasSubscription}
+                    fullyIngested={fullyIngested}
+                    onChanged={() => void refreshStatus()}
+                  />
+                  {hasSubscription ? (
+                    <Button asChild>
+                      <Link to={subscribeHref}>
+                        <Settings2 />
+                        管理订阅
+                      </Link>
+                    </Button>
+                  ) : null}
+                </>
+              ) : (
+                <Badge>该数据源暂不支持直接订阅</Badge>
+              )}
+              {hasSubscription ? (
+                <Badge variant="success">
+                  {identity.mediaType === "movie"
+                    ? "已订阅"
+                    : `已订阅 ${status?.subscribedSeasons.length ?? 0} 季`}
+                </Badge>
+              ) : null}
+              {fullyIngested ? (
+                <Badge variant="success">已完成入库</Badge>
+              ) : null}
+            </div>
+            {status && !status.isCanonical ? (
+              <MediaLinkControls
+                identity={identity}
+                linkStatus={status.linkStatus}
+                canonicalIdentity={status.canonicalIdentity}
+                seasonMappings={status.seasonMappings}
+                conflicts={status.conflicts}
+                onChanged={() => void refreshStatus()}
+              />
+            ) : null}
+          </div>
+        </div>
+      </section>
+
+      <div className="media-detail-layout">
+        <div className="grid gap-4">
+          <Card className="p-5">
+            <h2 className="m-0 mb-3 text-section font-semibold">简介</h2>
+            <p className="media-detail-overview">
+              {detail.overview || "暂无简介。"}
+            </p>
+            {directors.length > 0 || writers.length > 0 ? (
+              <div className="media-credit-summary">
+                {directors.length > 0 ? (
+                  <div>
+                    <span>导演</span>
+                    <p>{directors.map((person) => person.name).join("、")}</p>
+                  </div>
+                ) : null}
+                {writers.length > 0 ? (
+                  <div>
+                    <span>编剧</span>
+                    <p>{writers.map((person) => person.name).join("、")}</p>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </Card>
+
+          {detail.seasons.length > 0 ? (
+            <Card className="p-5">
+              <h2 className="m-0 mb-3 text-section font-semibold">季与集</h2>
+              <div className="divide-y divide-line">
+                {detail.seasons.map((season) => (
+                  <div
+                    className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                    key={season.seasonNumber}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-body font-medium">
+                        {season.title}
+                      </div>
+                      <div className="mt-0.5 text-meta text-ink-muted">
+                        {season.episodeCount > 0
+                          ? `${season.episodeCount} 集`
+                          : "集数待定"}
+                        {season.airDate ? ` · ${season.airDate}` : ""}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {subscribedSeasonSet.has(season.seasonNumber) ? (
+                        <Badge variant="success">已订阅</Badge>
+                      ) : null}
+                      <Badge>第 {season.seasonNumber} 季</Badge>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          ) : null}
+
+          {cast.length > 0 ? (
+            <Card className="p-5">
+              <h2 className="m-0 mb-4 text-section font-semibold">演员阵容</h2>
+              <div className="media-cast-grid">
+                {cast.map((person) => (
+                  <CastMember
+                    key={person.id ?? person.name}
+                    person={person}
+                    metadataSource={identity.metadataSource}
+                  />
+                ))}
+              </div>
+            </Card>
+          ) : null}
+        </div>
+
+        <aside className="grid gap-4">
+          <Card className="media-score-card">
+            <RatingStars value={detail.voteAverage} />
+            <div className="media-score-row">
+              <strong>
+                {detail.voteAverage > 0
+                  ? detail.voteAverage.toFixed(1)
+                  : "暂无评分"}
+              </strong>
+              {detail.voteAverage > 0 ? <span>/ 10</span> : null}
+            </div>
+            {detail.ratingCount > 0 ? (
+              <p className="media-score-count">
+                {numberFormat.format(detail.ratingCount)} 人评分
+              </p>
+            ) : null}
+            <dl className="media-fact-list">
+              <div>
+                <dt>数据源</dt>
+                <dd>{providerName}</dd>
+              </div>
+              <div>
+                <dt>
+                  {identity.metadataSource === "douban" ? "豆瓣 ID" : "TMDB ID"}
+                </dt>
+                <dd className="font-mono">{identity.externalId}</dd>
+              </div>
+              <div>
+                <dt>上映日期</dt>
+                <dd>{detail.releaseDate || "未定"}</dd>
+              </div>
+              <div>
+                <dt>出品国家</dt>
+                <dd>
+                  {detail.countries.length > 0
+                    ? detail.countries.map(countryLabel).join("、")
+                    : "未知"}
+                </dd>
+              </div>
+              {detail.runtime ? (
+                <div>
+                  <dt>时长</dt>
+                  <dd>{detail.runtime} 分钟</dd>
+                </div>
+              ) : null}
+              {detail.numberOfSeasons > 0 ? (
+                <div>
+                  <dt>季数</dt>
+                  <dd>{detail.numberOfSeasons}</dd>
+                </div>
+              ) : null}
+              <div>
+                <dt>状态</dt>
+                <dd>{mediaStatusLabel(detail.status)}</dd>
+              </div>
+            </dl>
+          </Card>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function BackLink({ href, label }: { href: string; label: string }) {
+  return (
+    <div className="mb-4">
+      <Button asChild variant="ghost" size="sm">
+        <Link to={href}>
+          <ArrowLeft />
+          {label}
+        </Link>
+      </Button>
     </div>
   );
 }
 
-function stepLabel(step: string) {
-  return step === "scan"
-    ? "扫描"
-    : step === "cleanup"
-      ? "清理"
-      : step === "dedupe"
-        ? "去重"
-        : "重命名";
+function CastMember({
+  person,
+  metadataSource
+}: {
+  person: NonNullable<NonNullable<MetadataDetail["credits"]>["cast"]>[number];
+  metadataSource: string;
+}) {
+  const avatarUrl = person.avatarPath
+    ? imageUrl(metadataSource, person.avatarPath, "small")
+    : null;
+  return (
+    <div className="media-cast-member">
+      <div className="media-cast-avatar">
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="" referrerPolicy="no-referrer" />
+        ) : (
+          <UserRound size={24} />
+        )}
+      </div>
+      <div className="media-cast-name">{person.name}</div>
+      {person.role ? <div className="media-cast-role">{person.role}</div> : null}
+    </div>
+  );
+}
+
+function RatingStars({ value }: { value: number }) {
+  const score = Math.max(0, Math.min(10, value)) / 2;
+  const rounded = Math.round(score * 2) / 2;
+  const full = Math.floor(rounded);
+  const half = rounded - full >= 0.5;
+  return (
+    <div
+      className="media-rating-stars"
+      aria-label={value > 0 ? `${value.toFixed(1)} 分（10 分制）` : "暂无评分"}
+    >
+      {Array.from({ length: 5 }, (_, index) => {
+        if (index < full) {
+          return (
+            <Star key={index} size={18} fill="currentColor" aria-hidden="true" />
+          );
+        }
+        if (index === full && half) {
+          return <StarHalf key={index} size={18} aria-hidden="true" />;
+        }
+        return (
+          <Star key={index} size={18} fill="none" aria-hidden="true" />
+        );
+      })}
+    </div>
+  );
+}
+
+function countryLabel(code: string) {
+  try {
+    return regionNames.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+function mediaStatusLabel(value: string) {
+  if (!value) return "未知";
+  const labels: Record<string, string> = {
+    Released: "已上映",
+    "Returning Series": "连载中",
+    Ended: "已完结",
+    Canceled: "已取消",
+    Cancelled: "已取消",
+    "In Production": "制作中",
+    Planned: "计划中",
+    Rumored: "传闻中",
+    PostProduction: "后期制作"
+  };
+  return labels[value] ?? value;
 }

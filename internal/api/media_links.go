@@ -37,6 +37,70 @@ func (s *Server) handleMediaLinkOptions(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, options)
 }
 
+func (s *Server) handleMediaLinkStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticate(w, r) {
+		return
+	}
+	identity := domain.Identity{
+		MetadataSource: firstQuery(r, "media_source", "metadataSource", "source"),
+		MediaType:      firstQuery(r, "media_type", "mediaType"),
+		ExternalID:     firstQuery(r, "media_id", "externalId"),
+	}
+	status, err := s.service.MediaLinkStatus(r.Context(), identity)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handleMediaStatus(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticate(w, r) {
+		return
+	}
+	status, err := s.service.MediaStatus(r.Context(), domain.Identity{
+		MetadataSource: firstQuery(r, "media_source", "metadataSource", "source"),
+		MediaType:      firstQuery(r, "media_type", "mediaType"),
+		ExternalID:     firstQuery(r, "media_id", "externalId"),
+	})
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) handleMediaStatusBatch(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticateMutation(w, r) {
+		return
+	}
+	var input struct {
+		Items []struct {
+			MetadataSource string `json:"metadataSource"`
+			MediaType      string `json:"mediaType"`
+			ExternalID     string `json:"externalId"`
+		} `json:"items"`
+	}
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求参数不合法。")
+		return
+	}
+	identities := make([]domain.Identity, 0, len(input.Items))
+	for _, item := range input.Items {
+		identities = append(identities, domain.Identity{
+			MetadataSource: item.MetadataSource,
+			MediaType:      item.MediaType,
+			ExternalID:     item.ExternalID,
+		})
+	}
+	statuses, err := s.service.MediaStatusBatch(r.Context(), identities)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, statuses)
+}
+
 func (s *Server) handleRematch(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.requireSession(w, r)
 	if !ok {

@@ -40,6 +40,7 @@ var apiRouteContracts = []routeContract{
 	{http.MethodPost, "/api/subscriptions/restore-ignored", http.StatusUnauthorized},
 	{http.MethodPatch, "/api/subscriptions/target", http.StatusUnauthorized},
 	{http.MethodGet, "/api/subscriptions/options", http.StatusUnauthorized},
+	{http.MethodGet, "/api/episodes", http.StatusUnauthorized},
 	{http.MethodGet, "/api/catalog", http.StatusUnauthorized},
 	{http.MethodGet, "/api/catalog/tmdb/tv/1", http.StatusUnauthorized},
 	{http.MethodGet, "/api/metadata/search", http.StatusUnauthorized},
@@ -68,6 +69,9 @@ var apiRouteContracts = []routeContract{
 	{http.MethodPost, "/api/library/tv/1/rename", http.StatusUnauthorized},
 	{http.MethodPost, "/api/library/tv/1/work-organize", http.StatusUnauthorized},
 	{http.MethodGet, "/api/media-links/options", http.StatusUnauthorized},
+	{http.MethodGet, "/api/media-links/status", http.StatusUnauthorized},
+	{http.MethodGet, "/api/media-status", http.StatusUnauthorized},
+	{http.MethodPost, "/api/media-status/batch", http.StatusUnauthorized},
 	{http.MethodPost, "/api/media-links/rematch", http.StatusUnauthorized},
 	{http.MethodGet, "/api/media-links/conflicts", http.StatusUnauthorized},
 	{http.MethodPost, "/api/media-links/conflicts/1/resolve", http.StatusUnauthorized},
@@ -106,8 +110,8 @@ var apiRouteContracts = []routeContract{
 func TestAPIRouteContracts(t *testing.T) {
 	server, _ := testServer(t)
 	client := server.Client()
-	if len(apiRouteContracts) != 89 {
-		t.Fatalf("route contract count = %d, want 89", len(apiRouteContracts))
+	if len(apiRouteContracts) != 93 {
+		t.Fatalf("route contract count = %d, want 93", len(apiRouteContracts))
 	}
 	for _, route := range apiRouteContracts {
 		request, err := http.NewRequest(route.method, server.URL+route.path, nil)

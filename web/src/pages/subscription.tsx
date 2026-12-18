@@ -1,300 +1,414 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
 import {
-  cancelSubscriptions,
-  catalogEntry,
-  createSubscriptions,
-  ignoreRemaining,
+  episodes as fetchEpisodes,
+  getSettings,
+  imageUrl,
   listCloudAccounts,
+  mediaStatus,
   metadataDetail,
-  metadataSeason,
-  restoreIgnored,
-  updateSubscriptionTarget,
-  type CatalogEntry,
-  type CloudAccount,
+  subscriptionOptions,
+  type EpisodeState,
+  type MediaStatus,
   type MetadataDetail,
-  type MetadataEpisode
+  type SubscriptionOptions
 } from "../api";
-import { ErrorBox, Loading, PageHeader, ProgressBar, StatusBadge, imageUrl } from "../ui";
+import { ErrorBox, Loading } from "../ui";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useToast } from "@/components/ui/toast";
+import { EmptyState } from "@/components/ui/empty-state";
+import { EpisodeGrid, EpisodeLegend } from "@/components/episode-grid";
+import {
+  SubscribePanel,
+  type SubscribeAccountOption
+} from "@/components/subscribe-panel";
+import { SubscriptionActions } from "@/components/subscription-actions";
+import { mapCanonicalEpisodesForSource } from "@/lib/media-status";
+import {
+  libraryDetailHref,
+  mediaDetailHref,
+  mediaTypeLabel,
+  parseMediaIdentity,
+  type MediaIdentity
+} from "@/lib/media-routes";
 
 export default function SubscriptionPage() {
-  const toast = useToast();
   const [params] = useSearchParams();
-  const source = params.get("media_source") ?? "";
-  const mediaType = (params.get("media_type") ?? "tv") as "movie" | "tv";
-  const externalId = params.get("media_id") ?? "";
-  const [detail, setDetail] = useState<MetadataDetail | null>(null);
-  const [entry, setEntry] = useState<CatalogEntry | null>(null);
-  const [accounts, setAccounts] = useState<CloudAccount[]>([]);
-  const [selected, setSelected] = useState<Record<number, boolean>>({});
-  const [target, setTarget] = useState<string>("");
-  const [episodes, setEpisodes] = useState<Record<number, MetadataEpisode[]>>({});
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const parsed = parseMediaIdentity(params);
+  if (parsed.status !== "valid") {
+    return (
+      <EmptyState
+        title="页面不存在"
+        description={parsed.status === "invalid" ? "页面地址无效。" : "缺少作品信息。"}
+      />
+    );
+  }
+  return (
+    <SubscriptionDetailView
+      key={`${parsed.identity.metadataSource}-${parsed.identity.mediaType}-${parsed.identity.externalId}`}
+      identity={parsed.identity}
+      from={params.get("from") ?? ""}
+      month={params.get("month") ?? ""}
+    />
+  );
+}
 
-  const load = async () => {
-    if (!source || !externalId) {
-      setError("页面地址无效。");
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
+function SubscriptionDetailView({
+  identity,
+  from,
+  month
+}: {
+  identity: MediaIdentity;
+  from: string;
+  month: string;
+}) {
+  const [detail, setDetail] = useState<MetadataDetail | null>(null);
+  const [status, setStatus] = useState<MediaStatus | null>(null);
+  const [options, setOptions] = useState<SubscriptionOptions | null>(null);
+  const [seasonsWarning, setSeasonsWarning] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<SubscribeAccountOption[]>([]);
+  const [episodeStates, setEpisodeStates] = useState<EpisodeState[]>([]);
+  const [canSubscribe, setCanSubscribe] = useState(
+    identity.mediaType === "movie"
+  );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const backLink = resolveBackLink(identity, from, month);
+
+  async function load(showLoading: boolean) {
+    if (showLoading) setLoading(true);
     setError("");
     try {
-      const [detailValue, entryValue, accountValue] = await Promise.all([
-        metadataDetail(source, mediaType, externalId),
-        catalogEntry(source, mediaType, externalId),
-        listCloudAccounts()
-      ]);
+      const [detailValue, statusValue, accountValues, settings] =
+        await Promise.all([
+          metadataDetail(
+            identity.metadataSource,
+            identity.mediaType,
+            identity.externalId
+          ),
+          mediaStatus(
+            identity.metadataSource,
+            identity.mediaType,
+            identity.externalId
+          ),
+          listCloudAccounts(),
+          getSettings()
+        ]);
+      const provider = settings.metadataProviders.find(
+        (item) => item.id === identity.metadataSource
+      );
+      const subscriptionSupported =
+        identity.mediaType === "movie" ||
+        Boolean(provider?.capabilities?.season);
+
       setDetail(detailValue);
-      setEntry(entryValue);
-      setAccounts(accountValue.filter((account) => account.status === "connected"));
-      const initial: Record<number, boolean> = {};
-      for (const season of detailValue.seasons ?? []) {
-        const current = entryValue.seasons.find((item) => item.seasonNumber === season.seasonNumber);
-        initial[season.seasonNumber] = Boolean(current?.subscriptionStatus);
+      setStatus(statusValue);
+      setCanSubscribe(subscriptionSupported);
+      setAccounts(
+        accountValues
+          .filter((account) => account.effectiveStatus === "connected")
+          .map((account) => ({
+            id: account.id,
+            cloudClientId: account.cloudClientId,
+            displayName: account.displayName,
+            clientName: account.cloudClientName || account.cloudClientId,
+            clientMark:
+              account.cloudClientMark ||
+              account.cloudClientId.slice(0, 2).toUpperCase(),
+            free:
+              account.quotaTotal !== null && account.quotaUsed !== null
+                ? Math.max(0, account.quotaTotal - account.quotaUsed)
+                : null
+          }))
+      );
+
+      let optionsValue: SubscriptionOptions | null = null;
+      let optionsError: string | null = null;
+      if (subscriptionSupported && identity.mediaType === "tv") {
+        try {
+          optionsValue = await subscriptionOptions(
+            identity.metadataSource,
+            identity.mediaType,
+            identity.externalId
+          );
+        } catch (caught) {
+          optionsError =
+            caught instanceof Error
+              ? caught.message
+              : "季信息暂时无法解析，请稍后重试。";
+        }
       }
-      setSelected(initial);
-      const firstTarget = entryValue.seasons.find((season) => season.targetAccountId)?.targetAccountId;
-      setTarget(firstTarget ? String(firstTarget) : "");
+      setOptions(optionsValue);
+      setSeasonsWarning(optionsValue?.warning ?? optionsError);
+
+      if (identity.mediaType === "tv") {
+        try {
+          setEpisodeStates(
+            await loadEpisodeStates(identity, statusValue)
+          );
+        } catch {
+          setEpisodeStates([]);
+        }
+      } else {
+        setEpisodeStates([]);
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "加载失败");
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
-  };
+  }
 
   useEffect(() => {
-    void load();
+    void load(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, mediaType, externalId]);
+  }, [identity.metadataSource, identity.mediaType, identity.externalId]);
 
-  const loadSeason = async (seasonNumber: number) => {
-    if (episodes[seasonNumber]) return;
-    try {
-      const result = await metadataSeason(source, externalId, seasonNumber);
-      setEpisodes((current) => ({ ...current, [seasonNumber]: result.episodes ?? [] }));
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "读取季集失败");
-    }
-  };
-
-  const save = async () => {
-    if (!detail) return;
-    setSaving(true);
-    setError("");
-    try {
-      if (mediaType === "movie") {
-        const active = entry?.subscriptionStatus === "active" || entry?.subscriptionStatus === "completed";
-        if (active) {
-          await cancelSubscriptions({ metadataSource: source, externalId, mediaType });
-          toast.success("已取消订阅");
-        } else {
-          await createSubscriptions({
-            metadataSource: source,
-            externalId,
-            mediaType,
-            seasonNumbers: [0],
-            targetCloudAccountId: target ? Number(target) : null
-          });
-          toast.success("已订阅");
+  const allSubscriptions = useMemo(() => {
+    const statusBySeason = new Map<number, "active" | "completed">();
+    for (const row of status?.subscriptions ?? []) {
+      const sourceSeasons =
+        row.sourceSeasonNumbers.length > 0
+          ? row.sourceSeasonNumbers
+          : [row.seasonNumber];
+      for (const seasonNumber of sourceSeasons) {
+        const existing = statusBySeason.get(seasonNumber);
+        if (!existing || (existing === "completed" && row.status === "active")) {
+          statusBySeason.set(seasonNumber, row.status);
         }
-      } else {
-        const seasons = Object.entries(selected).map(([seasonNumber, subscribed]) => ({
-          seasonNumber: Number(seasonNumber),
-          subscribed
-        }));
-        await createSubscriptions({ metadataSource: source, externalId, mediaType, seasons });
-        if (target) {
-          await updateSubscriptionTarget({
-            metadataSource: source,
-            externalId,
-            mediaType,
-            targetCloudAccountId: Number(target)
-          });
-        }
-        toast.success("订阅状态已更新");
       }
-      await load();
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "保存失败");
-    } finally {
-      setSaving(false);
     }
-  };
+    return [...statusBySeason.entries()]
+      .map(([seasonNumber, subscriptionStatus]) => ({
+        seasonNumber,
+        status: subscriptionStatus
+      }))
+      .sort((left, right) => left.seasonNumber - right.seasonNumber);
+  }, [status]);
 
-  const quick = async (action: "ignore" | "restore" | "cancel") => {
-    setError("");
-    try {
-      if (action === "ignore") await ignoreRemaining({ metadataSource: source, externalId, mediaType });
-      else if (action === "restore") await restoreIgnored({ metadataSource: source, externalId, mediaType });
-      else await cancelSubscriptions({ metadataSource: source, externalId, mediaType });
-      await load();
-      toast.success("操作完成");
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "操作失败");
-    }
-  };
-
-  const progress = useMemo(() => {
-    const seasons = entry?.seasons ?? [];
-    const aired = seasons.reduce((sum, season) => sum + season.airedEpisodes - season.ignoredAiredEpisodes, 0);
-    const covered = seasons.reduce((sum, season) => sum + season.coveredAiredEpisodes, 0);
-    return aired > 0 ? Math.min(100, (covered / aired) * 100) : 0;
-  }, [entry]);
+  const currentSubscription =
+    status?.subscriptions.find((row) => row.status === "active") ??
+    status?.subscriptions[0] ??
+    null;
+  const currentTarget = currentSubscription?.targetCloudAccountId ?? null;
+  const hasActiveSubscriptions =
+    status?.subscriptions.some((row) => row.status === "active") ?? false;
+  const hasIgnoredSubscriptions =
+    status?.subscriptions.some(
+      (row) => row.status === "completed" && row.completionMode === "manual"
+    ) ?? false;
 
   if (loading) return <Loading />;
-  if (!detail) return <ErrorBox message={error || "作品不存在。"} />;
+  if (!detail) {
+    return (
+      <>
+        <BackLink href={backLink.href} label={backLink.label} />
+        <EmptyState
+          title="无法加载作品"
+          description={error || "请稍后重试。"}
+        />
+      </>
+    );
+  }
+
+  const backdropUrl = imageUrl(
+    identity.metadataSource,
+    detail.backdropPath,
+    "original"
+  );
+  const posterUrl = imageUrl(
+    identity.metadataSource,
+    detail.posterPath,
+    "medium"
+  );
+  const genreLabel =
+    detail.genres
+      .map((genre) => genre.name)
+      .filter(Boolean)
+      .join("、") || "未分类";
+  const panelSeasons = (options?.seasons ?? []).map((season) => ({
+    seasonNumber: season.seasonNumber,
+    episodeCount: season.episodeCount,
+    airDate: season.airDate
+  }));
+  const settingsPanel = canSubscribe ? (
+    <SubscribePanel
+      metadataSource={identity.metadataSource}
+      externalId={identity.externalId}
+      mediaType={identity.mediaType}
+      seasons={panelSeasons}
+      seasonsWarning={seasonsWarning}
+      accounts={accounts}
+      activeSeasons={allSubscriptions}
+      currentTarget={currentTarget}
+      onChanged={() => void load(false)}
+    />
+  ) : (
+    <div className="grid gap-1.5">
+      <h2 className="m-0 text-section font-semibold">暂不支持直接订阅</h2>
+      <p className="m-0 text-body text-ink-muted">
+        该元数据源不提供订阅季解析，请更换数据源后重试。
+      </p>
+    </div>
+  );
 
   return (
-    <section>
-      <Link className="mb-2 inline-block text-xs text-ink-muted hover:text-ink" to="/subscriptions">
-        ← 返回订阅
-      </Link>
-      <PageHeader
-        title={detail.title}
-        description={`${detail.originalTitle}${detail.year ? ` · ${detail.year}` : ""} · ${mediaType === "tv" ? "剧集" : "电影"}`}
-        actions={
-          <>
-            <Button asChild size="sm">
-              <Link to={`/media?media_source=${source}&media_type=${mediaType}&media_id=${externalId}`}>
-                作品详情
-              </Link>
-            </Button>
-            <Button variant="primary" size="sm" onClick={save} disabled={saving}>
-              {saving ? "保存中…" : "保存订阅"}
-            </Button>
-          </>
-        }
-      />
+    <>
       <ErrorBox message={error} />
-      <Card className="mb-4 flex flex-col gap-5 p-5 sm:flex-row">
-        {detail.posterPath ? (
-          <img
-            src={imageUrl(source, detail.posterPath, "w342")}
-            alt={detail.title}
-            className="h-[180px] w-[120px] shrink-0 rounded-panel object-cover"
-          />
-        ) : null}
-        <div className="min-w-0 flex-1 space-y-3">
-          <p className="m-0 text-[13px] leading-relaxed text-ink-secondary">{detail.overview || "暂无简介。"}</p>
-          <dl className="m-0 grid grid-cols-[72px_1fr] gap-x-4 gap-y-1.5 text-[13px]">
-            <dt className="text-ink-muted">状态</dt>
-            <dd className="m-0">{detail.status || "-"}</dd>
-            <dt className="text-ink-muted">类型</dt>
-            <dd className="m-0">{detail.genres.map((genre) => genre.name).join(" / ") || "-"}</dd>
-            <dt className="text-ink-muted">评分</dt>
-            <dd className="m-0 font-mono tabular-nums">{detail.voteAverage ? detail.voteAverage.toFixed(1) : "-"}</dd>
-            {detail.runtime ? (
-              <>
-                <dt className="text-ink-muted">时长</dt>
-                <dd className="m-0">{detail.runtime} 分钟</dd>
-              </>
-            ) : null}
-          </dl>
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-xs text-ink-muted">
-              <span>覆盖进度</span>
-              <span className="font-mono tabular-nums">{Math.round(progress)}%</span>
-            </div>
-            <ProgressBar value={progress} />
-          </div>
-          {entry ? (
-            <p className="m-0 text-xs text-ink-muted">
-              {entry.inLibrary ? "已入库" : "未入库"} · {entry.accountDistribution.length} 个账号有文件
-            </p>
+      <BackLink href={backLink.href} label={backLink.label} />
+      <section className="detail-hero">
+        <div className="detail-backdrop">
+          {backdropUrl ? (
+            <img
+              src={backdropUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+            />
           ) : null}
         </div>
-      </Card>
-      <Card className="mb-4 p-4">
-        <h2 className="mb-3 mt-0 text-[15px] font-semibold">目标账号</h2>
-        <Select value={target || "auto"} onValueChange={(value) => setTarget(value === "auto" ? "" : value)}>
-          <SelectTrigger className="max-w-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="auto">自动选择</SelectItem>
-            {accounts.map((account) => (
-              <SelectItem value={String(account.id)} key={account.id}>
-                {account.displayName}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <p className="mb-0 mt-2 text-xs text-ink-muted">仅对新建订阅生效；修改后会同步到所有季。</p>
-      </Card>
-      {mediaType === "tv" ? (
-        <Card className="p-4">
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="m-0 text-[15px] font-semibold">季</h2>
-            <Button size="sm" variant="ghost" onClick={() => quick("ignore")}>
-              忽略剩余
-            </Button>
+        <div className="detail-inner">
+          <div className="detail-poster">
+            {posterUrl ? (
+              <img
+                src={posterUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="poster-placeholder">
+                {detail.title.slice(0, 1)}
+              </div>
+            )}
           </div>
-          <div className="space-y-2">
-            {(detail.seasons ?? []).map((season) => {
-              const current = entry?.seasons.find((item) => item.seasonNumber === season.seasonNumber);
-              return (
-                <div className="rounded-panel border border-line bg-surface-inset p-3" key={season.seasonNumber}>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-2 text-[13px] font-medium">
-                      <Checkbox
-                        checked={Boolean(selected[season.seasonNumber])}
-                        onCheckedChange={(checked) =>
-                          setSelected((value) => ({ ...value, [season.seasonNumber]: checked === true }))
-                        }
-                      />
-                      第 {season.seasonNumber} 季
-                    </label>
-                    <span className="text-xs text-ink-muted">
-                      {season.episodeCount} 集
-                      {current?.subscriptionStatus ? ` · ${current.subscriptionStatus}` : ""}
-                      {current ? ` · 覆盖 ${current.coveredAiredEpisodes}/${current.airedEpisodes}` : ""}
-                    </span>
-                    <Button variant="link" size="sm" className="ml-auto" onClick={() => loadSeason(season.seasonNumber)}>
-                      查看集
-                    </Button>
-                  </div>
-                  {episodes[season.seasonNumber] ? (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {episodes[season.seasonNumber].map((episode) => (
-                        <span
-                          key={episode.episodeNumber}
-                          className="rounded-[4px] border border-line bg-surface px-2 py-0.5 text-[11px] text-ink-muted"
-                        >
-                          E{episode.episodeNumber} {episode.title}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
+          <div className="detail-copy">
+            <div className="text-meta font-medium text-accent">
+              {genreLabel}
+            </div>
+            <h1>{detail.title}</h1>
+            <div className="detail-meta">
+              <span>{detail.year ?? "未知年份"}</span>
+              <span>{mediaTypeLabel(detail.mediaType, detail.genreIds)}</span>
+            </div>
+            <p>{detail.overview || "暂无简介。"}</p>
+            {allSubscriptions.length > 0 ? (
+              <div className="mb-3 flex flex-wrap gap-1.5">
+                {allSubscriptions.map((row) => (
+                  <Badge
+                    key={row.seasonNumber}
+                    variant={row.status === "active" ? "success" : "default"}
+                  >
+                    {identity.mediaType === "movie"
+                      ? "电影"
+                      : `第 ${row.seasonNumber} 季`}{" "}
+                    · {row.status === "active" ? "订阅中" : "已完成"}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+            <SubscriptionActions
+              metadataSource={identity.metadataSource}
+              externalId={identity.externalId}
+              mediaType={identity.mediaType}
+              title={detail.title}
+              hasSubscriptions={allSubscriptions.length > 0}
+              hasActive={hasActiveSubscriptions}
+              hasIgnored={hasIgnoredSubscriptions}
+              seasons={allSubscriptions}
+              onChanged={() => void load(false)}
+            />
           </div>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => quick("restore")}>
-              恢复忽略
-            </Button>
-            <Button size="sm" variant="danger" onClick={() => quick("cancel")}>
-              取消全部
-            </Button>
-          </div>
-        </Card>
+        </div>
+      </section>
+
+      {identity.mediaType === "tv" ? (
+        <div className="two-column">
+          <Card className="p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="m-0 text-section font-semibold">订阅详情</h2>
+              <EpisodeLegend />
+            </div>
+            <EpisodeGrid episodes={episodeStates} />
+          </Card>
+          <aside>
+            <Card className="p-5">{settingsPanel}</Card>
+          </aside>
+        </div>
       ) : (
-        <Card className="p-4">
-          <h2 className="mb-2 mt-0 text-[15px] font-semibold">电影订阅</h2>
-          <p className="m-0 text-[13px] text-ink-muted">
-            当前状态：{entry?.subscriptionStatus ? <StatusBadge status={entry.subscriptionStatus} /> : "未订阅"}
-          </p>
-          <p className="mb-0 mt-2 text-xs text-ink-muted">保存按钮会创建或取消电影订阅。</p>
-        </Card>
+        <Card className="p-5">{settingsPanel}</Card>
       )}
-    </section>
+    </>
+  );
+}
+
+function BackLink({ href, label }: { href: string; label: string }) {
+  return (
+    <div className="mb-4">
+      <Button asChild variant="ghost" size="sm">
+        <Link to={href}>
+          <ArrowLeft />
+          {label}
+        </Link>
+      </Button>
+    </div>
+  );
+}
+
+function resolveBackLink(
+  identity: MediaIdentity,
+  from: string,
+  month: string
+) {
+  switch (from) {
+    case "subscriptions":
+      return { href: "/subscriptions", label: "返回订阅" };
+    case "calendar":
+      return {
+        href: /^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month)
+          ? `/calendar?month=${month}`
+          : "/calendar",
+        label: "返回日历"
+      };
+    case "media":
+      return { href: mediaDetailHref(identity), label: "返回作品详情" };
+    case "library":
+      return { href: libraryDetailHref(identity), label: "返回媒体详情" };
+    default:
+      return { href: "/search", label: "返回搜索" };
+  }
+}
+
+async function loadEpisodeStates(
+  identity: MediaIdentity,
+  status: MediaStatus
+) {
+  const canonical = status.canonicalIdentity;
+  if (
+    status.linkStatus === "linked" &&
+    canonical &&
+    status.openConflictCount === 0
+  ) {
+    try {
+      const canonicalEpisodes = await fetchEpisodes(
+        canonical.metadataSource,
+        "tv",
+        canonical.externalId
+      );
+      if (status.isCanonical) return canonicalEpisodes;
+      if (status.seasonMappings.length > 0) {
+        return mapCanonicalEpisodesForSource(
+          canonicalEpisodes,
+          status.seasonMappings
+        );
+      }
+    } catch {
+      // Fall back to the source episode state when the canonical lookup fails.
+    }
+  }
+  return fetchEpisodes(
+    identity.metadataSource,
+    "tv",
+    identity.externalId
   );
 }

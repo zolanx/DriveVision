@@ -280,3 +280,28 @@ func (s *Server) handleSubscriptionOptions(w http.ResponseWriter, r *http.Reques
 	}
 	writeJSON(w, http.StatusOK, options)
 }
+
+func (s *Server) handleEpisodeStates(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticate(w, r) {
+		return
+	}
+	identity, err := s.service.ResolveIdentity(domain.Identity{
+		MetadataSource: firstQuery(r, "metadataSource", "media_source", "source"),
+		MediaType:      firstQuery(r, "mediaType", "media_type"),
+		ExternalID:     firstQuery(r, "externalId", "media_id"),
+	})
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	if identity.MediaType != "tv" {
+		writeJSON(w, http.StatusOK, []domain.EpisodeState{})
+		return
+	}
+	episodes, err := s.service.EpisodeStates(r.Context(), identity)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, episodes)
+}

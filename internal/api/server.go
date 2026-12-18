@@ -67,6 +67,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/subscriptions/restore-ignored", s.handleRestoreIgnored)
 	mux.HandleFunc("PATCH /api/subscriptions/target", s.handleUpdateSubscriptionTarget)
 	mux.HandleFunc("GET /api/subscriptions/options", s.handleSubscriptionOptions)
+	mux.HandleFunc("GET /api/episodes", s.handleEpisodeStates)
 	mux.HandleFunc("GET /api/catalog", s.handleCatalog)
 	mux.HandleFunc("GET /api/catalog/{source}/{mediaType}/{externalId}", s.handleCatalogEntry)
 
@@ -99,6 +100,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/library/{mediaType}/{externalId}/work-organize", s.handleWorkOrganize)
 
 	mux.HandleFunc("GET /api/media-links/options", s.handleMediaLinkOptions)
+	mux.HandleFunc("GET /api/media-links/status", s.handleMediaLinkStatus)
+	mux.HandleFunc("GET /api/media-status", s.handleMediaStatus)
+	mux.HandleFunc("POST /api/media-status/batch", s.handleMediaStatusBatch)
 	mux.HandleFunc("POST /api/media-links/rematch", s.handleRematch)
 	mux.HandleFunc("GET /api/media-links/conflicts", s.handleListConflicts)
 	mux.HandleFunc("POST /api/media-links/conflicts/{id}/resolve", s.handleResolveConflict)

@@ -325,7 +325,7 @@ func (s *Service) tmdbRequest(ctx context.Context, path string, params url.Value
 }
 
 func (s *Service) tmdbSearch(ctx context.Context, query string, page int) ([]MetadataSummary, error) {
-	query = strings.TrimSpace(query)
+	query = strings.TrimSpace(stripSeasonQualifier(query))
 	if query == "" {
 		return []MetadataSummary{}, nil
 	}

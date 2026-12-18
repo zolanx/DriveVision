@@ -129,6 +129,7 @@ export interface MetadataDetail extends MetadataSummary {
   countries: string[];
   certifications: Array<{ country: string; rating: string; source: string }>;
   restricted: boolean;
+  ratingCount: number;
   nextEpisodeToAir: EpisodeAir | null;
   lastEpisodeToAir: EpisodeAir | null;
   credits?: {
@@ -193,6 +194,134 @@ export interface CatalogEntry {
   accountDistribution: Array<{ accountId: number; accountName: string; episodes: number }>;
   subscriptionStatus: string | null;
   inLibrary: boolean;
+}
+
+export interface EpisodeState {
+  metadataSource: string;
+  externalId: string;
+  seasonNumber: number;
+  episodeNumber: number;
+  title: string;
+  airDate: string | null;
+  runtime: number | null;
+  state: "covered" | "missing" | "unaired" | "ignored" | "ahead";
+  accountName: string | null;
+}
+
+export interface MediaIdentityRef {
+  metadataSource: string;
+  mediaType: "movie" | "tv";
+  externalId: string;
+}
+
+export interface SeasonMapping {
+  sourceSeasonNumber: number;
+  canonicalSeasonNumbers: number[];
+}
+
+export interface MediaLinkConflict {
+  id: number;
+  kind: string;
+  detail: Record<string, unknown>;
+}
+
+export interface MediaLinkStatus {
+  isCanonical: boolean;
+  linkStatus: "linked" | "unlinked" | "conflict";
+  canonicalIdentity: MediaIdentityRef | null;
+  seasonMappings: SeasonMapping[];
+  conflicts: MediaLinkConflict[];
+}
+
+export interface CrossSourceSubscription {
+  id: number;
+  metadataSource: string;
+  externalId: string;
+  mediaType: "movie" | "tv";
+  seasonNumber: number;
+  sourceSeasonNumbers: number[];
+  title: string;
+  year: number | null;
+  status: "active" | "completed";
+  completionMode: string;
+  targetCloudAccountId: number | null;
+  subscriberSource: string;
+  subscriberName: string | null;
+}
+
+export interface MediaStatus {
+  identity: MediaIdentityRef;
+  canonicalIdentity: MediaIdentityRef | null;
+  linkStatus: "linked" | "unlinked" | "conflict";
+  isCanonical: boolean;
+  seasonMappings: SeasonMapping[];
+  subscribed: boolean;
+  subscribedSeasons: number[];
+  fullyIngested: boolean;
+  inLibrary: boolean;
+  openConflictCount: number;
+  subscriptions: CrossSourceSubscription[];
+  conflicts: MediaLinkConflict[];
+}
+
+export interface SubscriptionSeasonOption {
+  seasonNumber: number;
+  title: string;
+  episodeCount: number;
+  airDate: string | null;
+  subscribed: boolean;
+}
+
+export interface SubscriptionOptions {
+  title: string;
+  year: number | null;
+  posterUrl: string | null;
+  seasons: SubscriptionSeasonOption[];
+  warning: string | null;
+  subscribed?: boolean;
+}
+
+export interface RematchCandidate {
+  metadataSource: string;
+  externalId: string;
+  mediaType: "movie" | "tv";
+  title: string;
+  originalTitle: string;
+  year: number | null;
+  posterPath: string | null;
+  overview: string;
+}
+
+export interface RematchOptions {
+  current: {
+    metadataSource: string;
+    externalId: string;
+    mediaType: "movie" | "tv";
+    title: string;
+    year: number | null;
+  };
+  linkStatus: "linked" | "unlinked" | "conflict";
+  canonicalExternalId: string | null;
+  seasonMappings: SeasonMapping[];
+  sourceSeasons: Array<{
+    seasonNumber: number;
+    title: string;
+    episodeCount: number;
+    airDate: string | null;
+  }>;
+  candidates: RematchCandidate[];
+  results?: RematchCandidate[];
+  defaultMetadataSource: string;
+}
+
+export interface MediaTaskView {
+  id: number;
+  status: string;
+  stats: Record<string, unknown>;
+  summary: string;
+  selectedSteps: string[];
+  errorMessage: string | null;
+  createdAt: string;
 }
 
 export interface CloudClient {
@@ -560,9 +689,52 @@ export const restoreIgnored = (input: { metadataSource: string; externalId: stri
   post<{ restoredSeasons: number[] }>("/api/subscriptions/restore-ignored", input);
 
 export const subscriptionOptions = (metadataSource: string, mediaType: string, externalId: string) =>
-  get<Record<string, unknown>>(
+  get<SubscriptionOptions>(
     `/api/subscriptions/options?${new URLSearchParams({ metadataSource, mediaType, externalId })}`
   );
+
+export const episodes = (metadataSource: string, mediaType: string, externalId: string) =>
+  get<EpisodeState[]>(
+    `/api/episodes?${new URLSearchParams({ metadataSource, mediaType, externalId })}`
+  );
+
+export const mediaStatus = (metadataSource: string, mediaType: string, externalId: string) =>
+  get<MediaStatus>(
+    `/api/media-status?${new URLSearchParams({ metadataSource, mediaType, externalId })}`
+  );
+
+export const mediaStatusBatch = (
+  items: Array<{ metadataSource: string; mediaType: string; externalId: string }>
+) => post<MediaStatus[]>("/api/media-status/batch", { items });
+
+export const mediaLinkStatus = (metadataSource: string, mediaType: string, externalId: string) =>
+  get<MediaLinkStatus>(
+    `/api/media-links/status?${new URLSearchParams({ metadataSource, mediaType, externalId })}`
+  );
+
+export const mediaLinkOptions = (
+  metadataSource: string,
+  mediaType: string,
+  externalId: string,
+  query = ""
+) => {
+  const params = new URLSearchParams({ metadataSource, mediaType, externalId });
+  if (query.trim()) params.set("query", query.trim());
+  return get<RematchOptions>(`/api/media-links/options?${params}`);
+};
+
+export const rematchMedia = (input: {
+  metadataSource: string;
+  externalId: string;
+  mediaType: string;
+  canonicalExternalId: string;
+  seasonMappings: SeasonMapping[];
+}) => post<Record<string, unknown>>("/api/media-links/rematch", input);
+
+export const resolveLinkConflict = (
+  id: number,
+  payload: Record<string, unknown>
+) => post<Record<string, unknown>>(`/api/media-links/conflicts/${id}/resolve`, payload);
 
 export const listCloudClients = async () => {
   const body = await get<CloudClient[] | { clients: CloudClient[]; order: unknown }>(
@@ -607,7 +779,7 @@ export const libraryItem = (source: string, mediaType: string, externalId: strin
     `/api/library/${mediaType}/${encodeURIComponent(externalId)}?source=${encodeURIComponent(source)}`
   );
 export const libraryStep = (source: string, mediaType: string, externalId: string, step: string) =>
-  post(
+  post<MediaTaskView>(
     `/api/library/${mediaType}/${encodeURIComponent(externalId)}/${step}?source=${encodeURIComponent(source)}`
   );
 export const workOrganize = (
@@ -616,7 +788,7 @@ export const workOrganize = (
   externalId: string,
   steps: string[]
 ) =>
-  post(
+  post<MediaTaskView>(
     `/api/library/${mediaType}/${encodeURIComponent(externalId)}/work-organize?source=${encodeURIComponent(source)}`,
     { steps }
   );

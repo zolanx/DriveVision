@@ -442,13 +442,16 @@ func isAired(airDate *string, today string) bool {
 func todayInZone(_ *time.Location) string { return time.Now().Format("2006-01-02") }
 
 func (s *Service) Catalog(ctx context.Context, options CatalogQuery) ([]CatalogEntry, error) {
+	if options.OnlySubscribed {
+		return s.subscribedCatalog(ctx, options)
+	}
+	return s.mediaCatalog(ctx, options)
+}
+
+func (s *Service) mediaCatalog(ctx context.Context, options CatalogQuery) ([]CatalogEntry, error) {
 	limit := options.Limit
 	if limit <= 0 || limit > 300 {
 		limit = 200
-	}
-	type mediaRow struct {
-		store.MediaItem
-		InLibrary bool
 	}
 	var items []store.MediaItem
 	query := s.Store.DB.WithContext(ctx).Model(&store.MediaItem{})
@@ -464,55 +467,29 @@ func (s *Service) Catalog(ctx context.Context, options CatalogQuery) ([]CatalogE
 	if options.MediaType != "" {
 		query = query.Where("media_type = ?", options.MediaType)
 	}
-	if options.OnlySubscribed {
-		subQuery := s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
-			Select("metadata_source, external_id, media_type").
-			Where("status IN ?", []string{"active", "completed"}).Group("metadata_source, external_id, media_type")
-		query = query.Where("(metadata_source, external_id, media_type) IN (?)", subQuery)
-	}
+	query = query.Where(`NOT EXISTS (
+		SELECT 1
+		FROM media_external_link link
+		JOIN media_item canonical
+		  ON canonical.metadata_source = link.canonical_metadata_source
+		 AND canonical.media_type = link.media_type
+		 AND canonical.external_id = link.canonical_external_id
+		WHERE link.metadata_source = media_item.metadata_source
+		  AND link.media_type = media_item.media_type
+		  AND link.external_id = media_item.external_id
+		  AND link.link_status = 'linked'
+		  AND canonical.id <> media_item.id
+	)`)
 	if err := query.Order("updated_at desc").Limit(limit).Find(&items).Error; err != nil {
 		return nil, err
-	}
-	if options.OnlySubscribed && len(items) == 0 {
-		var subs []store.Subscription
-		q := s.Store.DB.WithContext(ctx).Where("status IN ?", []string{"active", "completed"})
-		if options.Query != "" {
-			q = q.Where("lower(title) LIKE ?", "%"+strings.ToLower(options.Query)+"%")
-		}
-		if options.MetadataSource != "" {
-			q = q.Where("metadata_source = ?", options.MetadataSource)
-		}
-		if options.ExternalID != "" {
-			q = q.Where("external_id = ?", options.ExternalID)
-		}
-		if options.MediaType != "" {
-			q = q.Where("media_type = ?", options.MediaType)
-		}
-		if err := q.Order("updated_at desc").Find(&subs).Error; err != nil {
-			return nil, err
-		}
-		seen := map[string]struct{}{}
-		for _, sub := range subs {
-			key := sub.MetadataSource + "\x00" + sub.ExternalID + "\x00" + sub.MediaType
-			if _, ok := seen[key]; ok {
-				continue
-			}
-			seen[key] = struct{}{}
-			items = append(items, store.MediaItem{
-				MetadataSource: sub.MetadataSource, ExternalID: sub.ExternalID, MediaType: sub.MediaType,
-				Title: sub.Title, Year: sub.Year, Status: "subscribed", Overview: "",
-			})
-		}
 	}
 	if len(items) == 0 {
 		return []CatalogEntry{}, nil
 	}
 
-	type identityKey struct{ source, external, mediaType string }
-	keyOf := func(source, external, mediaType string) identityKey { return identityKey{source, external, mediaType} }
-	itemByKey := map[identityKey]*store.MediaItem{}
+	itemByKey := map[catalogIdentity]*store.MediaItem{}
 	for index := range items {
-		itemByKey[keyOf(items[index].MetadataSource, items[index].ExternalID, items[index].MediaType)] = &items[index]
+		itemByKey[newCatalogIdentity(items[index].MetadataSource, items[index].ExternalID, items[index].MediaType)] = &items[index]
 	}
 	var subscriptions []store.Subscription
 	if err := s.Store.DB.WithContext(ctx).Where("status IN ?", []string{"active", "completed", "cancelled"}).Find(&subscriptions).Error; err != nil {
@@ -534,32 +511,352 @@ func (s *Service) Catalog(ctx context.Context, options CatalogQuery) ([]CatalogE
 	for _, account := range accounts {
 		accountName[account.ID] = account.DisplayName
 	}
-	subsByMedia := map[identityKey][]store.Subscription{}
+	subsByMedia := map[catalogIdentity][]store.Subscription{}
 	for _, row := range subscriptions {
-		key := keyOf(row.MetadataSource, row.ExternalID, row.MediaType)
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, row.MediaType)
 		if _, ok := itemByKey[key]; ok {
 			subsByMedia[key] = append(subsByMedia[key], row)
 		}
 	}
-	episodesByMedia := map[identityKey][]store.Episode{}
+	episodesByMedia := map[catalogIdentity][]store.Episode{}
 	for _, row := range episodes {
-		key := keyOf(row.MetadataSource, row.ExternalID, "tv")
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, "tv")
 		episodesByMedia[key] = append(episodesByMedia[key], row)
 	}
-	coverageByMedia := map[identityKey][]store.CoverageRecord{}
+	coverageByMedia := map[catalogIdentity][]store.CoverageRecord{}
 	for _, row := range coverage {
-		key := keyOf(row.MetadataSource, row.ExternalID, row.MediaType)
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, row.MediaType)
 		coverageByMedia[key] = append(coverageByMedia[key], row)
 	}
 	today := todayInZone(s.Config.TimeZone)
 	output := make([]CatalogEntry, 0, len(items))
 	for index := range items {
 		item := &items[index]
-		key := keyOf(item.MetadataSource, item.ExternalID, item.MediaType)
+		key := newCatalogIdentity(item.MetadataSource, item.ExternalID, item.MediaType)
 		entry := buildCatalogEntry(item, subsByMedia[key], episodesByMedia[key], coverageByMedia[key], accountName, today)
 		output = append(output, entry)
 	}
 	return output, nil
+}
+
+func (s *Service) subscribedCatalog(ctx context.Context, options CatalogQuery) ([]CatalogEntry, error) {
+	limit := options.Limit
+	if limit <= 0 || limit > 300 {
+		limit = 200
+	}
+	keyQuery := s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
+		Where("status IN ?", []string{"active", "completed"})
+	if options.Query != "" {
+		keyQuery = keyQuery.Where("lower(title) LIKE ?", "%"+strings.ToLower(options.Query)+"%")
+	}
+	if options.MetadataSource != "" {
+		keyQuery = keyQuery.Where("metadata_source = ?", options.MetadataSource)
+	}
+	if options.ExternalID != "" {
+		keyQuery = keyQuery.Where("external_id = ?", options.ExternalID)
+	}
+	if options.MediaType != "" {
+		keyQuery = keyQuery.Where("media_type = ?", options.MediaType)
+	}
+	var keyRows []store.Subscription
+	if err := keyQuery.Order("created_at desc, id desc").Find(&keyRows).Error; err != nil {
+		return nil, err
+	}
+	keys := make([]catalogIdentity, 0, minInt(len(keyRows), limit))
+	seenKeys := map[catalogIdentity]bool{}
+	for _, row := range keyRows {
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, row.MediaType)
+		if seenKeys[key] {
+			continue
+		}
+		seenKeys[key] = true
+		keys = append(keys, key)
+		if len(keys) >= limit {
+			break
+		}
+	}
+	if len(keys) == 0 {
+		return []CatalogEntry{}, nil
+	}
+
+	selectedWhere, selectedArgs := catalogIdentityWhere(keys)
+	var subscriptions []store.Subscription
+	if err := s.Store.DB.WithContext(ctx).
+		Where("status IN ?", []string{"active", "completed"}).
+		Where(selectedWhere, selectedArgs...).
+		Order("created_at asc, id asc").
+		Find(&subscriptions).Error; err != nil {
+		return nil, err
+	}
+
+	linksByKey, mappingsByLinkID, err := s.loadCatalogLinks(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	canonicalSubscriptions := map[catalogIdentity][]store.Subscription{}
+	for _, row := range subscriptions {
+		if row.MetadataSource != "tmdb" {
+			continue
+		}
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, row.MediaType)
+		canonicalSubscriptions[key] = append(canonicalSubscriptions[key], row)
+	}
+
+	visibleSubscriptions := map[catalogIdentity][]store.Subscription{}
+	visibleKeySet := map[catalogIdentity]bool{}
+	for _, row := range subscriptions {
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, row.MediaType)
+		if row.MetadataSource != "tmdb" {
+			link, ok := linksByKey[key]
+			if ok && link.LinkStatus == "linked" && link.CanonicalExternalID != nil {
+				canonicalExternalID := strings.TrimSpace(*link.CanonicalExternalID)
+				if canonicalExternalID != "" {
+					canonicalKey := newCatalogIdentity("tmdb", canonicalExternalID, row.MediaType)
+					canonicalRows := canonicalSubscriptions[canonicalKey]
+					if len(canonicalRows) > 0 {
+						if row.MediaType == "movie" {
+							continue
+						}
+						mappedSeasons := canonicalSeasonsForSourceSeason(mappingsByLinkID[link.ID], row.SeasonNumber)
+						if containsSubscribedSeason(canonicalRows, mappedSeasons) {
+							continue
+						}
+					}
+				}
+			}
+		}
+		visibleSubscriptions[key] = append(visibleSubscriptions[key], row)
+		visibleKeySet[key] = true
+	}
+	visibleKeys := make([]catalogIdentity, 0, len(keys))
+	for _, key := range keys {
+		if visibleKeySet[key] {
+			visibleKeys = append(visibleKeys, key)
+		}
+	}
+	if len(visibleKeys) == 0 {
+		return []CatalogEntry{}, nil
+	}
+
+	visibleWhere, visibleArgs := catalogIdentityWhere(visibleKeys)
+	var mediaItems []store.MediaItem
+	if err := s.Store.DB.WithContext(ctx).Where(visibleWhere, visibleArgs...).Find(&mediaItems).Error; err != nil {
+		return nil, err
+	}
+	mediaByKey := map[catalogIdentity]store.MediaItem{}
+	for _, item := range mediaItems {
+		mediaByKey[newCatalogIdentity(item.MetadataSource, item.ExternalID, item.MediaType)] = item
+	}
+	var cacheRows []store.MetadataCache
+	if err := s.Store.DB.WithContext(ctx).
+		Where("season_number IS NULL").
+		Where(visibleWhere, visibleArgs...).
+		Order("fetched_at desc").
+		Find(&cacheRows).Error; err != nil {
+		return nil, err
+	}
+	detailsByKey := map[catalogIdentity]*MetadataDetail{}
+	for _, row := range cacheRows {
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, row.MediaType)
+		if _, ok := detailsByKey[key]; ok {
+			continue
+		}
+		var detail MetadataDetail
+		if err := json.Unmarshal([]byte(row.Payload), &detail); err == nil {
+			detailsByKey[key] = &detail
+		}
+	}
+	var episodes []store.Episode
+	if err := s.Store.DB.WithContext(ctx).Find(&episodes).Error; err != nil {
+		return nil, err
+	}
+	var coverage []store.CoverageRecord
+	if err := s.Store.DB.WithContext(ctx).Find(&coverage).Error; err != nil {
+		return nil, err
+	}
+	var accounts []store.CloudAccount
+	if err := s.Store.DB.WithContext(ctx).Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	accountNames := map[int64]string{}
+	for _, account := range accounts {
+		accountNames[account.ID] = account.DisplayName
+	}
+	episodesByKey := map[catalogIdentity][]store.Episode{}
+	for _, row := range episodes {
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, "tv")
+		episodesByKey[key] = append(episodesByKey[key], row)
+	}
+	coverageByKey := map[catalogIdentity][]store.CoverageRecord{}
+	for _, row := range coverage {
+		key := newCatalogIdentity(row.MetadataSource, row.ExternalID, row.MediaType)
+		coverageByKey[key] = append(coverageByKey[key], row)
+	}
+
+	today := todayInZone(s.Config.TimeZone)
+	output := make([]CatalogEntry, 0, len(visibleKeys))
+	for _, key := range visibleKeys {
+		subs := visibleSubscriptions[key]
+		item, ok := mediaByKey[key]
+		if !ok {
+			item = fallbackCatalogMediaItem(key, detailsByKey[key], subs)
+		}
+		output = append(output, buildCatalogEntry(&item, subs, episodesByKey[key], coverageByKey[key], accountNames, today))
+	}
+	return output, nil
+}
+
+type catalogIdentity struct {
+	metadataSource string
+	externalID     string
+	mediaType      string
+}
+
+func newCatalogIdentity(metadataSource, externalID, mediaType string) catalogIdentity {
+	return catalogIdentity{metadataSource: metadataSource, externalID: externalID, mediaType: mediaType}
+}
+
+func catalogIdentityWhere(keys []catalogIdentity) (string, []any) {
+	parts := make([]string, 0, len(keys))
+	args := make([]any, 0, len(keys)*3)
+	for _, key := range keys {
+		parts = append(parts, "(metadata_source = ? AND media_type = ? AND external_id = ?)")
+		args = append(args, key.metadataSource, key.mediaType, key.externalID)
+	}
+	if len(parts) == 0 {
+		return "1 = 0", nil
+	}
+	return strings.Join(parts, " OR "), args
+}
+
+func (s *Service) loadCatalogLinks(ctx context.Context, keys []catalogIdentity) (map[catalogIdentity]store.MediaExternalLink, map[int64][]SeasonMapping, error) {
+	linksByKey := map[catalogIdentity]store.MediaExternalLink{}
+	mappingsByLinkID := map[int64][]SeasonMapping{}
+	sourceKeys := make([]catalogIdentity, 0, len(keys))
+	for _, key := range keys {
+		if key.metadataSource != "tmdb" {
+			sourceKeys = append(sourceKeys, key)
+		}
+	}
+	if len(sourceKeys) == 0 {
+		return linksByKey, mappingsByLinkID, nil
+	}
+	where, args := catalogIdentityWhere(sourceKeys)
+	var links []store.MediaExternalLink
+	if err := s.Store.DB.WithContext(ctx).
+		Where("link_status = ?", "linked").
+		Where(where, args...).
+		Find(&links).Error; err != nil {
+		return nil, nil, err
+	}
+	linkIDs := make([]int64, 0, len(links))
+	for _, link := range links {
+		key := newCatalogIdentity(link.MetadataSource, link.ExternalID, link.MediaType)
+		linksByKey[key] = link
+		linkIDs = append(linkIDs, link.ID)
+	}
+	if len(linkIDs) == 0 {
+		return linksByKey, mappingsByLinkID, nil
+	}
+	var seasonRows []store.MediaSeasonLink
+	if err := s.Store.DB.WithContext(ctx).
+		Where("media_external_link_id IN ?", linkIDs).
+		Order("source_season_number, canonical_season_number").
+		Find(&seasonRows).Error; err != nil {
+		return nil, nil, err
+	}
+	grouped := map[int64]map[int][]int{}
+	for _, row := range seasonRows {
+		if grouped[row.MediaExternalLinkID] == nil {
+			grouped[row.MediaExternalLinkID] = map[int][]int{}
+		}
+		grouped[row.MediaExternalLinkID][row.SourceSeasonNumber] = append(
+			grouped[row.MediaExternalLinkID][row.SourceSeasonNumber],
+			row.CanonicalSeasonNumber,
+		)
+	}
+	for linkID, bySource := range grouped {
+		sourceSeasons := make([]int, 0, len(bySource))
+		for sourceSeason := range bySource {
+			sourceSeasons = append(sourceSeasons, sourceSeason)
+		}
+		sort.Ints(sourceSeasons)
+		mappings := make([]SeasonMapping, 0, len(sourceSeasons))
+		for _, sourceSeason := range sourceSeasons {
+			canonicalSeasons := bySource[sourceSeason]
+			sort.Ints(canonicalSeasons)
+			mappings = append(mappings, SeasonMapping{
+				SourceSeasonNumber:     sourceSeason,
+				CanonicalSeasonNumbers: canonicalSeasons,
+			})
+		}
+		mappingsByLinkID[linkID] = mappings
+	}
+	return linksByKey, mappingsByLinkID, nil
+}
+
+func canonicalSeasonsForSourceSeason(mappings []SeasonMapping, sourceSeason int) []int {
+	for _, mapping := range mappings {
+		if mapping.SourceSeasonNumber == sourceSeason {
+			return mapping.CanonicalSeasonNumbers
+		}
+	}
+	return nil
+}
+
+func containsSubscribedSeason(rows []store.Subscription, seasons []int) bool {
+	if len(seasons) == 0 {
+		return false
+	}
+	wanted := map[int]bool{}
+	for _, season := range seasons {
+		wanted[season] = true
+	}
+	for _, row := range rows {
+		if wanted[row.SeasonNumber] {
+			return true
+		}
+	}
+	return false
+}
+
+func fallbackCatalogMediaItem(key catalogIdentity, detail *MetadataDetail, subs []store.Subscription) store.MediaItem {
+	title := "未知作品"
+	var year *int
+	var posterPath *string
+	var backdropPath *string
+	overview := ""
+	metadataStatus := ""
+	var releaseDate *string
+	if detail != nil {
+		if detail.Title != "" {
+			title = detail.Title
+		}
+		year = detail.Year
+		posterPath = detail.PosterPath
+		backdropPath = detail.BackdropPath
+		overview = detail.Overview
+		metadataStatus = detail.Status
+		releaseDate = detail.ReleaseDate
+	}
+	if title == "未知作品" && len(subs) > 0 {
+		title = subs[0].Title
+		year = subs[0].Year
+	}
+	directory := "待入库"
+	return store.MediaItem{
+		MetadataSource: key.metadataSource, ExternalID: key.externalID, MediaType: key.mediaType,
+		Title: title, Year: year, PosterPath: posterPath, BackdropPath: backdropPath,
+		Overview: overview, Status: "subscribed", MetadataStatus: metadataStatus,
+		ReleaseDate: releaseDate, CustomDirectoryPath: &directory,
+	}
+}
+
+func minInt(left, right int) int {
+	if left < right {
+		return left
+	}
+	return right
 }
 
 type CatalogQuery struct {
@@ -725,13 +1022,19 @@ func buildCatalogEntry(item *store.MediaItem, subs []store.Subscription, episode
 	if item.CustomDirectoryPath != nil && *item.CustomDirectoryPath != "" {
 		directory = *item.CustomDirectoryPath
 	}
+	inLibrary := len(coverage) > 0 || item.Status == "in_library" || item.Status == "available"
+	var mediaItemID *int64
+	if inLibrary {
+		id := item.ID
+		mediaItemID = &id
+	}
 	return CatalogEntry{
-		MediaItemID: &item.ID, MetadataSource: item.MetadataSource, ExternalID: item.ExternalID,
+		MediaItemID: mediaItemID, MetadataSource: item.MetadataSource, ExternalID: item.ExternalID,
 		MediaType: item.MediaType, Title: item.Title, Year: item.Year, PosterPath: item.PosterPath,
 		BackdropPath: item.BackdropPath, Overview: item.Overview, DirectoryPath: directory,
 		DirectoryName: directoryName(directory), Status: item.Status, MetadataStatus: item.MetadataStatus,
 		ReleaseDate: item.ReleaseDate, Seasons: seasons, AccountDistribution: distributionList,
-		SubscriptionStatus: status, InLibrary: true,
+		SubscriptionStatus: status, InLibrary: inLibrary,
 	}
 }
 
@@ -817,29 +1120,89 @@ func (s *Service) SubscriptionOptions(ctx context.Context, identity Identity) (m
 	if err != nil {
 		return nil, err
 	}
-	detail, err := s.MetadataDetail(ctx, identity.MetadataSource, identity.MediaType, identity.ExternalID)
+	status, err := s.MediaStatus(ctx, identity)
 	if err != nil {
 		return nil, err
 	}
-	var subs []store.Subscription
-	_ = s.Store.DB.WithContext(ctx).Where("metadata_source = ? AND external_id = ? AND media_type = ? AND status IN ?", identity.MetadataSource, identity.ExternalID, identity.MediaType, []string{"active", "completed"}).Find(&subs).Error
-	subscribed := map[int]bool{}
-	for _, sub := range subs {
-		subscribed[sub.SeasonNumber] = true
+	existingSeasonSet := map[int]bool{}
+	for _, season := range status.SubscribedSeasons {
+		existingSeasonSet[season] = true
 	}
-	result := map[string]any{
-		"title": detail.Title, "year": detail.Year, "posterUrl": s.ImageURL(ctx, identity.MetadataSource, detail.PosterPath, "medium"),
-		"seasons": []map[string]any{}, "warning": nil, "subscribed": len(subs) > 0,
+	existingSeasons := make([]int, 0, len(existingSeasonSet))
+	for season := range existingSeasonSet {
+		existingSeasons = append(existingSeasons, season)
 	}
+	sort.Ints(existingSeasons)
+
+	if identity.MediaType == "movie" {
+		detail, err := s.MetadataDetail(ctx, identity.MetadataSource, identity.MediaType, identity.ExternalID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"title": detail.Title, "year": detail.Year,
+			"posterUrl": s.ImageURL(ctx, identity.MetadataSource, detail.PosterPath, "small"),
+			"seasons":   []map[string]any{}, "warning": nil, "subscribed": status.Subscribed,
+		}, nil
+	}
+
+	detail, err := s.MetadataDetail(ctx, identity.MetadataSource, identity.MediaType, identity.ExternalID)
+	if err != nil {
+		if len(existingSeasons) == 0 {
+			return nil, err
+		}
+		title := identity.ExternalID
+		var year *int
+		if len(status.Subscriptions) > 0 {
+			title = status.Subscriptions[0].Title
+			year = status.Subscriptions[0].Year
+		}
+		seasons := make([]map[string]any, 0, len(existingSeasons))
+		for _, seasonNumber := range existingSeasons {
+			seasons = append(seasons, map[string]any{
+				"seasonNumber": seasonNumber, "title": fmt.Sprintf("第 %d 季", seasonNumber),
+				"episodeCount": 0, "airDate": nil, "subscribed": true,
+			})
+		}
+		warning := "季信息暂时无法解析，仅显示已订阅季。"
+		if appErr := AsAppError(err); appErr != nil {
+			warning = appErr.Message
+		}
+		return map[string]any{
+			"title": title, "year": year, "posterUrl": nil,
+			"seasons": seasons, "warning": warning, "subscribed": status.Subscribed,
+		}, nil
+	}
+
 	seasons := make([]map[string]any, 0, len(detail.Seasons))
+	resolvedSeasons := map[int]bool{}
 	for _, season := range detail.Seasons {
+		if season.SeasonNumber <= 0 || season.EpisodeCount <= 0 {
+			continue
+		}
+		resolvedSeasons[season.SeasonNumber] = true
 		seasons = append(seasons, map[string]any{
 			"seasonNumber": season.SeasonNumber, "title": season.Title, "episodeCount": season.EpisodeCount,
-			"airDate": season.AirDate, "subscribed": subscribed[season.SeasonNumber],
+			"airDate": season.AirDate, "subscribed": existingSeasonSet[season.SeasonNumber],
 		})
 	}
-	result["seasons"] = seasons
-	return result, nil
+	for _, seasonNumber := range existingSeasons {
+		if resolvedSeasons[seasonNumber] {
+			continue
+		}
+		seasons = append(seasons, map[string]any{
+			"seasonNumber": seasonNumber, "title": fmt.Sprintf("第 %d 季", seasonNumber),
+			"episodeCount": 0, "airDate": nil, "subscribed": true,
+		})
+	}
+	sort.Slice(seasons, func(i, j int) bool {
+		return seasons[i]["seasonNumber"].(int) < seasons[j]["seasonNumber"].(int)
+	})
+	return map[string]any{
+		"title": detail.Title, "year": detail.Year,
+		"posterUrl": s.ImageURL(ctx, identity.MetadataSource, detail.PosterPath, "small"),
+		"seasons":   seasons, "warning": nil, "subscribed": status.Subscribed,
+	}, nil
 }
 
 func (s *Service) ActiveSubscriptionMap(ctx context.Context) (map[string]map[string]any, error) {
