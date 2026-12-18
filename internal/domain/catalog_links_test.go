@@ -65,6 +65,26 @@ func TestCatalogExcludesLinkedSourceMediaItem(t *testing.T) {
 	}
 }
 
+func TestBuildCatalogEntryUsesEmptyArrays(t *testing.T) {
+	entry := buildCatalogEntry(
+		&store.MediaItem{MetadataSource: "tmdb", ExternalID: "4230", MediaType: "tv", Title: "Test"},
+		nil, nil, nil, map[int64]string{}, "2026-12-18",
+	)
+	payload, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatalf("marshal entry: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatalf("unmarshal entry: %v", err)
+	}
+	for _, field := range []string{"seasons", "accountDistribution"} {
+		if _, ok := decoded[field].([]any); !ok {
+			t.Fatalf("%s = %#v, want array", field, decoded[field])
+		}
+	}
+}
+
 func TestSubscribedCatalogHidesRedundantLinkedSource(t *testing.T) {
 	service, db := catalogTestService(t)
 	ctx := context.Background()

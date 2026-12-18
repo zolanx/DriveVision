@@ -112,50 +112,121 @@ func (s *Service) SearchMetadata(ctx context.Context, source, query string, page
 	if page < 1 {
 		page = 1
 	}
+	var items []MetadataSummary
+	var err error
 	switch source {
 	case "tmdb":
-		return s.tmdbSearch(ctx, query, page)
+		items, err = s.tmdbSearch(ctx, query, page)
 	case "douban":
-		return s.doubanSearch(ctx, query, page)
+		items, err = s.doubanSearch(ctx, query, page)
 	default:
 		return nil, NewError("PROVIDER_NOT_SUPPORTED", "未找到元数据源："+source+"。")
 	}
+	if err != nil {
+		return nil, err
+	}
+	return normalizeMetadataSummaries(items), nil
 }
 
 func (s *Service) DiscoverMetadata(ctx context.Context, source string) ([]DiscoverGroup, error) {
+	var groups []DiscoverGroup
+	var err error
 	switch source {
 	case "tmdb":
-		return s.tmdbDiscoverAll(ctx)
+		groups, err = s.tmdbDiscoverAll(ctx)
 	case "douban":
-		return s.doubanDiscoverAll(ctx)
+		groups, err = s.doubanDiscoverAll(ctx)
 	default:
 		return nil, NewError("PROVIDER_NOT_SUPPORTED", "未找到元数据源："+source+"。")
 	}
+	if err != nil {
+		return nil, err
+	}
+	if groups == nil {
+		return []DiscoverGroup{}, nil
+	}
+	for index := range groups {
+		groups[index].Items = normalizeMetadataSummaries(groups[index].Items)
+	}
+	return groups, nil
 }
 
 func (s *Service) MetadataDetail(ctx context.Context, source, mediaType, externalID string) (*MetadataDetail, error) {
 	key := source + ":" + mediaType + ":" + externalID
 	if cached, ok := s.cachedDetail(ctx, key); ok {
-		return cached, nil
+		return normalizeMetadataDetail(cached), nil
 	}
+	var detail *MetadataDetail
+	var err error
 	switch source {
 	case "tmdb":
-		detail, err := s.tmdbDetail(ctx, mediaType, externalID)
-		if err != nil {
-			return nil, err
-		}
-		s.cacheDetail(ctx, source, mediaType, externalID, nil, detail)
-		return detail, nil
+		detail, err = s.tmdbDetail(ctx, mediaType, externalID)
 	case "douban":
-		detail, err := s.doubanDetail(ctx, mediaType, externalID)
-		if err != nil {
-			return nil, err
-		}
-		s.cacheDetail(ctx, source, mediaType, externalID, nil, detail)
-		return detail, nil
+		detail, err = s.doubanDetail(ctx, mediaType, externalID)
 	default:
 		return nil, NewError("PROVIDER_NOT_SUPPORTED", "未找到元数据源："+source+"。")
 	}
+	if err != nil {
+		return nil, err
+	}
+	detail = normalizeMetadataDetail(detail)
+	s.cacheDetail(ctx, source, mediaType, externalID, nil, detail)
+	return detail, nil
+}
+
+func normalizeMetadataSummary(summary MetadataSummary) MetadataSummary {
+	if summary.GenreIDs == nil {
+		summary.GenreIDs = []int{}
+	}
+	return summary
+}
+
+func normalizeMetadataSummaries(items []MetadataSummary) []MetadataSummary {
+	if items == nil {
+		return []MetadataSummary{}
+	}
+	for index := range items {
+		items[index] = normalizeMetadataSummary(items[index])
+	}
+	return items
+}
+
+func normalizeMetadataDetail(detail *MetadataDetail) *MetadataDetail {
+	if detail == nil {
+		return nil
+	}
+	detail.MetadataSummary = normalizeMetadataSummary(detail.MetadataSummary)
+	if len(detail.GenreIDs) == 0 && len(detail.Genres) > 0 {
+		ids := make([]int, 0, len(detail.Genres))
+		for _, genre := range detail.Genres {
+			ids = append(ids, genre.ID)
+		}
+		detail.GenreIDs = ids
+	}
+	if detail.Genres == nil {
+		detail.Genres = []Genre{}
+	}
+	if detail.Seasons == nil {
+		detail.Seasons = []MetadataSeason{}
+	}
+	if detail.Countries == nil {
+		detail.Countries = []string{}
+	}
+	if detail.Certifications == nil {
+		detail.Certifications = []Certification{}
+	}
+	if detail.Credits != nil {
+		if detail.Credits.Directors == nil {
+			detail.Credits.Directors = []CreditPerson{}
+		}
+		if detail.Credits.Writers == nil {
+			detail.Credits.Writers = []CreditPerson{}
+		}
+		if detail.Credits.Cast == nil {
+			detail.Credits.Cast = []CreditPerson{}
+		}
+	}
+	return detail
 }
 
 func (s *Service) MetadataSeason(ctx context.Context, source, externalID string, seasonNumber int) ([]MetadataEpisode, error) {

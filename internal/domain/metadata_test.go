@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 )
@@ -37,5 +38,39 @@ func TestErrorStatusMapping(t *testing.T) {
 				t.Fatalf("got status %d, want %d", got, test.status)
 			}
 		})
+	}
+}
+
+func TestNormalizeMetadataDetailCollections(t *testing.T) {
+	detail := normalizeMetadataDetail(&MetadataDetail{
+		MetadataSummary: MetadataSummary{GenreIDs: nil},
+		Genres:          []Genre{{ID: 16, Name: "动画"}},
+		Credits:         &Credits{},
+	})
+	payload, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatalf("marshal detail: %v", err)
+	}
+	var decoded map[string]any
+	if err := json.Unmarshal(payload, &decoded); err != nil {
+		t.Fatalf("unmarshal detail: %v", err)
+	}
+	for _, field := range []string{"genreIds", "genres", "seasons", "countries", "certifications"} {
+		if _, ok := decoded[field].([]any); !ok {
+			t.Fatalf("%s = %#v, want array", field, decoded[field])
+		}
+	}
+	genreIDs := decoded["genreIds"].([]any)
+	if len(genreIDs) != 1 || genreIDs[0] != float64(16) {
+		t.Fatalf("genreIds = %#v, want [16]", genreIDs)
+	}
+	credits, ok := decoded["credits"].(map[string]any)
+	if !ok {
+		t.Fatalf("credits = %#v, want object", decoded["credits"])
+	}
+	for _, field := range []string{"directors", "writers", "cast"} {
+		if _, ok := credits[field].([]any); !ok {
+			t.Fatalf("credits.%s = %#v, want array", field, credits[field])
+		}
 	}
 }

@@ -48,14 +48,15 @@ export function LibraryDetail({ identity }: { identity: MediaIdentity }) {
       let nextEntry: CatalogEntry | null = null;
       let nextEpisodes: EpisodeState[] = [];
       let nextIdentity = identity;
+      const conflicts = resolution?.conflicts ?? [];
+      const seasonMappings = resolution?.seasonMappings ?? [];
 
       if (
         resolution &&
         resolution.linkStatus === "linked" &&
         resolution.canonicalIdentity &&
-        resolution.conflicts.length === 0 &&
-        (identity.mediaType === "movie" ||
-          resolution.seasonMappings.length > 0)
+        conflicts.length === 0 &&
+        (identity.mediaType === "movie" || seasonMappings.length > 0)
       ) {
         const canonicalIdentity = identityFromCanonical(
           resolution,
@@ -72,7 +73,7 @@ export function LibraryDetail({ identity }: { identity: MediaIdentity }) {
               identity.mediaType === "tv"
                 ? mapCanonicalEntryForSource(
                     canonicalEntry,
-                    resolution.seasonMappings
+                    seasonMappings
                   )
                 : canonicalEntry;
             nextIdentity = canonicalIdentity;
@@ -84,7 +85,7 @@ export function LibraryDetail({ identity }: { identity: MediaIdentity }) {
               ).catch(() => []);
               nextEpisodes = mapCanonicalEpisodesForSource(
                 canonicalEpisodes,
-                resolution.seasonMappings
+                seasonMappings
               );
             }
           }
@@ -171,29 +172,31 @@ export function LibraryDetail({ identity }: { identity: MediaIdentity }) {
     );
   }
 
-  const totalEpisodes = entry.seasons.reduce(
+  const seasons = entry.seasons ?? [];
+  const accountDistribution = entry.accountDistribution ?? [];
+  const totalEpisodes = seasons.reduce(
     (sum, season) => sum + season.totalEpisodes,
     0
   );
-  const airedEpisodes = entry.seasons.reduce(
+  const airedEpisodes = seasons.reduce(
     (sum, season) => sum + season.airedEpisodes,
     0
   );
-  const coveredEpisodes = entry.seasons.reduce(
+  const coveredEpisodes = seasons.reduce(
     (sum, season) => sum + season.coveredEpisodes,
     0
   );
-  const ignoredEpisodes = entry.seasons.reduce(
+  const ignoredEpisodes = seasons.reduce(
     (sum, season) => sum + season.ignoredEpisodes,
     0
   );
-  const ignoredAiredEpisodes = entry.seasons.reduce(
+  const ignoredAiredEpisodes = seasons.reduce(
     (sum, season) => sum + season.ignoredAiredEpisodes,
     0
   );
   const visibleTotalEpisodes = Math.max(0, totalEpisodes - ignoredEpisodes);
   const visibleAiredEpisodes = Math.max(0, airedEpisodes - ignoredAiredEpisodes);
-  const coveredAiredEpisodes = entry.seasons.reduce(
+  const coveredAiredEpisodes = seasons.reduce(
     (sum, season) => sum + season.coveredAiredEpisodes,
     0
   );
@@ -336,7 +339,7 @@ export function LibraryDetail({ identity }: { identity: MediaIdentity }) {
             <EpisodeGrid
               episodes={episodeStates}
               includeIgnored={false}
-              seasonSummaries={entry.seasons}
+              seasonSummaries={seasons}
               emptyText={episodeEmptyText}
             />
           )}
@@ -345,11 +348,11 @@ export function LibraryDetail({ identity }: { identity: MediaIdentity }) {
         <aside className="grid gap-4">
           <Card className="p-5">
             <h2 className="m-0 mb-3 text-section font-semibold">账号分布</h2>
-            {entry.accountDistribution.length === 0 ? (
+            {accountDistribution.length === 0 ? (
               <p className="m-0 text-body text-ink-muted">暂无入库文件。</p>
             ) : (
               <div className="divide-y divide-line">
-                {entry.accountDistribution.map((account) => (
+                {accountDistribution.map((account) => (
                   <div
                     className="flex items-center gap-2.5 py-2 first:pt-0 last:pb-0"
                     key={account.accountId}
@@ -371,7 +374,7 @@ export function LibraryDetail({ identity }: { identity: MediaIdentity }) {
           <Card className="p-5">
             <h2 className="m-0 mb-3 text-section font-semibold">订阅</h2>
             <div className="divide-y divide-line">
-              {entry.seasons
+              {seasons
                 .filter((season) => season.subscriptionStatus)
                 .map((season) => (
                   <div
@@ -436,7 +439,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 function MovieState({ entry }: { entry: CatalogEntry }) {
-  const season = entry.seasons[0];
+  const season = entry.seasons?.[0];
   const covered = (season?.coveredEpisodes ?? 0) > 0;
   const released = isAiredDate(entry.releaseDate);
   return (

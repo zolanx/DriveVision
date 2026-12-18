@@ -1013,7 +1013,7 @@ func buildCatalogEntry(item *store.MediaItem, subs []store.Subscription, episode
 		}
 		value.Episodes++
 	}
-	var distributionList []AccountDistribution
+	distributionList := make([]AccountDistribution, 0, len(distribution))
 	for _, value := range distribution {
 		distributionList = append(distributionList, *value)
 	}

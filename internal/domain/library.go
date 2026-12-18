@@ -113,7 +113,7 @@ func (s *Service) mediaItemView(ctx context.Context, item store.MediaItem, withF
 	view := &LibraryItemView{
 		MediaItemID: item.ID, MetadataSource: item.MetadataSource, ExternalID: item.ExternalID,
 		MediaType: item.MediaType, Title: item.Title, Year: item.Year, PosterPath: item.PosterPath,
-		Status: item.Status,
+		Status: item.Status, Files: []LibraryFile{},
 	}
 	if item.CustomDirectoryPath != nil {
 		view.DirectoryPath = *item.CustomDirectoryPath

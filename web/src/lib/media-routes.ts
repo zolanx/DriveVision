@@ -74,9 +74,12 @@ export function libraryDetailHref(identity: MediaIdentity) {
   })}`;
 }
 
-export function mediaTypeLabel(mediaType: MediaType, genreIds: number[] = []) {
+export function mediaTypeLabel(
+  mediaType: MediaType,
+  genreIds?: readonly number[] | null
+) {
   if (mediaType === "movie") return "电影";
-  return genreIds.includes(16) ? "动漫" : "电视剧";
+  return genreIds?.includes(16) ? "动漫" : "电视剧";
 }
 
 export function stripSeasonQualifier(query: string) {
