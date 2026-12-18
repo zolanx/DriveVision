@@ -16,7 +16,7 @@ import (
 	"github.com/zolanx/drivevision/internal/store"
 )
 
-var Version = "1.0.0"
+var Version = "1.1.0"
 
 type Server struct {
 	cfg      *config.Config
