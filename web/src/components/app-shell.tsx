@@ -13,12 +13,10 @@ import {
   ListChecks,
   LogOut,
   Menu,
-  Moon,
   Palette,
   ScrollText,
   Search,
   Settings,
-  Sun,
   UserRound,
   X
 } from "lucide-react";
@@ -33,7 +31,6 @@ import {
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { ThemePanel } from "@/components/theme-panel";
-import { useTheme } from "@/components/theme-provider";
 import { cn } from "@/lib/utils";
 
 const primaryGroups = [
@@ -80,7 +77,6 @@ export function AppShell({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { theme, setTheme } = useTheme();
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [keyword, setKeyword] = useState("");
@@ -233,15 +229,6 @@ export function AppShell({
             </form>
           </div>
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="切换明暗主题"
-              title={theme === "dark" ? "切换到明亮主题" : "切换到黑暗主题"}
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            >
-              {theme === "dark" ? <Sun /> : <Moon />}
-            </Button>
             <Button
               variant="ghost"
               size="icon-sm"
