@@ -1,62 +1,225 @@
-import { useEffect, useState } from "react";
-import { listLogs } from "../api";
-import { ErrorBox, Loading, formatDate } from "../ui";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-
-type LogRow = Awaited<ReturnType<typeof listLogs>>[number];
+import { FormEvent, useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { RefreshCw, ScrollText } from "lucide-react";
+import {
+  LOG_LEVELS,
+  getLogs,
+  subscribeLogs,
+  type LogEntry,
+  type LogLevel,
+  type LogScopeCount
+} from "../api";
+import { ErrorBox, Loading } from "../ui";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from "@/components/ui/select";
+import { LogList } from "@/components/log-list";
+import { formatLogBytes, logLevelLabel, logScopeLabel } from "@/lib/task-format";
+import {
+  EMPTY_LOG_COUNTS,
+  incrementLogCounts,
+  incrementLogScopes,
+  mergeLogEntries
+} from "@/lib/log-stream";
 
 export default function LogsPage() {
-  const [rows, setRows] = useState<LogRow[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedLevel = parseLevel(searchParams.get("level"));
+  const selectedScope = searchParams.get("scope")?.trim() || null;
+  const keyword = searchParams.get("q")?.trim() || null;
 
-  const load = () => {
+  const [level, setLevel] = useState<LogLevel | "">(selectedLevel ?? "");
+  const [scope, setScope] = useState(selectedScope ?? "");
+  const [searchText, setSearchText] = useState(keyword ?? "");
+  const [entries, setEntries] = useState<LogEntry[]>([]);
+  const [counts, setCounts] = useState(EMPTY_LOG_COUNTS);
+  const [scopes, setScopes] = useState<LogScopeCount[]>([]);
+  const [scannedBytes, setScannedBytes] = useState(0);
+  const [truncated, setTruncated] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<"connected" | "reconnecting">("connected");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
+
+  useEffect(() => {
+    setLevel(selectedLevel ?? "");
+    setScope(selectedScope ?? "");
+    setSearchText(keyword ?? "");
+  }, [selectedLevel, selectedScope, keyword]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let stopStream: (() => void) | null = null;
+    const query = {
+      level: selectedLevel ?? undefined,
+      scope: selectedScope ?? undefined,
+      q: keyword ?? undefined,
+      limit: 2000
+    };
     setLoading(true);
-    listLogs()
-      .then(setRows)
-      .catch((caught) => setError(caught instanceof Error ? caught.message : "加载失败"))
-      .finally(() => setLoading(false));
+    setError("");
+    getLogs(query)
+      .then((snapshot) => {
+        if (cancelled) return;
+        setEntries([...snapshot.entries].reverse());
+        setCounts(snapshot.counts);
+        setScopes(snapshot.scopes);
+        setScannedBytes(snapshot.scannedBytes);
+        setTruncated(snapshot.truncated);
+        stopStream = subscribeLogs(query, snapshot.cursor, {
+          onStatus: (status) => {
+            if (!cancelled) setStreamStatus(status);
+          },
+          onEntries: (incoming) => {
+            if (cancelled) return;
+            setEntries((previous) => mergeLogEntries(previous, incoming));
+            if (selectedLevel || selectedScope || keyword) return;
+            setCounts((previous) => incrementLogCounts(previous, incoming));
+            setScopes((previous) => incrementLogScopes(previous, incoming));
+          }
+        });
+      })
+      .catch((caught) => {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : "日志加载失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      stopStream?.();
+    };
+  }, [selectedLevel, selectedScope, keyword, reloadToken]);
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const params = new URLSearchParams();
+    if (level) params.set("level", level);
+    if (scope) params.set("scope", scope);
+    const trimmed = searchText.trim();
+    if (trimmed) params.set("q", trimmed);
+    setSearchParams(params);
   };
 
-  useEffect(load, []);
+  const total = LOG_LEVELS.reduce((sum, item) => sum + counts[item], 0);
+  const filtered = Boolean(selectedLevel || selectedScope || keyword);
 
   return (
     <section>
       <ErrorBox message={error} />
-      {loading ? (
-        <Loading />
-      ) : rows.length === 0 ? (
-        <div className="flex min-h-40 items-center rounded-panel border border-dashed border-line-strong bg-surface/60 p-6 text-[13px] text-ink-muted">
-          暂无日志
+      <Card className="p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="m-0 text-[15px] font-semibold">系统日志</h2>
+            <p className="mb-0 mt-1 text-xs text-ink-muted">
+              共 {total} 条 · 当前显示 {entries.length} 条 · 扫描{" "}
+              {formatLogBytes(scannedBytes)}
+              {truncated ? " · 仅显示最近 2 MB" : ""}
+              <span className="ml-2 inline-flex items-center gap-1">
+                <span
+                  className={
+                    streamStatus === "connected"
+                      ? "size-1.5 rounded-full bg-success"
+                      : "size-1.5 animate-pulse rounded-full bg-warning"
+                  }
+                />
+                {streamStatus === "connected" ? "实时" : "重连中"}
+              </span>
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setReloadToken((value) => value + 1)}
+          >
+            <RefreshCw className="size-4" />
+            刷新
+          </Button>
         </div>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>时间</TableHead>
-              <TableHead>来源</TableHead>
-              <TableHead>对象</TableHead>
-              <TableHead>动作</TableHead>
-              <TableHead>详情</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((row) => (
-              <TableRow key={`${row.source}-${row.id}`}>
-                <TableCell className="whitespace-nowrap font-mono text-[12px] tabular-nums">
-                  {formatDate(row.createdAt)}
-                </TableCell>
-                <TableCell>{row.source}</TableCell>
-                <TableCell>
-                  {row.entityType} {row.entityId}
-                </TableCell>
-                <TableCell>{row.action}</TableCell>
-                <TableCell className="max-w-[380px] break-all">{row.detail || "-"}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+
+        <form
+          className="mb-4 flex flex-wrap items-end gap-2 rounded-panel border border-line bg-surface-inset p-3"
+          onSubmit={submit}
+        >
+          <label className="flex min-w-[140px] flex-col gap-1 text-[11px] text-ink-muted">
+            级别
+            <Select
+              value={level || "all"}
+              onValueChange={(value) => setLevel(value === "all" ? "" : (value as LogLevel))}
+            >
+              <SelectTrigger aria-label="日志级别" className="h-8 min-w-[130px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部级别</SelectItem>
+                {LOG_LEVELS.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {logLevelLabel(item)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          <label className="flex min-w-[160px] flex-col gap-1 text-[11px] text-ink-muted">
+            来源
+            <Select value={scope || "all"} onValueChange={(value) => setScope(value === "all" ? "" : value)}>
+              <SelectTrigger aria-label="日志来源" className="h-8 min-w-[160px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部来源</SelectItem>
+                {scopes.map((item) => (
+                  <SelectItem key={item.scope} value={item.scope}>
+                    {logScopeLabel(item.scope)}（{item.count}）
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </label>
+          <label className="flex min-w-[200px] flex-1 flex-col gap-1 text-[11px] text-ink-muted">
+            内容
+            <Input
+              type="search"
+              className="h-8"
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              placeholder="搜索日志内容"
+            />
+          </label>
+          <Button type="submit" size="sm">
+            筛选
+          </Button>
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/logs">重置</Link>
+          </Button>
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/tasks">查看任务</Link>
+          </Button>
+        </form>
+
+        {loading ? (
+          <Loading />
+        ) : entries.length === 0 ? (
+          <div className="flex min-h-32 items-center gap-2 rounded-control border border-dashed border-line-strong bg-surface/60 px-4 text-[13px] text-ink-muted">
+            <ScrollText className="size-4" />
+            {filtered ? "当前筛选条件下没有日志。" : "还没有日志。任务运行后会自动写入。"}
+          </div>
+        ) : (
+          <LogList entries={entries} />
+        )}
+      </Card>
     </section>
   );
+}
+
+function parseLevel(value: string | null): LogLevel | null {
+  return LOG_LEVELS.includes(value as LogLevel) ? (value as LogLevel) : null;
 }

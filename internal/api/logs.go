@@ -1,50 +1,105 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
-	"github.com/zolanx/drivevision/internal/store"
+	"github.com/zolanx/drivevision/internal/applog"
 )
 
-type logEntry struct {
-	ID         int64     `json:"id"`
-	Source     string    `json:"source"`
-	EntityType string    `json:"entityType"`
-	EntityID   string    `json:"entityId"`
-	Action     string    `json:"action"`
-	Actor      string    `json:"actor"`
-	Detail     string    `json:"detail"`
-	CreatedAt  time.Time `json:"createdAt"`
+func (s *Server) logQuery(r *http.Request) (applog.Query, error) {
+	values := r.URL.Query()
+	query := applog.Query{
+		TaskType: strings.TrimSpace(values.Get("taskType")),
+		TaskID:   int64(queryInt(r, "taskId", 0)),
+		Scope:    strings.TrimSpace(values.Get("scope")),
+		Keyword:  strings.TrimSpace(values.Get("q")),
+		Limit:    queryInt(r, "limit", applog.MaxEntries),
+	}
+	if levelText := strings.TrimSpace(values.Get("level")); levelText != "" {
+		level, ok := applog.ParseLevel(levelText)
+		if !ok {
+			return query, fmt.Errorf("invalid log level")
+		}
+		query.Level = level
+	}
+	if query.TaskType != "" || query.TaskID > 0 {
+		if !applog.ValidTaskKind(query.TaskType) || query.TaskID <= 0 {
+			return query, fmt.Errorf("invalid task reference")
+		}
+	}
+	return query, nil
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticate(w, r) {
 		return
 	}
-	limit := queryInt(r, "limit", 100)
-	if limit <= 0 || limit > 500 {
-		limit = 100
+	query, err := s.logQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "日志查询参数不合法。")
+		return
 	}
-	var audits []store.AuditLog
-	if err := s.store.DB.WithContext(r.Context()).Order("created_at desc").Limit(limit).Find(&audits).Error; err != nil {
+	if s.logs == nil {
+		writeJSON(w, http.StatusOK, applog.Snapshot{Entries: []applog.Entry{}, Scopes: []applog.ScopeCount{}, Cursor: "0"})
+		return
+	}
+	snapshot, err := s.logs.Snapshot(query)
+	if err != nil {
 		writeAppError(w, err)
 		return
 	}
-	var pluginAudits []store.PluginAudit
-	_ = s.store.DB.WithContext(r.Context()).Order("created_at desc").Limit(limit).Find(&pluginAudits).Error
-	entries := make([]logEntry, 0, len(audits)+len(pluginAudits))
-	for _, row := range audits {
-		entries = append(entries, logEntry{
-			ID: row.ID, Source: "system", EntityType: row.EntityType, EntityID: row.EntityID,
-			Action: row.Action, Actor: row.Actor, Detail: row.Detail, CreatedAt: row.CreatedAt,
-		})
+	writeJSON(w, http.StatusOK, snapshot)
+}
+
+func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticate(w, r) {
+		return
 	}
-	for _, row := range pluginAudits {
-		entries = append(entries, logEntry{
-			ID: row.ID, Source: "plugin", EntityType: "plugin", EntityID: row.PluginID,
-			Action: row.Action, Actor: row.Actor, Detail: row.Detail, CreatedAt: row.CreatedAt,
-		})
+	query, err := s.logQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "日志查询参数不合法。")
+		return
 	}
-	writeJSON(w, http.StatusOK, entries)
+	if s.logs == nil {
+		writeError(w, http.StatusServiceUnavailable, "INTERNAL_ERROR", "日志系统不可用。")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "当前服务不支持流式日志。")
+		return
+	}
+	controller := http.NewResponseController(w)
+	_ = controller.SetWriteDeadline(time.Time{})
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(": connected\n\n"))
+	flusher.Flush()
+
+	writeBatch := func(entries []applog.Entry, cursor string) error {
+		payload, err := json.Marshal(map[string]any{"entries": entries, "cursor": cursor})
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
+	heartbeat := func() error {
+		if _, err := w.Write([]byte(": heartbeat\n\n")); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
+	_ = s.logs.Follow(r.Context(), query, r.URL.Query().Get("cursor"), writeBatch, heartbeat)
 }

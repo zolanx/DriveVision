@@ -280,8 +280,12 @@ function showTaskToast(
     toast.error(task.summary || "作品整理失败。");
     return;
   }
+  const stepMap =
+    task.stats?.steps && typeof task.stats.steps === "object"
+      ? (task.stats.steps as Record<string, unknown>)
+      : (task.stats as Record<string, unknown>);
   const parts = steps
-    .map((step) => describeStep(task.stats?.[step], step))
+    .map((step) => describeStep(stepMap?.[step], step))
     .filter(Boolean);
   const message = parts.length > 0 ? `${parts.join("；")}。` : task.summary || "整理完成。";
   if (task.status === "succeeded") {
@@ -302,13 +306,13 @@ function describeStep(value: unknown, step: StepKind): string {
     return typeof raw === "number" ? raw : 0;
   };
   if (step === "scan") {
-    return `扫描 ${number("accountsScanned")} 个账号，发现 ${number("presentFiles")} 个视频，更新 ${number("coverageUpdated")} 条覆盖`;
+    return `扫描 ${number("accountsScanned")} 个账号，发现 ${number("filesFound")} 个视频，更新 ${number("coverageUpdated")} 条覆盖`;
   }
   if (step === "cleanup") {
-    return `清理删除 ${number("removedFiles")} 条失效记录`;
+    return `清理删除 ${number("removedFiles")} 条失效记录，移除 ${number("coverageRemoved")} 条失效覆盖`;
   }
   if (step === "dedupe") {
-    return `删除 ${number("removedDuplicates")} 个重复文件`;
+    return `删除 ${number("deletedVideos") || number("removedDuplicates")} 个重复文件`;
   }
-  return `改名 ${number("renamedFiles")} 个文件`;
+  return `改名 ${number("renamedVideos")} 个文件`;
 }

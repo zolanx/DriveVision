@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zolanx/drivevision/internal/applog"
 	"github.com/zolanx/drivevision/internal/store"
 	"gorm.io/gorm"
 )
@@ -118,7 +119,12 @@ func (s *Service) TriggerInspection(ctx context.Context, trigger string, target 
 		_ = s.Store.DB.WithContext(ctx).Model(&run).Updates(map[string]any{
 			"status": "succeeded", "finished_at": finished, "updated_at": finished,
 		}).Error
+		s.TaskLog(applog.LevelInfo, "inspection", run.ID, "巡检开始执行。", "runId="+strconv.FormatInt(run.ID, 10), "trigger="+trigger, "scope="+scope, "taskCount=0")
+		s.TaskLog(applog.LevelInfo, "inspection", run.ID, "巡检完成，没有可执行的订阅任务。", "runId="+strconv.FormatInt(run.ID, 10))
 		_ = s.Store.ReleaseLock(ctx, "inspection", owner)
+	} else {
+		s.TaskLog(applog.LevelInfo, "inspection", run.ID, "巡检开始执行。",
+			"runId="+strconv.FormatInt(run.ID, 10), "trigger="+trigger, "scope="+scope, "taskCount="+strconv.Itoa(len(subscriptions)))
 	}
 	view, err := s.InspectionRun(ctx, run.ID)
 	if err != nil {
@@ -312,11 +318,17 @@ func (s *Service) finishInspectionRun(ctx context.Context, runID int64) {
 		Where("run_id = ? AND status = 'failed'", runID).Count(&failed).Error
 	status := "succeeded"
 	if failed > 0 {
-		status = "partial"
+		status = "partial_failed"
 	}
 	now := time.Now().UTC()
 	_ = s.Store.DB.WithContext(finalCtx).Model(&store.InspectionRun{}).Where("id = ?", runID).
 		Updates(map[string]any{"status": status, "finished_at": now, "updated_at": now}).Error
+	var total, succeeded int64
+	_ = s.Store.DB.WithContext(finalCtx).Model(&store.InspectionTask{}).Where("run_id = ?", runID).Count(&total).Error
+	_ = s.Store.DB.WithContext(finalCtx).Model(&store.InspectionTask{}).Where("run_id = ? AND status = 'succeeded'", runID).Count(&succeeded).Error
+	s.TaskLog(applog.LevelInfo, "inspection", runID, "巡检结束。",
+		"status="+status, "taskCount="+strconv.FormatInt(total, 10),
+		"succeeded="+strconv.FormatInt(succeeded, 10), "failed="+strconv.FormatInt(failed, 10))
 }
 
 type inspectionCandidate struct {
@@ -342,33 +354,42 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 	}).Error
 	var subscription store.Subscription
 	if err := s.Store.DB.WithContext(ctx).First(&subscription, task.SubscriptionID).Error; err != nil {
+		s.TaskLog(applog.LevelError, "inspection", task.RunID, "订阅不存在，无法执行巡检任务。", "subscriptionId="+strconv.FormatInt(task.SubscriptionID, 10))
 		s.failInspectionTask(ctx, task, "MEDIA_NOT_FOUND", "订阅不存在。", false)
 		return
 	}
+	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, fmt.Sprintf("开始巡检《%s》第 %d 季。", subscription.Title, subscription.SeasonNumber), "subscriptionId="+strconv.FormatInt(subscription.ID, 10), "season="+strconv.Itoa(subscription.SeasonNumber), "attempt="+strconv.Itoa(task.Attempts+1))
 	settings, err := s.GetSettings(ctx)
 	if err != nil {
+		s.TaskLog(applog.LevelError, "inspection", task.RunID, "读取设置失败。", "error="+quoteLogValue(err.Error()))
 		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", err.Error(), true)
 		return
 	}
 	missing, covered, _, err := s.inspectionCoverage(ctx, subscription)
 	if err != nil {
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "缺集判定失败。", "error="+quoteLogValue(err.Error()))
 		s.failInspectionTask(ctx, task, "METADATA_UPSTREAM_ERROR", "缺集判定失败。", true)
 		return
 	}
 	if covered {
+		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "订阅已满足覆盖，无需入库。")
 		s.succeedInspectionTask(ctx, task, subscription, nil)
 		return
 	}
+	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "缺集判定完成。", "missing="+formatIntList(missing))
 	if subscription.TargetCloudAccountID == nil {
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "订阅未设置目标网盘账号。")
 		s.failInspectionTask(ctx, task, "NO_COMPATIBLE_CLOUD_ACCOUNT", "订阅未设置目标网盘账号。", false)
 		return
 	}
 	account, compatible, err := s.AccountCompatible(ctx, *subscription.TargetCloudAccountID)
 	if err != nil || !compatible {
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "指定的网盘账号不可用。", "accountId="+strconv.FormatInt(*subscription.TargetCloudAccountID, 10))
 		s.failInspectionTask(ctx, task, "NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。", false)
 		return
 	}
 	if s.CloudTransfer == nil {
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "当前没有可用的转存实现。")
 		s.failInspectionTask(ctx, task, "CLOUD_CLIENT_NOT_SUPPORTED", "当前没有可用的转存实现。", false)
 		return
 	}
@@ -386,12 +407,16 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 		subscription.SeasonNumber, numberOfSeasons, subscription.Year, missing)
 	rawCandidates, searchErr := s.searchCandidateQueries(ctx, settings, queries, 2)
 	if searchErr != nil && len(rawCandidates) == 0 {
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选资源搜索失败。", "error="+quoteLogValue(searchErr.Error()))
 		s.failInspectionTask(ctx, task, "SEARCH_UPSTREAM_ERROR", searchErr.Error(), true)
 		return
 	}
 	rawCandidates = filterCandidatesForCloudClient(rawCandidates, account.CloudClientID)
 	pool := s.selectCandidatePool(ctx, rawCandidates, titles, settings.SourcePreferences, subscription.SeasonNumber, 12)
+	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "候选资源搜索完成。",
+		"queries="+strconv.Itoa(len(queries)), "candidates="+strconv.Itoa(len(rawCandidates)), "matched="+strconv.Itoa(len(pool)))
 	if len(pool) == 0 {
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "没有找到匹配的分享。")
 		s.failInspectionTask(ctx, task, "SEARCH_NO_RESULT", "没有找到匹配的分享。", false)
 		return
 	}
@@ -408,6 +433,8 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 	transferCandidate := func(candidate inspectionCandidate) inspectionTransferOutcome {
 		outcome, transferErr := s.transferInspectionCandidate(ctx, task, subscription, account, candidate, missing)
 		if transferErr != nil {
+			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选转存失败。",
+				"candidateId="+strconv.FormatInt(candidate.ID, 10), "message="+quoteLogValue(transferErr.Error()))
 			if isShareInvalidError(transferErr) {
 				s.markCandidateFailed(ctx, candidate, true)
 				return inspectionTransferOutcome{
@@ -430,6 +457,10 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 			StagedFiles: outcome.StagedFiles, TargetFiles: outcome.TargetFiles,
 			Verified: outcome.TargetFiles > 0,
 		}
+		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "候选转存完成。",
+			"candidateId="+strconv.FormatInt(candidate.ID, 10),
+			"recorded="+strconv.Itoa(outcome.Recorded), "recordedAired="+strconv.Itoa(outcome.RecordedAired),
+			"remaining="+formatIntList(outcome.Remaining), "message="+quoteLogValue(outcome.Message))
 		if outcome.RecordedAired == 0 {
 			_ = s.Store.DB.WithContext(ctx).Model(&store.Candidate{}).Where("id = ?", candidate.ID).
 				Update("status", "rejected").Error
@@ -505,6 +536,8 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 		if agentResult.Outcome == "error" || agentResult.Outcome == "stopped" {
 			s.Logger.Warn("模型候选流程未完成，回退固定候选顺序",
 				"taskId", task.ID, "outcome", agentResult.Outcome, "message", agentResult.Message)
+			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "模型候选流程未完成，回退固定候选顺序。",
+				"outcome="+agentResult.Outcome, "message="+quoteLogValue(agentResult.Message))
 		}
 	}
 
@@ -547,6 +580,7 @@ func (s *Service) succeedInspectionTask(ctx context.Context, task store.Inspecti
 	if len(fileIDs) > 0 {
 		_, _ = s.GenerateStrmForFiles(ctx, fileIDs)
 	}
+	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, fmt.Sprintf("巡检任务成功：《%s》第 %d 季。", subscription.Title, subscription.SeasonNumber), "subscriptionId="+strconv.FormatInt(subscription.ID, 10), "files="+strconv.Itoa(len(fileIDs)))
 	_, _ = s.Notify(ctx, "inspection.succeeded", "info",
 		"巡检完成", fmt.Sprintf("《%s》第 %d 季已补齐。", subscription.Title, subscription.SeasonNumber),
 		"/subscriptions", fmt.Sprintf("inspection:%d", task.ID), nil)
@@ -929,6 +963,8 @@ func (s *Service) failInspectionTask(ctx context.Context, task store.InspectionT
 				"status": "retry_wait", "error_code": code, "error_message": message,
 				"next_attempt_at": next, "updated_at": now,
 			}).Error
+			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "巡检任务等待重试。",
+				"errorCode="+code, "attempt="+strconv.Itoa(attempts), "nextAttemptAt="+next.Format(time.RFC3339), "message="+quoteLogValue(message))
 			return
 		}
 	}
@@ -938,9 +974,11 @@ func (s *Service) failInspectionTask(ctx context.Context, task store.InspectionT
 	}).Error
 	var subscription store.Subscription
 	_ = s.Store.DB.WithContext(ctx).First(&subscription, task.SubscriptionID).Error
+	s.TaskLog(applog.LevelError, "inspection", task.RunID, fmt.Sprintf("巡检任务失败：《%s》第 %d 季。", subscription.Title, subscription.SeasonNumber),
+		"errorCode="+code, "attempt="+strconv.Itoa(attempts), "message="+quoteLogValue(message))
 	_, _ = s.Notify(ctx, "inspection.failed", "warning",
 		"巡检未完成", fmt.Sprintf("《%s》第 %d 季：%s", subscription.Title, subscription.SeasonNumber, message),
-		"/inspections", fmt.Sprintf("inspection:%d", task.ID), nil)
+		fmt.Sprintf("/tasks/inspection/%d", task.RunID), fmt.Sprintf("inspection:%d", task.ID), nil)
 }
 
 func (s *Service) mediaTargetPath(subscription store.Subscription, accountID int64) string {

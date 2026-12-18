@@ -41,7 +41,7 @@ func TestResumeInspectionsRecoversRunningRunOnce(t *testing.T) {
 	}
 
 	service.ResumeInspections(ctx)
-	waitForInspectionRunStatus(t, db, run.ID, "partial")
+	waitForInspectionRunStatus(t, db, run.ID, "partial_failed")
 
 	var recovered store.InspectionTask
 	if err := db.DB.First(&recovered, task.ID).Error; err != nil {

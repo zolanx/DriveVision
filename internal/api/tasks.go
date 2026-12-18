@@ -6,7 +6,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticate(w, r) {
 		return
 	}
-	items, err := s.service.ListTasks(
+	result, err := s.service.ListTasks(
 		r.Context(), r.URL.Query().Get("kind"), r.URL.Query().Get("status"),
 		queryInt(r, "page", 1), queryInt(r, "pageSize", 20),
 	)
@@ -14,9 +14,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		writeAppError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"items": items, "page": queryInt(r, "page", 1),
-	})
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {

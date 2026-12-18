@@ -10,7 +10,6 @@ import { AppShell } from "./components/app-shell";
 import AccountsPage from "./pages/accounts";
 import CalendarPage from "./pages/calendar";
 import DiscoverPage from "./pages/discover";
-import InspectionsPage from "./pages/inspections";
 import LibraryPage from "./pages/library";
 import LoginPage from "./pages/login";
 import LogsPage from "./pages/logs";
@@ -87,7 +86,7 @@ export default function App() {
                   <Route path="/media" element={<MediaPage />} />
                   <Route path="/library" element={<LibraryPage />} />
                   <Route path="/media-organize" element={<MediaOrganizePage />} />
-                  <Route path="/inspections" element={<InspectionsPage />} />
+                  <Route path="/inspections" element={<Navigate to="/tasks?kind=inspection" replace />} />
                   <Route path="/tasks" element={<TasksPage />} />
                   <Route path="/tasks/:kind/:id" element={<TaskDetailPage />} />
                   <Route path="/notifications" element={<NotificationsPage />} />

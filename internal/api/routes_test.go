@@ -18,6 +18,7 @@ var apiRouteContracts = []routeContract{
 	{http.MethodGet, "/api/auth/session", http.StatusOK},
 	{http.MethodGet, "/api/dashboard", http.StatusUnauthorized},
 	{http.MethodGet, "/api/logs", http.StatusUnauthorized},
+	{http.MethodGet, "/api/logs/stream", http.StatusUnauthorized},
 	{http.MethodGet, "/api/settings", http.StatusUnauthorized},
 	{http.MethodPut, "/api/settings", http.StatusUnauthorized},
 	{http.MethodPut, "/api/settings/models", http.StatusUnauthorized},
@@ -110,8 +111,8 @@ var apiRouteContracts = []routeContract{
 func TestAPIRouteContracts(t *testing.T) {
 	server, _ := testServer(t)
 	client := server.Client()
-	if len(apiRouteContracts) != 93 {
-		t.Fatalf("route contract count = %d, want 93", len(apiRouteContracts))
+	if len(apiRouteContracts) != 94 {
+		t.Fatalf("route contract count = %d, want 94", len(apiRouteContracts))
 	}
 	for _, route := range apiRouteContracts {
 		request, err := http.NewRequest(route.method, server.URL+route.path, nil)

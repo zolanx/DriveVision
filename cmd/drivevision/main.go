@@ -11,13 +11,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
 
 	"github.com/zolanx/drivevision/internal/api"
+	"github.com/zolanx/drivevision/internal/applog"
 	"github.com/zolanx/drivevision/internal/auth"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/domain"
@@ -117,6 +117,9 @@ func serve() error {
 	defer runtime.Close(context.Background())
 
 	service := domain.NewService(db, cfg, logger)
+	if writer, ok := logFile.(*applog.Writer); ok {
+		service.Logs = writer
+	}
 	if err := service.EnsureDefaults(ctx); err != nil {
 		return fmt.Errorf("ensure defaults: %w", err)
 	}
@@ -200,13 +203,12 @@ func serve() error {
 }
 
 func newLogger(cfg *config.Config) (*slog.Logger, io.Closer, error) {
-	path := filepath.Join(cfg.LogDir, "drivevision.log")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	writer, err := applog.NewWriter(cfg.LogDir)
 	if err != nil {
 		return nil, nil, err
 	}
-	writer := io.MultiWriter(os.Stdout, file)
-	return slog.New(slog.NewTextHandler(writer, &slog.HandlerOptions{Level: slog.LevelInfo})), file, nil
+	handler := applog.NewHandler(writer, "system", slog.LevelInfo)
+	return slog.New(handler), writer, nil
 }
 
 func healthcheck() int {

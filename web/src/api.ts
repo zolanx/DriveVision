@@ -468,6 +468,8 @@ export interface TaskItem {
   id: number;
   status: string;
   createdAt: string;
+  startedAt?: string | null;
+  finishedAt?: string | null;
   title: string;
   workTitles: string[] | null;
   trigger: string | null;
@@ -476,9 +478,31 @@ export interface TaskItem {
   succeededCount: number;
   foldersScanned: number;
   renamedVideos: number;
+  renamedSubtitles: number;
   missingFolders: number;
   failedCount: number;
   suppressedCount: number;
+  accountsScanned: number;
+  presentFiles: number;
+  removedFiles: number;
+  coverageUpdated: number;
+  coverageRemoved: number;
+  summary?: string;
+  errorMessage?: string | null;
+}
+
+export interface TaskListResponse {
+  items: TaskItem[];
+  totalCount: number;
+  page: number;
+  totalPages: number;
+}
+
+export interface TaskDetail extends TaskItem {
+  stats: Record<string, unknown>;
+  steps: string[];
+  errors: string[];
+  children?: TaskItem[];
 }
 
 export interface MediaFile {
@@ -817,11 +841,11 @@ export const inspectionDetail = (id: number) =>
   get<{ run: InspectionRun; tasks: Array<Record<string, unknown>> }>(`/api/inspections/${id}`);
 
 export const listTasks = (kind = "", status = "", page = 1) =>
-  get<{ items: TaskItem[]; page: number }>(
+  get<TaskListResponse>(
     `/api/tasks?${new URLSearchParams({ kind, status, page: String(page), pageSize: "20" })}`
   );
 export const taskDetail = (kind: string, id: number) =>
-  get<Record<string, unknown>>(`/api/tasks/${kind}/${id}`);
+  get<TaskDetail>(`/api/tasks/${kind}/${id}`);
 export const stopTask = (kind: string, id: number) =>
   post(`/api/tasks/${kind}/${id}/stop`);
 
@@ -886,17 +910,134 @@ export const deleteRepository = (id: number) => del(`/api/plugins/repositories/$
 export const installRepositoryPlugin = (repositoryId: number, pluginId: string) =>
   post("/api/plugins/repositories/install", { repositoryId, pluginId });
 
-export const listLogs = () =>
-  get<Array<{
-    id: number;
-    source: string;
-    entityType: string;
-    entityId: string;
-    action: string;
-    actor: string;
-    detail: string;
-    createdAt: string;
-  }>>("/api/logs");
+export type LogLevel = "debug" | "info" | "warning" | "error";
+
+export const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warning", "error"];
+
+export interface LogEntry {
+  id: string;
+  level: LogLevel | "";
+  scope?: string;
+  taskType?: string;
+  taskId?: number;
+  message: string;
+  line: string;
+  createdAt?: string;
+  raw?: boolean;
+}
+
+export interface LogCounts {
+  debug: number;
+  info: number;
+  warning: number;
+  error: number;
+}
+
+export interface LogScopeCount {
+  scope: string;
+  count: number;
+}
+
+export interface LogSnapshot {
+  entries: LogEntry[];
+  counts: LogCounts;
+  scopes: LogScopeCount[];
+  scannedBytes: number;
+  truncated: boolean;
+  cursor: string;
+}
+
+export interface LogQuery {
+  level?: string;
+  scope?: string;
+  q?: string;
+  taskType?: string;
+  taskId?: number;
+  limit?: number;
+}
+
+function logParams(query: LogQuery, cursor?: string) {
+  const params = new URLSearchParams();
+  if (query.level) params.set("level", query.level);
+  if (query.scope) params.set("scope", query.scope);
+  if (query.q) params.set("q", query.q);
+  if (query.taskType) params.set("taskType", query.taskType);
+  if (query.taskId) params.set("taskId", String(query.taskId));
+  if (query.limit) params.set("limit", String(query.limit));
+  if (cursor) params.set("cursor", cursor);
+  return params;
+}
+
+export const getLogs = (query: LogQuery = {}) =>
+  get<LogSnapshot>(`/api/logs?${logParams(query)}`);
+
+export function subscribeLogs(
+  query: LogQuery,
+  cursor: string,
+  handlers: {
+    onEntries: (entries: LogEntry[], cursor: string) => void;
+    onStatus?: (status: "connected" | "reconnecting") => void;
+  }
+): () => void {
+  let stopped = false;
+  let currentCursor = cursor;
+  const controller = new AbortController();
+
+  const connect = async () => {
+    while (!stopped) {
+      try {
+        const response = await fetch(`/api/logs/stream?${logParams(query, currentCursor)}`, {
+          credentials: "same-origin",
+          signal: controller.signal
+        });
+        if (!response.ok || !response.body) {
+          throw new ApiError(`日志流连接失败（${response.status}）`, "INTERNAL_ERROR", response.status);
+        }
+        handlers.onStatus?.("connected");
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (!stopped) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary >= 0) {
+            const chunk = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            const data = chunk
+              .split("\n")
+              .filter((line) => line.startsWith("data:"))
+              .map((line) => line.slice(5).trim())
+              .join("\n");
+            if (data) {
+              try {
+                const payload = JSON.parse(data) as { entries?: LogEntry[]; cursor?: string };
+                if (payload.cursor) currentCursor = payload.cursor;
+                if (Array.isArray(payload.entries) && payload.entries.length > 0) {
+                  handlers.onEntries(payload.entries, currentCursor);
+                }
+              } catch {
+                // Ignore malformed events and keep the stream alive.
+              }
+            }
+            boundary = buffer.indexOf("\n\n");
+          }
+        }
+      } catch {
+        if (stopped) return;
+      }
+      if (stopped) return;
+      handlers.onStatus?.("reconnecting");
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  };
+  void connect();
+  return () => {
+    stopped = true;
+    controller.abort();
+  };
+}
 
 export const testModel = (input: Record<string, unknown>) =>
   post<{ ok: boolean; latencyMs: number }>("/api/settings/models/test", input);

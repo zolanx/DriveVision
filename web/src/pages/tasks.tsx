@@ -1,108 +1,206 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { listTasks, type TaskItem } from "../api";
-import { ErrorBox, Loading, StatusBadge, formatDate } from "../ui";
+import { Link, useSearchParams } from "react-router-dom";
+import { ListChecks } from "lucide-react";
+import { listTasks, type TaskItem, type TaskListResponse } from "../api";
+import { ErrorBox, Loading } from "../ui";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Pagination } from "@/components/pagination";
+import { TaskStatusBadge } from "@/components/task-status-badge";
 import { cn } from "@/lib/utils";
+import {
+  TASK_KINDS,
+  formatShortDateTime,
+  taskDisplayTitle,
+  taskKindLabel,
+  taskResultText,
+  taskTriggerLabel
+} from "@/lib/task-format";
 
-const KINDS = [
-  { value: "all", label: "全部" },
-  { value: "inspection", label: "巡检" },
-  { value: "organize", label: "整理" },
-  { value: "reconcile", label: "对账" },
-  { value: "scan", label: "扫描" },
-  { value: "cleanup", label: "清理" },
-  { value: "dedupe", label: "去重" },
-  { value: "rename", label: "重命名" },
-  { value: "work", label: "作品整理" }
+const KIND_FILTERS: Array<{ value: string | null; label: string }> = [
+  { value: null, label: "全部类型" },
+  ...TASK_KINDS.map((item) => ({ value: item.value as string, label: item.label }))
+];
+
+const STATUS_FILTERS: Array<{ value: string | null; label: string }> = [
+  { value: null, label: "全部状态" },
+  { value: "running", label: "运行中" },
+  { value: "succeeded", label: "成功" },
+  { value: "partial_failed", label: "部分失败" },
+  { value: "failed", label: "失败" },
+  { value: "cancelled", label: "已停止" }
 ];
 
 export default function TasksPage() {
-  const [kind, setKind] = useState("all");
-  const status = "all";
-  const [items, setItems] = useState<TaskItem[]>([]);
+  const [searchParams] = useSearchParams();
+  const kind = parseKind(searchParams.get("kind"));
+  const status = parseStatus(searchParams.get("status"));
+  const page = parsePage(searchParams.get("page"));
+  const [data, setData] = useState<TaskListResponse>({
+    items: [],
+    totalCount: 0,
+    page: 1,
+    totalPages: 1
+  });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
-  const load = () => {
+  useEffect(() => {
+    let cancelled = false;
     setLoading(true);
-    listTasks(kind === "all" ? "" : kind, status === "all" ? "" : status)
-      .then((result) => setItems(result.items ?? []))
-      .catch((caught) => setError(caught instanceof Error ? caught.message : "加载失败"))
-      .finally(() => setLoading(false));
-  };
-
-  useEffect(load, [kind]);
+    setError("");
+    listTasks(kind ?? "", status ?? "", page)
+      .then((result) => {
+        if (!cancelled) setData(result);
+      })
+      .catch((caught) => {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : "加载失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, status, page]);
 
   return (
     <section>
-      <div className="mb-4 flex flex-wrap gap-1.5">
-        {KINDS.map((item) => (
-          <button
-            key={item.value}
-            type="button"
-            onClick={() => setKind(item.value)}
-            className={cn(
-              "rounded-control border px-3 py-1.5 text-xs transition-colors",
-              kind === item.value
-                ? "border-accent bg-accent/10 text-accent"
-                : "border-line bg-surface text-ink-muted hover:bg-surface-hover hover:text-ink"
-            )}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
       <ErrorBox message={error} />
+      <nav className="mb-4 flex flex-wrap items-center gap-2" aria-label="任务筛选">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="任务类型">
+          {KIND_FILTERS.map((item) => (
+            <Link
+              key={item.value ?? "all"}
+              to={buildHref(1, item.value, status)}
+              aria-current={kind === item.value ? "true" : undefined}
+              className={cn(
+                "rounded-control border px-3 py-1.5 text-xs transition-colors",
+                kind === item.value
+                  ? "border-accent bg-accent/10 text-accent"
+                  : "border-line bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink"
+              )}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="任务状态">
+          {STATUS_FILTERS.map((item) => (
+            <Link
+              key={item.value ?? "all"}
+              to={buildHref(1, kind, item.value)}
+              aria-current={status === item.value ? "true" : undefined}
+              className={cn(
+                "rounded-control border px-3 py-1.5 text-xs transition-colors",
+                status === item.value
+                  ? "border-accent bg-accent/10 text-accent"
+                  : "border-line bg-surface text-ink-secondary hover:bg-surface-hover hover:text-ink"
+              )}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+      </nav>
+
       {loading ? (
         <Loading />
-      ) : items.length === 0 ? (
-        <div className="flex min-h-40 flex-col items-start justify-center gap-1 rounded-panel border border-dashed border-line-strong bg-surface/60 p-6">
-          <h2 className="m-0 text-base font-semibold">没有任务</h2>
-          <p className="m-0 text-[13px] text-ink-muted">触发巡检或整理后，任务会出现在这里。</p>
-        </div>
+      ) : data.items.length === 0 ? (
+        <EmptyState
+          icon={<ListChecks className="size-5" />}
+          title="还没有任务记录"
+          description="在媒体详情执行扫描入库、媒体清理、文件去重、重命名或作品整理后，任务会出现在这里。"
+          action={
+            <Button asChild size="sm">
+              <Link to="/subscriptions">查看订阅</Link>
+            </Button>
+          }
+        />
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>任务</TableHead>
-              <TableHead>类型</TableHead>
-              <TableHead>状态</TableHead>
-              <TableHead>进度</TableHead>
-              <TableHead>时间</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((item) => (
-              <TableRow key={`${item.kind}-${item.id}`}>
-                <TableCell>
-                  <Link to={`/tasks/${item.kind}/${item.id}`} className="font-medium text-ink hover:text-accent">
-                    #{item.id} {item.title}
-                  </Link>
-                </TableCell>
-                <TableCell>{kindLabel(item.kind)}</TableCell>
-                <TableCell>
-                  <StatusBadge status={item.status} />
-                </TableCell>
-                <TableCell>{resultText(item)}</TableCell>
-                <TableCell className="whitespace-nowrap font-mono text-[12px] tabular-nums">{formatDate(item.createdAt)}</TableCell>
+        <>
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
+            <span>共 {data.totalCount} 条任务记录</span>
+            {data.totalPages > 1 ? (
+              <span>
+                第 {data.page} / {data.totalPages} 页
+              </span>
+            ) : null}
+          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>任务</TableHead>
+                <TableHead>结果</TableHead>
+                <TableHead>类型</TableHead>
+                <TableHead>触发方式</TableHead>
+                <TableHead>状态</TableHead>
+                <TableHead>触发时间</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {data.items.map((item) => (
+                <TaskRow key={`${item.kind}-${item.id}`} item={item} />
+              ))}
+            </TableBody>
+          </Table>
+          <Pagination
+            page={data.page}
+            totalPages={data.totalPages}
+            hrefForPage={(target) => buildHref(target, kind, status)}
+            ariaLabel="任务分页"
+          />
+        </>
       )}
     </section>
   );
 }
 
-function kindLabel(kind: string) {
-  return KINDS.find((item) => item.value === kind)?.label ?? kind;
+function TaskRow({ item }: { item: TaskItem }) {
+  return (
+    <TableRow>
+      <TableCell>
+        <Link
+          to={`/tasks/${item.kind}/${item.id}`}
+          className="font-medium text-ink hover:text-accent"
+        >
+          {taskDisplayTitle(item)}
+        </Link>
+      </TableCell>
+      <TableCell className="max-w-[360px] text-ink-secondary">{taskResultText(item)}</TableCell>
+      <TableCell>
+        <Badge variant="default">{taskKindLabel(item.kind)}</Badge>
+      </TableCell>
+      <TableCell>{taskTriggerLabel(item.trigger)}</TableCell>
+      <TableCell>
+        <TaskStatusBadge status={item.status} />
+      </TableCell>
+      <TableCell className="whitespace-nowrap font-mono text-[12px] tabular-nums text-ink-muted">
+        {formatShortDateTime(item.createdAt)}
+      </TableCell>
+    </TableRow>
+  );
 }
 
-function resultText(item: TaskItem) {
-  if (item.kind === "inspection") return `${item.succeededCount}/${item.taskCount} 成功 · ${item.failedCount} 失败`;
-  if (item.kind === "organize" || item.kind === "reconcile") {
-    return `${item.foldersScanned} 个目录 · ${item.renamedVideos} 个重命名`;
-  }
-  return item.failedCount ? `${item.failedCount} 个错误` : "完成";
+function parseKind(value: string | null): string | null {
+  return TASK_KINDS.some((item) => item.value === value) ? value : null;
+}
+
+function parseStatus(value: string | null): string | null {
+  return STATUS_FILTERS.some((item) => item.value === value && value !== null) ? value : null;
+}
+
+function parsePage(value: string | null): number {
+  return Math.max(1, Number.parseInt(value ?? "1", 10) || 1);
+}
+
+function buildHref(page: number, kind: string | null, status: string | null): string {
+  const params = new URLSearchParams();
+  if (kind) params.set("kind", kind);
+  if (status) params.set("status", status);
+  if (page > 1) params.set("page", String(page));
+  const query = params.toString();
+  return query ? `/tasks?${query}` : "/tasks";
 }

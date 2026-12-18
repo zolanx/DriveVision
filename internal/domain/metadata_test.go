@@ -74,3 +74,18 @@ func TestNormalizeMetadataDetailCollections(t *testing.T) {
 		}
 	}
 }
+
+func TestDoubanMetadataCapabilitiesExposeSubscriptionActions(t *testing.T) {
+	for _, provider := range MetadataProviderDefinitions() {
+		if provider.ID != "douban" {
+			continue
+		}
+		for _, capability := range []string{"season", "discover", "discoverAll"} {
+			if !provider.Capabilities[capability] {
+				t.Fatalf("douban capability %q is disabled", capability)
+			}
+		}
+		return
+	}
+	t.Fatal("douban metadata provider is not defined")
+}

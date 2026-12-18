@@ -1,0 +1,83 @@
+import { useState } from "react";
+import { LoaderCircle, Square } from "lucide-react";
+import { stopTask } from "@/api";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/toast";
+
+export function TaskStopButton({
+  kind,
+  id,
+  onStopped
+}: {
+  kind: string;
+  id: number;
+  onStopped?: () => void;
+}) {
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  const stop = async () => {
+    setPending(true);
+    setError("");
+    try {
+      await stopTask(kind, id);
+      setOpen(false);
+      toast.success("任务已停止。正在执行的网盘操作会结束后退出。");
+      onStopped?.();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "停止任务失败。");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="danger"
+        size="sm"
+        disabled={pending}
+        onClick={() => setOpen(true)}
+      >
+        {pending ? <LoaderCircle className="size-4 animate-spin" /> : <Square className="size-4" />}
+        {pending ? "停止中" : "停止任务"}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!pending) {
+            setOpen(next);
+            if (!next) setError("");
+          }
+        }}
+        title="停止任务？"
+        description={stopDescription(kind)}
+        confirmLabel="停止任务"
+        destructive
+        pending={pending}
+        error={error}
+        onConfirm={() => void stop()}
+      />
+    </div>
+  );
+}
+
+function stopDescription(kind: string): string {
+  if (kind === "reconcile") {
+    return "状态会立即标记为已停止，不会回滚已完成的核对结果。正在进行的网盘操作会先结束，随后退出。";
+  }
+  if (kind === "dedupe") {
+    return "文件去重会直接删除网盘文件。停止后已经删除的文件无法恢复，未开始的删除会取消。";
+  }
+  if (kind === "work") {
+    return "当前步骤会被停止，剩余步骤取消；已完成步骤的结果保留。正在进行的网盘操作会先结束。";
+  }
+  if (kind === "scan" || kind === "cleanup" || kind === "rename") {
+    return "状态会立即标记为已停止。已完成的扫描、清理或改名结果会保留，正在进行的网盘操作会先结束。";
+  }
+  return "状态会立即标记为已停止，不会回滚已经完成的文件。正在进行的网盘操作会先结束，随后退出并清理临时目录。";
+}

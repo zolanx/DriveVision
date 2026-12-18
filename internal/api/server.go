@@ -5,8 +5,10 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"time"
 
+	"github.com/zolanx/drivevision/internal/applog"
 	"github.com/zolanx/drivevision/internal/auth"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/domain"
@@ -23,10 +25,11 @@ type Server struct {
 	plugins  *plugins.Manager
 	service  *domain.Service
 	logger   *slog.Logger
+	logs     *applog.Writer
 }
 
 func New(cfg *config.Config, db *store.Store, service *domain.Service, manager *plugins.Manager, logger *slog.Logger) *Server {
-	return &Server{
+	server := &Server{
 		cfg:      cfg,
 		store:    db,
 		sessions: auth.NewManager(cfg.CredentialEncryptionKey, cfg.SessionTTL),
@@ -34,6 +37,19 @@ func New(cfg *config.Config, db *store.Store, service *domain.Service, manager *
 		service:  service,
 		logger:   logger,
 	}
+	if service != nil {
+		server.logs = service.Logs
+	}
+	if server.logs == nil {
+		logDir := cfg.LogDir
+		if logDir == "" {
+			logDir = filepath.Join(cfg.DataDir, "logs")
+		}
+		if writer, err := applog.NewWriter(logDir); err == nil {
+			server.logs = writer
+		}
+	}
+	return server
 }
 
 func (s *Server) Handler() http.Handler {
@@ -44,6 +60,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/auth/session", s.handleSession)
 	mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
+	mux.HandleFunc("GET /api/logs/stream", s.handleLogStream)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
 	mux.HandleFunc("PUT /api/settings/models", s.handleSaveModels)

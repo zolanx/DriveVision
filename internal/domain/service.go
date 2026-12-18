@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zolanx/drivevision/internal/applog"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/netproxy"
 	"github.com/zolanx/drivevision/internal/store"
@@ -24,6 +25,7 @@ type Service struct {
 	CloudValidate      CloudValidateFunc
 	PluginNotification PluginNotificationFunc
 	HTTPClient         *http.Client
+	Logs               *applog.Writer
 
 	runMu      sync.Mutex
 	runCancels map[int64]context.CancelFunc
@@ -318,7 +320,7 @@ func MetadataProviderDefinitions() []MetadataProviderDefinition {
 		{
 			ID: "douban", Name: "豆瓣", Description: "豆瓣条目搜索与详情，支持按条目关联 TMDB。",
 			Version: "1.0.0", Required: false, CanDisable: true,
-			Capabilities: map[string]bool{"discover": false, "discoverAll": false, "search": true, "detail": true, "season": false, "imageUrl": true, "healthCheck": true},
+			Capabilities: map[string]bool{"discover": true, "discoverAll": true, "search": true, "detail": true, "season": true, "imageUrl": true, "healthCheck": true},
 			Fields:       []MetadataConfigField{},
 		},
 	}
@@ -678,4 +680,17 @@ func filterStrings(values, allowed []string) []string {
 func (s *Service) DataFile(parts ...string) string {
 	all := append([]string{s.Config.DataDir}, parts...)
 	return filepath.Join(all...)
+}
+
+func (s *Service) TaskLog(level applog.Level, taskType string, taskID int64, message string, details ...string) {
+	if s == nil || s.Logs == nil || taskID <= 0 {
+		return
+	}
+	if len(details) > 0 {
+		message = strings.TrimSpace(message + " " + strings.Join(details, " "))
+	}
+	s.Logs.WriteRecord(applog.Record{
+		At: time.Now(), Level: level, Scope: taskType, Message: message,
+		TaskType: taskType, TaskID: taskID,
+	})
 }

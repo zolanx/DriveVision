@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
-  Boxes,
   Blocks,
   CalendarDays,
   Clapperboard,
@@ -59,7 +58,6 @@ const primaryGroups = [
 ];
 
 const systemItems = [
-  { to: "/inspections", label: "巡检", icon: Boxes },
   { to: "/tasks", label: "任务", icon: ListChecks },
   { to: "/logs", label: "日志", icon: ScrollText },
   { to: "/plugins", label: "插件", icon: Blocks },
