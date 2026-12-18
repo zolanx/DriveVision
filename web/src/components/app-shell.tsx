@@ -150,10 +150,10 @@ export function AppShell({
                     to={item.to}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
-                      "flex items-center gap-2.5 rounded-control border-l-2 px-2.5 py-2 text-[13px] transition-colors",
+                      "flex items-center gap-2.5 rounded-control px-2.5 py-2 text-[13px] transition-colors",
                       isActive
-                        ? "border-accent bg-surface-hover text-ink"
-                        : "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink"
+                        ? "bg-surface-hover text-ink"
+                        : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
                     )}
                   >
                     <Icon className="size-[18px]" strokeWidth={isActive ? 2.1 : 1.7} />
@@ -176,10 +176,10 @@ export function AppShell({
                   to={item.to}
                   aria-current={isActive ? "page" : undefined}
                   className={cn(
-                    "flex items-center gap-2.5 rounded-control border-l-2 px-2.5 py-2 text-[13px] transition-colors",
+                    "flex items-center gap-2.5 rounded-control px-2.5 py-2 text-[13px] transition-colors",
                     isActive
-                      ? "border-accent bg-surface-hover text-ink"
-                      : "border-transparent text-ink-secondary hover:bg-surface-hover hover:text-ink"
+                      ? "bg-surface-hover text-ink"
+                      : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
                   )}
                 >
                   <Icon className="size-[18px]" strokeWidth={isActive ? 2.1 : 1.7} />
