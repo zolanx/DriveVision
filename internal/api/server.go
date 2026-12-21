@@ -70,6 +70,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/settings/metadata-cache", s.handleClearMetadataCache)
 	mux.HandleFunc("POST /api/settings/pansou/test", s.handleTestPanSou)
 	mux.HandleFunc("POST /api/settings/jying/test", s.handleTestJying)
+	mux.HandleFunc("POST /api/settings/proxy/test", s.handleTestProxy)
 	mux.HandleFunc("GET /api/settings/notifications", s.handleGetNotificationSettings)
 	mux.HandleFunc("GET /api/settings/notifications/channels", s.handleListNotificationChannels)
 	mux.HandleFunc("POST /api/settings/notifications/channels", s.handleCreateNotificationChannel)

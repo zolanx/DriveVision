@@ -16,6 +16,7 @@ import (
 	"github.com/zolanx/drivevision/internal/auth"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/domain"
+	"github.com/zolanx/drivevision/internal/netproxy"
 	"github.com/zolanx/drivevision/internal/plugins"
 	"github.com/zolanx/drivevision/internal/store"
 )
@@ -110,6 +111,78 @@ func TestAPITokenAuthentication(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for bearer mutation without csrf, got %d", response.StatusCode)
+	}
+}
+
+func TestSettingsProxyCredentialsAreMasked(t *testing.T) {
+	server, cfg := testServer(t)
+	client := server.Client()
+
+	putBody := `{
+		"proxyUrl":"http://proxy.example:8080",
+		"proxyUsername":"alice",
+		"proxyPassword":"proxy-secret",
+		"githubProxyMode":"custom",
+		"githubProxyUrl":"http://github.proxy.example:8080",
+		"githubProxyUsername":"bob",
+		"githubProxyPassword":"github-secret",
+		"proxyNoProxy":"localhost, 10.0.0.0/8"
+	}`
+	request, _ := http.NewRequest(http.MethodPut, server.URL+"/api/settings", strings.NewReader(putBody))
+	request.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("save settings: %v", err)
+	}
+	if response.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		t.Fatalf("save settings status = %d, body = %s", response.StatusCode, body)
+	}
+	var saved map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&saved); err != nil {
+		t.Fatalf("decode saved settings: %v", err)
+	}
+	response.Body.Close()
+	if saved["proxyUsername"] != "alice" || saved["proxyPasswordSet"] != true {
+		t.Fatalf("unexpected saved proxy fields: %#v", saved)
+	}
+	if saved["githubProxyMode"] != netproxy.GitHubModeCustom || saved["githubProxyPasswordSet"] != true {
+		t.Fatalf("unexpected saved github proxy fields: %#v", saved)
+	}
+	encoded, _ := json.Marshal(saved)
+	if strings.Contains(string(encoded), "proxy-secret") || strings.Contains(string(encoded), "github-secret") {
+		t.Fatalf("settings response leaked password: %s", encoded)
+	}
+
+	request, _ = http.NewRequest(http.MethodGet, server.URL+"/api/settings", nil)
+	request.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+	response, err = client.Do(request)
+	if err != nil {
+		t.Fatalf("get settings: %v", err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if strings.Contains(string(body), "proxy-secret") || strings.Contains(string(body), "github-secret") {
+		t.Fatalf("get settings leaked password: %s", body)
+	}
+	if !strings.Contains(string(body), `"proxyPasswordSet":true`) || !strings.Contains(string(body), `"githubProxyPasswordSet":true`) {
+		t.Fatalf("password configured flags missing: %s", body)
+	}
+}
+
+func TestProxyTestEndpointRequiresMutationAuth(t *testing.T) {
+	server, _ := testServer(t)
+	request, _ := http.NewRequest(http.MethodPost, server.URL+"/api/settings/proxy/test", strings.NewReader(`{"mode":"global"}`))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatalf("proxy test request: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", response.StatusCode, http.StatusUnauthorized)
 	}
 }
 

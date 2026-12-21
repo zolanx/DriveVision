@@ -127,9 +127,7 @@ func serve() error {
 	if err != nil {
 		return fmt.Errorf("load settings: %w", err)
 	}
-	netproxy.Configure(netproxy.Config{
-		HTTP: settings.ProxyHTTP, HTTPS: settings.ProxyHTTPS, NoProxy: settings.ProxyNoProxy,
-	})
+	netproxy.Configure(domain.ProxyConfig(*settings))
 	netproxy.InstallDefaultTransport()
 
 	manager := plugins.NewManager(cfg, db, runtime, service, logger)

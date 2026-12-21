@@ -79,8 +79,15 @@ export interface Settings {
   episodePadding: number;
   episodePaddingFields: string[];
   retryDelaysSeconds: number[];
-  proxyHttp: string;
-  proxyHttps: string;
+  proxyUrl: string;
+  proxyUsername: string;
+  proxyPasswordSet: boolean;
+  clearProxyPassword?: boolean;
+  githubProxyMode: "global" | "direct" | "custom";
+  githubProxyUrl: string;
+  githubProxyUsername: string;
+  githubProxyPasswordSet: boolean;
+  clearGithubProxyPassword?: boolean;
   proxyNoProxy: string;
 }
 
@@ -1097,6 +1104,15 @@ export const testPanSou = (baseUrl: string) =>
   post<{ health: unknown; latencyMs: number }>("/api/settings/pansou/test", { baseUrl });
 export const testJying = (apiKey: string) =>
   post<{ ok: boolean; latencyMs: number }>("/api/settings/jying/test", { apiKey });
+export const testProxy = (input: {
+  scope: "global" | "github";
+  mode?: "global" | "direct" | "custom";
+  url?: string;
+  username?: string;
+  password?: string;
+  clearPassword?: boolean;
+  bypass?: string;
+}) => post<{ ok: boolean; latencyMs: number; viaProxy: boolean; route: string }>("/api/settings/proxy/test", input);
 
 export interface NotificationChannel {
   id: number;

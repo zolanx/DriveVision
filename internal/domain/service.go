@@ -111,8 +111,13 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 		"modelConfigs":            defaultModelConfigs(),
 		"activeModelId":           "kilo-nvidia-nemotron-3-5-lightning-free",
 		"metadataProviderConfigs": map[string]any{},
-		"proxyHttp":               "",
-		"proxyHttps":              "",
+		"proxyUrl":                "",
+		"proxyUsername":           "",
+		"proxyPassword":           "",
+		"githubProxyMode":         netproxy.GitHubModeGlobal,
+		"githubProxyUrl":          "",
+		"githubProxyUsername":     "",
+		"githubProxyPassword":     "",
 		"proxyNoProxy":            "",
 	}
 	for key, value := range defaults {
@@ -192,14 +197,21 @@ func (s *Service) GetSettings(ctx context.Context) (*Settings, error) {
 		EpisodePadding:        jsonInt(get("episodePadding"), 2),
 		EpisodePaddingFields:  jsonStringSlice(get("episodePaddingFields"), []string{"episodeE", "episodeNumber", "episodeZh"}),
 		RetryDelaysSeconds:    jsonIntSlice(get("retryDelaysSeconds"), []int{60, 300, 900}),
-		ProxyHTTP:             jsonString(get("proxyHttp"), ""),
-		ProxyHTTPS:            jsonString(get("proxyHttps"), ""),
+		ProxyURL:              jsonString(get("proxyUrl"), ""),
+		ProxyUsername:         jsonString(get("proxyUsername"), ""),
+		ProxyPassword:         jsonString(get("proxyPassword"), ""),
+		GitHubProxyMode:       jsonString(get("githubProxyMode"), netproxy.GitHubModeGlobal),
+		GitHubProxyURL:        jsonString(get("githubProxyUrl"), ""),
+		GitHubProxyUsername:   jsonString(get("githubProxyUsername"), ""),
+		GitHubProxyPassword:   jsonString(get("githubProxyPassword"), ""),
 		ProxyNoProxy:          jsonString(get("proxyNoProxy"), ""),
 	}
 	settings.NamingParts = decodeNamingParts(get("namingParts"), defaultNamingParts())
 	settings.MovieNamingParts = decodeNamingParts(get("movieNamingParts"), defaultMovieNamingParts())
 	settings.ModelConfigs = decodeModelConfigs(get("modelConfigs"))
 	settings.ActiveModelID = jsonString(get("activeModelId"), settings.ModelConfigs[0].ID)
+	settings.ProxyPasswordSet = settings.ProxyPassword != ""
+	settings.GitHubProxyPasswordSet = settings.GitHubProxyPassword != ""
 
 	encryptedJying := jsonString(get("jyingApiKeyEncrypted"), "")
 	if encryptedJying != "" {
@@ -331,6 +343,9 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 	if err != nil {
 		return nil, err
 	}
+	if err := validateProxyPatch(*current, patch); err != nil {
+		return nil, err
+	}
 	for key, value := range patch {
 		if key == "timeZone" {
 			if _, exists := patch["timeZoneName"]; !exists {
@@ -338,6 +353,21 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 			}
 		}
 		switch key {
+		case "proxyUrl", "githubProxyUrl":
+			value = strings.TrimSpace(fmt.Sprint(value))
+		case "githubProxyMode":
+			mode := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
+			value = mode
+		case "proxyNoProxy":
+			value = strings.TrimSpace(fmt.Sprint(value))
+		case "proxyUsername", "githubProxyUsername":
+			value = strings.TrimSpace(fmt.Sprint(value))
+		case "proxyPassword", "githubProxyPassword":
+			continue
+		case "clearProxyPassword":
+			continue
+		case "clearGithubProxyPassword":
+			continue
 		case "jyingApiKey":
 			plain, _ := value.(string)
 			encrypted, err := s.Encrypt(strings.TrimSpace(plain))
@@ -393,13 +423,6 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 			if _, err := time.LoadLocation(strings.TrimSpace(text)); err != nil {
 				return nil, fmt.Errorf("时区不合法：%s", text)
 			}
-		case "proxyHttp", "proxyHttps":
-			text, _ := value.(string)
-			text = strings.TrimSpace(text)
-			if text != "" && !strings.HasPrefix(text, "http://") && !strings.HasPrefix(text, "https://") {
-				return nil, fmt.Errorf("代理地址必须是 http(s) 地址")
-			}
-			value = text
 		case "namingParts", "movieNamingParts":
 			parts, ok := decodeParts(value)
 			if !ok || len(parts) == 0 {
@@ -420,6 +443,9 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 			return nil, err
 		}
 	}
+	if err := s.saveProxyPasswords(ctx, patch); err != nil {
+		return nil, err
+	}
 	if _, ok := patch["activeModelId"]; !ok {
 		_ = s.Store.PutSettingValue(ctx, "activeModelId", current.ActiveModelID)
 	}
@@ -427,10 +453,112 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 	if err != nil {
 		return nil, err
 	}
-	netproxy.Configure(netproxy.Config{
-		HTTP: updated.ProxyHTTP, HTTPS: updated.ProxyHTTPS, NoProxy: updated.ProxyNoProxy,
-	})
+	if err := validateProxySettings(*updated); err != nil {
+		return nil, err
+	}
+	netproxy.Configure(ProxyConfig(*updated))
 	return updated, nil
+}
+
+func validateProxyPatch(current Settings, patch map[string]any) error {
+	candidate := current
+	if value, ok := patch["proxyUrl"]; ok {
+		candidate.ProxyURL = strings.TrimSpace(fmt.Sprint(value))
+	}
+	if value, ok := patch["proxyUsername"]; ok {
+		candidate.ProxyUsername = strings.TrimSpace(fmt.Sprint(value))
+	}
+	if value, ok := patch["proxyPassword"].(string); ok && value != "" {
+		candidate.ProxyPassword = value
+	}
+	if value, ok := patch["clearProxyPassword"].(bool); ok && value {
+		candidate.ProxyPassword = ""
+	}
+	if value, ok := patch["githubProxyMode"]; ok {
+		candidate.GitHubProxyMode = strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
+	}
+	if value, ok := patch["githubProxyUrl"]; ok {
+		candidate.GitHubProxyURL = strings.TrimSpace(fmt.Sprint(value))
+	}
+	if value, ok := patch["githubProxyUsername"]; ok {
+		candidate.GitHubProxyUsername = strings.TrimSpace(fmt.Sprint(value))
+	}
+	if value, ok := patch["githubProxyPassword"].(string); ok && value != "" {
+		candidate.GitHubProxyPassword = value
+	}
+	if value, ok := patch["clearGithubProxyPassword"].(bool); ok && value {
+		candidate.GitHubProxyPassword = ""
+	}
+	if value, ok := patch["proxyNoProxy"]; ok {
+		candidate.ProxyNoProxy = strings.TrimSpace(fmt.Sprint(value))
+	}
+	for key, raw := range map[string]string{
+		"全局代理地址": candidate.ProxyURL, "GitHub 代理地址": candidate.GitHubProxyURL,
+	} {
+		if _, err := netproxy.ValidateURL(raw); err != nil {
+			return fmt.Errorf("%s无效：%s", key, err.Error())
+		}
+	}
+	if candidate.GitHubProxyMode != netproxy.GitHubModeGlobal &&
+		candidate.GitHubProxyMode != netproxy.GitHubModeDirect &&
+		candidate.GitHubProxyMode != netproxy.GitHubModeCustom {
+		return fmt.Errorf("GitHub 代理模式不合法")
+	}
+	if err := netproxy.ValidateBypass(candidate.ProxyNoProxy); err != nil {
+		return fmt.Errorf("不代理地址无效：%s", err.Error())
+	}
+	return validateProxySettings(candidate)
+}
+
+func (s *Service) saveProxyPasswords(ctx context.Context, patch map[string]any) error {
+	if value, ok := patch["clearProxyPassword"].(bool); ok && value {
+		if err := s.Store.PutSettingValue(ctx, "proxyPassword", ""); err != nil {
+			return err
+		}
+	}
+	if value, ok := patch["proxyPassword"].(string); ok && value != "" {
+		if err := s.Store.PutSettingValue(ctx, "proxyPassword", value); err != nil {
+			return err
+		}
+	}
+	if value, ok := patch["clearGithubProxyPassword"].(bool); ok && value {
+		if err := s.Store.PutSettingValue(ctx, "githubProxyPassword", ""); err != nil {
+			return err
+		}
+	}
+	if value, ok := patch["githubProxyPassword"].(string); ok && value != "" {
+		if err := s.Store.PutSettingValue(ctx, "githubProxyPassword", value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateProxySettings(settings Settings) error {
+	config := ProxyConfig(settings)
+	if (config.Global.Username == "") != (config.Global.Password == "") {
+		return fmt.Errorf("全局代理的用户名和密码必须同时填写或同时留空")
+	}
+	if (config.GitHub.Username == "") != (config.GitHub.Password == "") {
+		return fmt.Errorf("GitHub 代理的用户名和密码必须同时填写或同时留空")
+	}
+	if config.GitHubMode == netproxy.GitHubModeCustom && strings.TrimSpace(config.GitHub.URL) == "" {
+		return fmt.Errorf("GitHub 单独代理必须填写代理地址")
+	}
+	return nil
+}
+
+func ProxyConfig(settings Settings) netproxy.Config {
+	return netproxy.Config{
+		Global: netproxy.Endpoint{
+			URL: settings.ProxyURL, Username: settings.ProxyUsername, Password: settings.ProxyPassword,
+		},
+		GitHub: netproxy.Endpoint{
+			URL: settings.GitHubProxyURL, Username: settings.GitHubProxyUsername, Password: settings.GitHubProxyPassword,
+		},
+		GitHubMode: settings.GitHubProxyMode,
+		Bypass:     settings.ProxyNoProxy,
+	}
 }
 
 func (s *Service) saveMetadataSecrets(ctx context.Context, values map[string]any) error {

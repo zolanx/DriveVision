@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/zolanx/drivevision/internal/domain"
+	"github.com/zolanx/drivevision/internal/netproxy"
 	"github.com/zolanx/drivevision/internal/store"
 )
 
@@ -36,6 +38,100 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, settings)
+}
+
+func (s *Server) handleTestProxy(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticateMutation(w, r) {
+		return
+	}
+	var input struct {
+		Scope         string `json:"scope"`
+		Mode          string `json:"mode"`
+		URL           string `json:"url"`
+		Username      string `json:"username"`
+		Password      string `json:"password"`
+		ClearPassword bool   `json:"clearPassword"`
+		Bypass        string `json:"bypass"`
+	}
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "代理参数不合法。")
+		return
+	}
+	scope := strings.ToLower(strings.TrimSpace(input.Scope))
+	if scope == "" {
+		scope = "github"
+	}
+	mode := strings.ToLower(strings.TrimSpace(input.Mode))
+	if mode == "" {
+		mode = netproxy.GitHubModeGlobal
+	}
+	settings, err := s.service.GetSettings(r.Context())
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	cfg := domain.ProxyConfig(*settings)
+	cfg.Bypass = strings.TrimSpace(input.Bypass)
+	target := "https://api.github.com/zen"
+	password := input.Password
+	if scope == "global" {
+		target = "https://www.cloudflare.com/cdn-cgi/trace"
+		if password == "" && !input.ClearPassword {
+			password = settings.ProxyPassword
+		}
+		cfg.Global = netproxy.Endpoint{URL: strings.TrimSpace(input.URL), Username: strings.TrimSpace(input.Username), Password: password}
+	} else {
+		switch mode {
+		case netproxy.GitHubModeGlobal:
+			if password == "" && !input.ClearPassword {
+				password = settings.ProxyPassword
+			}
+			cfg.Global = netproxy.Endpoint{URL: strings.TrimSpace(input.URL), Username: strings.TrimSpace(input.Username), Password: password}
+			cfg.GitHubMode = netproxy.GitHubModeGlobal
+		case netproxy.GitHubModeCustom:
+			if password == "" && !input.ClearPassword {
+				password = settings.GitHubProxyPassword
+			}
+			cfg.GitHub = netproxy.Endpoint{URL: strings.TrimSpace(input.URL), Username: strings.TrimSpace(input.Username), Password: password}
+			cfg.GitHubMode = netproxy.GitHubModeCustom
+		case netproxy.GitHubModeDirect:
+			cfg.GitHubMode = netproxy.GitHubModeDirect
+		default:
+			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "代理测试模式不合法。")
+			return
+		}
+	}
+	if cfg.Global.URL != "" {
+		if _, err := netproxy.ValidateURL(cfg.Global.URL); err != nil {
+			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "代理地址无效："+err.Error())
+			return
+		}
+	}
+	if (cfg.Global.Username == "") != (cfg.Global.Password == "") {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "全局代理的用户名和密码必须同时填写或同时留空。")
+		return
+	}
+	if (cfg.GitHub.Username == "") != (cfg.GitHub.Password == "") {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "GitHub 代理的用户名和密码必须同时填写或同时留空。")
+		return
+	}
+	if cfg.GitHubMode == netproxy.GitHubModeCustom && strings.TrimSpace(cfg.GitHub.URL) == "" {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请填写 GitHub 代理地址。")
+		return
+	}
+	result, err := netproxy.Probe(r.Context(), cfg, target, 12*time.Second)
+	if err != nil {
+		message := "代理连接失败，请检查代理服务器是否可达。"
+		var probeErr *netproxy.ProbeError
+		if errors.As(err, &probeErr) && probeErr.Stage == "target" {
+			message = "代理已连接，但目标站点访问失败。"
+		}
+		writeError(w, http.StatusBadGateway, "PROXY_TEST_FAILED", message)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "latencyMs": result.Latency.Milliseconds(), "viaProxy": result.ViaProxy, "route": result.Route,
+	})
 }
 
 func (s *Server) handleSaveModels(w http.ResponseWriter, r *http.Request) {
