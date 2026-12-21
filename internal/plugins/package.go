@@ -234,6 +234,20 @@ func (m *Manager) Run(ctx context.Context, pluginID string) (string, error) {
 	if err := json.Unmarshal([]byte(row.Manifest), &manifest); err != nil {
 		return "", fmt.Errorf("parse stored manifest: %w", err)
 	}
+	if manifest.HasCapability("task") {
+		raw, err := m.invokeTask(ctx, pluginID, manifest, "manual")
+		if err != nil {
+			_ = m.store.MarkPluginRun(ctx, pluginID, "failed", err.Error())
+			return "", err
+		}
+		message, ok := parseTaskResult(raw)
+		if !ok {
+			_ = m.store.MarkPluginRun(ctx, pluginID, "failed", message)
+			return message, errors.New(message)
+		}
+		_ = m.store.MarkPluginRun(ctx, pluginID, "success", message)
+		return message, nil
+	}
 	entry := filepath.Join(*row.PackagePath, filepath.FromSlash(manifest.Entry))
 	result, err := m.runtime.Ping(ctx, pluginID, entry)
 	if err != nil {
@@ -242,6 +256,52 @@ func (m *Manager) Run(ctx context.Context, pluginID string) (string, error) {
 	}
 	_ = m.store.MarkPluginRun(ctx, pluginID, "success", result)
 	return result, nil
+}
+
+func (m *Manager) invokeTask(ctx context.Context, pluginID string, manifest Manifest, trigger string) (json.RawMessage, error) {
+	if !manifest.HasCapability("task") {
+		return nil, domain.NewError("PLUGIN_NOT_SUPPORTED", "插件未声明任务能力。")
+	}
+	if !manifest.Permissions.Scheduler {
+		return nil, domain.NewError("PLUGIN_UNAUTHORIZED", "插件未声明调度权限。")
+	}
+	row, err := m.store.GetPluginInstallation(ctx, pluginID)
+	if err != nil {
+		return nil, domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
+	}
+	if row.PackagePath == nil {
+		return nil, domain.NewError("PLUGIN_NOT_INSTALLED", "插件包缺失。")
+	}
+	entry := filepath.Join(*row.PackagePath, filepath.FromSlash(manifest.Entry))
+	host := &pluginHost{manager: m, manifest: manifest}
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return m.runtime.Invoke(callCtx, pluginID, entry, host, "task.run", map[string]any{"trigger": trigger})
+}
+
+// parseTaskResult reads the conventional task.run response. Plugins report
+// failure with {"ok": false, "message": "..."} and success with a message or
+// any other JSON payload.
+func parseTaskResult(raw json.RawMessage) (string, bool) {
+	var payload struct {
+		Message string `json:"message"`
+		OK      *bool  `json:"ok"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		text := strings.TrimSpace(string(raw))
+		if text == "" {
+			return "插件任务已完成", true
+		}
+		return text, true
+	}
+	message := strings.TrimSpace(payload.Message)
+	if message == "" {
+		message = "插件任务已完成"
+	}
+	if payload.OK != nil && !*payload.OK {
+		return message, false
+	}
+	return message, true
 }
 
 func (m *Manager) Get(ctx context.Context, pluginID string) (*store.PluginInstallation, error) {

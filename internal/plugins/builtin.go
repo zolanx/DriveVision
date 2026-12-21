@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -212,13 +213,27 @@ func (m *Manager) CleanupExpiredData(ctx context.Context) (int64, error) {
 }
 
 func (m *Manager) RunScheduledTask(ctx context.Context, pluginID string) (string, error) {
-	result, err := m.invokeBuiltinPlatform(ctx, pluginID, "task.run",
-		json.RawMessage(`{"trigger":"scheduled"}`))
+	if isBuiltinPlugin(pluginID) {
+		result, err := m.invokeBuiltinPlatform(ctx, pluginID, "task.run",
+			json.RawMessage(`{"trigger":"scheduled"}`))
+		if err != nil {
+			_ = m.store.MarkPluginRun(ctx, pluginID, "failed", err.Error())
+			return "", err
+		}
+		message := string(result)
+		_ = m.store.MarkPluginRun(ctx, pluginID, "success", message)
+		return message, nil
+	}
+	raw, err := m.Invoke(ctx, pluginID, "task.run", map[string]any{"trigger": "scheduled"})
 	if err != nil {
 		_ = m.store.MarkPluginRun(ctx, pluginID, "failed", err.Error())
 		return "", err
 	}
-	message := string(result)
+	message, ok := parseTaskResult(raw)
+	if !ok {
+		_ = m.store.MarkPluginRun(ctx, pluginID, "failed", message)
+		return message, errors.New(message)
+	}
 	_ = m.store.MarkPluginRun(ctx, pluginID, "success", message)
 	return message, nil
 }

@@ -118,6 +118,15 @@ func (m Manifest) Validate() error {
 	return nil
 }
 
+func (m Manifest) HasCapability(name string) bool {
+	for _, capability := range m.Capabilities {
+		if capability == name {
+			return true
+		}
+	}
+	return false
+}
+
 func safeRelative(value string) bool {
 	if value == "" || strings.HasPrefix(value, "/") || strings.Contains(value, "\\") {
 		return false

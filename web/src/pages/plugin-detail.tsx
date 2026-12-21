@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input, Textarea } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/components/ui/toast";
 
@@ -182,7 +183,19 @@ export default function PluginDetailPage() {
                       {field.label}
                       {field.required ? <span className="text-danger"> *</span> : null}
                     </span>
-                    {field.type === "select" && (field.options?.length ?? 0) > 0 ? (
+                    {field.type === "boolean" ? (
+                      <div className="flex items-center gap-2">
+                        <Switch
+                          checked={Boolean(values[field.key] ?? field.defaultValue)}
+                          onCheckedChange={(checked) =>
+                            setValues((current) => ({ ...current, [field.key]: checked }))
+                          }
+                        />
+                        <span className="text-xs text-ink-muted">
+                          {Boolean(values[field.key] ?? field.defaultValue) ? "已启用" : "已停用"}
+                        </span>
+                      </div>
+                    ) : field.type === "select" && (field.options?.length ?? 0) > 0 ? (
                       <div className="relative">
                         <Input
                           className="pr-9"
