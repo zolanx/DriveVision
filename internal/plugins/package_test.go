@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
 	"context"
@@ -35,11 +36,8 @@ func testManager(t *testing.T) (*Manager, *store.Store, string) {
 	return NewManager(cfg, db, runtime, service, nil), db, dir
 }
 
-func buildPackage(t *testing.T) []byte {
-	t.Helper()
-	var buffer bytes.Buffer
-	writer := zip.NewWriter(&buffer)
-	files := map[string]string{
+func testPackageFiles() map[string]string {
+	return map[string]string{
 		"manifest.json": `{
 			"schemaVersion": 1,
 			"id": "test-plugin",
@@ -58,6 +56,13 @@ func buildPackage(t *testing.T) []byte {
 		"ui/index.html": "<!doctype html><title>test</title>",
 		"ui/app.js":     "console.log('test')",
 	}
+}
+
+func buildPackage(t *testing.T) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	files := testPackageFiles()
 	for name, body := range files {
 		entry, err := writer.Create(name)
 		if err != nil {
@@ -69,6 +74,25 @@ func buildPackage(t *testing.T) []byte {
 	}
 	if err := writer.Close(); err != nil {
 		t.Fatalf("close zip: %v", err)
+	}
+	return buffer.Bytes()
+}
+
+func buildTarPackage(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := tar.NewWriter(&buffer)
+	for name, body := range files {
+		header := &tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg}
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatalf("create tar header %s: %v", name, err)
+		}
+		if _, err := writer.Write([]byte(body)); err != nil {
+			t.Fatalf("write tar entry %s: %v", name, err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close tar: %v", err)
 	}
 	return buffer.Bytes()
 }
@@ -111,6 +135,31 @@ func TestInstallListEnableUninstall(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "plugins", "test-plugin", "1.0.0")); !os.IsNotExist(err) {
 		t.Fatalf("expected plugin dir removed, got %v", err)
+	}
+}
+
+func TestInstallTarPackage(t *testing.T) {
+	manager, _, dataDir := testManager(t)
+	body := buildTarPackage(t, testPackageFiles())
+	row, err := manager.Install(context.Background(), bytes.NewReader(body), int64(len(body)), "upload")
+	if err != nil {
+		t.Fatalf("install tar package: %v", err)
+	}
+	if row.PluginID != "test-plugin" {
+		t.Fatalf("unexpected plugin: %+v", row)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "plugins", "test-plugin", "1.0.0", "plugin.wasm")); err != nil {
+		t.Fatalf("plugin wasm missing: %v", err)
+	}
+}
+
+func TestInstallRejectsUnsafeTarPath(t *testing.T) {
+	manager, _, _ := testManager(t)
+	files := testPackageFiles()
+	files["../escape.txt"] = "unsafe"
+	body := buildTarPackage(t, files)
+	if _, err := manager.Install(context.Background(), bytes.NewReader(body), int64(len(body)), "upload"); err == nil {
+		t.Fatal("expected unsafe tar path to be rejected")
 	}
 }
 

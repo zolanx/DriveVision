@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"context"
 	"encoding/json"
@@ -83,21 +84,33 @@ func (m *Manager) InstallWithProgress(ctx context.Context, reader io.ReaderAt, s
 	if size <= 0 || size > maxPackageBytes {
 		return nil, fmt.Errorf("plugin package must be between 1 byte and %d bytes", maxPackageBytes)
 	}
-	archive, err := zip.NewReader(reader, size)
-	if err != nil {
-		return nil, fmt.Errorf("read plugin zip: %w", err)
-	}
-	if len(archive.File) == 0 || len(archive.File) > maxFiles {
+	archive, zipErr := zip.NewReader(reader, size)
+	var tarFiles map[string][]byte
+	var err error
+	if zipErr != nil {
+		tarFiles, err = readTarPackage(reader, size)
+		if err != nil {
+			return nil, fmt.Errorf("read plugin package: zip: %v; tar: %w", zipErr, err)
+		}
+	} else if len(archive.File) == 0 || len(archive.File) > maxFiles {
 		return nil, fmt.Errorf("plugin package must contain 1..%d files", maxFiles)
 	}
 
-	manifestFile, err := findManifest(archive)
-	if err != nil {
-		return nil, err
-	}
-	manifest, err := readManifest(manifestFile)
-	if err != nil {
-		return nil, err
+	var manifest Manifest
+	if archive != nil {
+		manifestFile, err := findManifest(archive)
+		if err != nil {
+			return nil, err
+		}
+		manifest, err = readManifest(manifestFile)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		manifest, err = readTarManifest(tarFiles)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := manifest.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid manifest: %w", err)
@@ -124,7 +137,12 @@ func (m *Manager) InstallWithProgress(ctx context.Context, reader io.ReaderAt, s
 	}
 	cleanup := func() { _ = os.RemoveAll(tempDir) }
 
-	if err := extract(archive, tempDir); err != nil {
+	if archive != nil {
+		err = extract(archive, tempDir)
+	} else {
+		err = extractTar(tarFiles, tempDir)
+	}
+	if err != nil {
 		cleanup()
 		return nil, err
 	}
@@ -536,6 +554,87 @@ func (m *Manager) ConfigView(row store.PluginInstallation, manifest Manifest) ma
 		secrets[field.Key] = err == nil && encrypted != ""
 	}
 	return map[string]any{"values": values, "secretConfigured": secrets}
+}
+
+func readTarPackage(reader io.ReaderAt, size int64) (map[string][]byte, error) {
+	archive := tar.NewReader(io.NewSectionReader(reader, 0, size))
+	files := make(map[string][]byte)
+	for {
+		header, err := archive.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if header.Typeflag == tar.TypeDir {
+			continue
+		}
+		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+			return nil, fmt.Errorf("file %s is not a regular file", header.Name)
+		}
+		name := strings.TrimPrefix(header.Name, "./")
+		if !safeRelative(name) {
+			return nil, fmt.Errorf("unsafe file path %q", header.Name)
+		}
+		if _, exists := files[name]; exists {
+			return nil, fmt.Errorf("duplicate file %s", name)
+		}
+		if len(files) >= maxFiles {
+			return nil, fmt.Errorf("plugin package must contain 1..%d files", maxFiles)
+		}
+		if header.Size < 0 || header.Size > maxFileBytes {
+			return nil, fmt.Errorf("file %s exceeds %d bytes", name, maxFileBytes)
+		}
+		body, err := io.ReadAll(io.LimitReader(archive, maxFileBytes+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(body) > maxFileBytes {
+			return nil, fmt.Errorf("file %s exceeds %d bytes", name, maxFileBytes)
+		}
+		files[name] = body
+	}
+	if len(files) == 0 {
+		return nil, fmt.Errorf("plugin package must contain 1..%d files", maxFiles)
+	}
+	return files, nil
+}
+
+func readTarManifest(files map[string][]byte) (Manifest, error) {
+	body, ok := files["manifest.json"]
+	if !ok {
+		return Manifest{}, errors.New("manifest.json not found at package root")
+	}
+	if len(body) > 1<<20 {
+		return Manifest{}, errors.New("manifest.json is too large")
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(body, &manifest); err != nil {
+		return Manifest{}, fmt.Errorf("decode manifest.json: %w", err)
+	}
+	return manifest, nil
+}
+
+func extractTar(files map[string][]byte, target string) error {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		if !safeRelative(name) {
+			return fmt.Errorf("unsafe file path %q", name)
+		}
+		path := filepath.Join(target, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, files[name], 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func findManifest(archive *zip.Reader) (*zip.File, error) {
