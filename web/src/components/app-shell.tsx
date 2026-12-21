@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
-  Bell,
   Blocks,
   CalendarDays,
   Clapperboard,
@@ -19,7 +18,7 @@ import {
   UserRound,
   X
 } from "lucide-react";
-import { logout, setCSRF, unreadCount, type Session } from "@/api";
+import { logout, setCSRF, type Session } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -30,6 +29,7 @@ import {
   DropdownMenuTrigger
 } from "@/components/ui/dropdown-menu";
 import { ThemePanel } from "@/components/theme-panel";
+import { NotificationBell } from "@/components/notification-bell";
 import { cn } from "@/lib/utils";
 
 const primaryGroups = [
@@ -79,7 +79,6 @@ export function AppShell({
   const [themeOpen, setThemeOpen] = useState(false);
   const [keyword, setKeyword] = useState("");
   const [signingOut, setSigningOut] = useState(false);
-  const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     setMenuOpen(false);
@@ -92,12 +91,6 @@ export function AppShell({
     }
     setKeyword("");
   }, [location.pathname, location.search]);
-
-  useEffect(() => {
-    unreadCount()
-      .then((result) => setUnread(result.count ?? 0))
-      .catch(() => setUnread(0));
-  }, [location.pathname]);
 
   const active = (href: string) => location.pathname === href || location.pathname.startsWith(`${href}/`);
   const displayName = session.username?.trim() || "管理员";
@@ -236,19 +229,7 @@ export function AppShell({
             >
               <Palette />
             </Button>
-            <Link
-              to="/notifications"
-              className="relative grid size-8 place-items-center rounded-control text-ink-secondary hover:bg-surface-hover hover:text-ink"
-              aria-label="通知"
-              title="通知"
-            >
-              <Bell className="size-4" />
-              {unread > 0 ? (
-                <span className="absolute -right-0.5 -top-0.5 grid min-w-4 place-items-center rounded-full bg-danger px-1 text-[10px] font-semibold leading-4 text-white">
-                  {unread > 99 ? "99+" : unread}
-                </span>
-              ) : null}
-            </Link>
+            <NotificationBell />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button

@@ -435,10 +435,13 @@ export interface LibraryItem {
   files: LibraryFile[];
 }
 
+export type NotificationSeverity = "info" | "warning" | "error";
+
 export interface NotificationRow {
   id: number;
   eventCode: string;
-  severity: "info" | "warning" | "error";
+  eventLabel: string;
+  severity: NotificationSeverity;
   title: string;
   body: string;
   linkPath: string | null;
@@ -446,6 +449,19 @@ export interface NotificationRow {
   dedupeKey: string | null;
   readAt: string | null;
   createdAt: string;
+}
+
+export interface NotificationListResult {
+  items: NotificationRow[];
+  nextCursor: number | null;
+  unreadCount: number;
+}
+
+export interface NotificationListOptions {
+  limit?: number;
+  cursor?: number | null;
+  unread?: boolean;
+  severity?: NotificationSeverity;
 }
 
 export interface InspectionRun {
@@ -849,12 +865,24 @@ export const taskDetail = (kind: string, id: number) =>
 export const stopTask = (kind: string, id: number) =>
   post(`/api/tasks/${kind}/${id}/stop`);
 
-export const listNotifications = (unread = false) =>
-  get<NotificationRow[]>(`/api/notifications?${new URLSearchParams({ unread: String(unread) })}`);
+export const listNotifications = (options: NotificationListOptions = {}) => {
+  const params = new URLSearchParams({ limit: String(options.limit ?? 30) });
+  if (options.cursor) params.set("cursor", String(options.cursor));
+  if (options.unread) params.set("unread", "true");
+  if (options.severity) params.set("severity", options.severity);
+  return get<NotificationListResult>(`/api/notifications?${params.toString()}`);
+};
 export const unreadCount = () => get<{ count: number }>("/api/notifications/unread-count");
-export const markRead = (ids: number[]) => post("/api/notifications/read", { ids });
-export const deleteNotifications = (ids: number[]) =>
-  del(`/api/notifications?ids=${ids.join(",")}`);
+export const markNotificationsRead = (ids: number[]) =>
+  post("/api/notifications/read", { ids });
+export const markAllNotificationsRead = () =>
+  post("/api/notifications/read", { all: true });
+export const deleteNotifications = (ids: number[] = []) =>
+  del<{ deleted: number }>(
+    ids.length > 0
+      ? `/api/notifications?ids=${ids.join(",")}`
+      : "/api/notifications"
+  );
 
 export const getCalendar = (month: string) =>
   get<{ month: string; items: Array<Record<string, unknown>> }>(`/api/calendar?month=${month}`);

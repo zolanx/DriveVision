@@ -10,22 +10,38 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/zolanx/drivevision/internal/store"
 )
 
 const notificationChannelOrderKey = "notificationChannelOrder"
 
 type NotificationView struct {
-	ID        int64          `json:"id"`
-	EventCode string         `json:"eventCode"`
-	Severity  string         `json:"severity"`
-	Title     string         `json:"title"`
-	Body      string         `json:"body"`
-	LinkPath  *string        `json:"linkPath"`
-	Metadata  map[string]any `json:"metadata"`
-	DedupeKey *string        `json:"dedupeKey"`
-	ReadAt    *time.Time     `json:"readAt"`
-	CreatedAt time.Time      `json:"createdAt"`
+	ID         int64          `json:"id"`
+	EventCode  string         `json:"eventCode"`
+	EventLabel string         `json:"eventLabel"`
+	Severity   string         `json:"severity"`
+	Title      string         `json:"title"`
+	Body       string         `json:"body"`
+	LinkPath   *string        `json:"linkPath"`
+	Metadata   map[string]any `json:"metadata"`
+	DedupeKey  *string        `json:"dedupeKey"`
+	ReadAt     *time.Time     `json:"readAt"`
+	CreatedAt  time.Time      `json:"createdAt"`
+}
+
+type NotificationListQuery struct {
+	Limit      int
+	Cursor     *int64
+	UnreadOnly bool
+	Severity   string
+}
+
+type NotificationListResult struct {
+	Items       []NotificationView `json:"items"`
+	NextCursor  *int64             `json:"nextCursor"`
+	UnreadCount int64              `json:"unreadCount"`
 }
 
 func notificationView(row store.Notification) NotificationView {
@@ -35,29 +51,61 @@ func notificationView(row store.Notification) NotificationView {
 		metadata = map[string]any{}
 	}
 	return NotificationView{
-		ID: row.ID, EventCode: row.EventCode, Severity: row.Severity, Title: row.Title,
+		ID: row.ID, EventCode: row.EventCode, EventLabel: notificationEventLabel(row.EventCode),
+		Severity: row.Severity, Title: row.Title,
 		Body: row.Body, LinkPath: row.LinkPath, Metadata: metadata, DedupeKey: row.DedupeKey,
 		ReadAt: row.ReadAt, CreatedAt: row.CreatedAt,
 	}
 }
 
-func (s *Service) ListNotifications(ctx context.Context, limit, offset int, unreadOnly bool) ([]NotificationView, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
+func notificationEventLabel(eventCode string) string {
+	for _, event := range notificationEventDefinitions {
+		if event.Code == eventCode {
+			return event.Label
+		}
 	}
-	query := s.Store.DB.WithContext(ctx).Order("created_at desc").Limit(limit).Offset(offset)
-	if unreadOnly {
+	return eventCode
+}
+
+func (s *Service) ListNotifications(ctx context.Context, options NotificationListQuery) (NotificationListResult, error) {
+	limit := options.Limit
+	if limit <= 0 || limit > 50 {
+		limit = 30
+	}
+	query := s.Store.DB.WithContext(ctx).Model(&store.Notification{}).Order("id desc").Limit(limit + 1)
+	if options.Cursor != nil && *options.Cursor > 0 {
+		query = query.Where("id < ?", *options.Cursor)
+	}
+	if options.UnreadOnly {
 		query = query.Where("read_at IS NULL")
+	}
+	if options.Severity != "" {
+		query = query.Where("severity = ?", options.Severity)
 	}
 	var rows []store.Notification
 	if err := query.Find(&rows).Error; err != nil {
-		return nil, err
+		return NotificationListResult{}, err
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
 	}
 	output := make([]NotificationView, 0, len(rows))
 	for _, row := range rows {
 		output = append(output, notificationView(row))
 	}
-	return output, nil
+	var nextCursor *int64
+	if hasMore && len(rows) > 0 {
+		value := rows[len(rows)-1].ID
+		nextCursor = &value
+	}
+	unreadCount, err := s.UnreadNotificationCount(ctx)
+	if err != nil {
+		return NotificationListResult{}, err
+	}
+	return NotificationListResult{
+		Items: output, NextCursor: nextCursor, UnreadCount: unreadCount,
+	}, nil
 }
 
 func (s *Service) UnreadNotificationCount(ctx context.Context) (int64, error) {
@@ -66,12 +114,42 @@ func (s *Service) UnreadNotificationCount(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-func (s *Service) MarkNotificationsRead(ctx context.Context, ids []int64) error {
-	query := s.Store.DB.WithContext(ctx).Model(&store.Notification{})
-	if len(ids) > 0 {
+func (s *Service) MarkNotificationsRead(ctx context.Context, ids []int64, all bool) error {
+	if !all && len(ids) == 0 {
+		return nil
+	}
+	query := s.Store.DB.WithContext(ctx).Model(&store.Notification{}).Where("read_at IS NULL")
+	if !all {
 		query = query.Where("id IN ?", ids)
 	}
 	return query.Updates(map[string]any{"read_at": time.Now().UTC(), "updated_at": time.Now().UTC()}).Error
+}
+
+func (s *Service) DeleteNotifications(ctx context.Context, ids []int64) (int64, error) {
+	var deleted int64
+	err := s.Store.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		query := tx.Model(&store.Notification{}).Select("id")
+		if len(ids) > 0 {
+			query = query.Where("id IN ?", ids)
+		}
+		var notificationIDs []int64
+		if err := query.Pluck("id", &notificationIDs).Error; err != nil {
+			return err
+		}
+		if len(notificationIDs) == 0 {
+			return nil
+		}
+		if err := tx.Where("notification_id IN ?", notificationIDs).Delete(&store.NotificationDelivery{}).Error; err != nil {
+			return err
+		}
+		result := tx.Where("id IN ?", notificationIDs).Delete(&store.Notification{})
+		if result.Error != nil {
+			return result.Error
+		}
+		deleted = result.RowsAffected
+		return nil
+	})
+	return deleted, err
 }
 
 func (s *Service) Notify(ctx context.Context, eventCode, severity, title, body, linkPath, dedupeKey string, metadata map[string]any) (*store.Notification, error) {

@@ -5,21 +5,29 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/zolanx/drivevision/internal/store"
+	"github.com/zolanx/drivevision/internal/domain"
 )
 
 func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticate(w, r) {
 		return
 	}
-	items, err := s.service.ListNotifications(
-		r.Context(), queryInt(r, "limit", 50), queryInt(r, "offset", 0), boolParam(r, "unread"),
-	)
+	severity := strings.TrimSpace(r.URL.Query().Get("severity"))
+	if severity != "" && severity != "info" && severity != "warning" && severity != "error" {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "通知级别不合法。")
+		return
+	}
+	result, err := s.service.ListNotifications(r.Context(), domain.NotificationListQuery{
+		Limit:      queryInt(r, "limit", 30),
+		Cursor:     queryInt64(r, "cursor"),
+		UnreadOnly: boolParam(r, "unread"),
+		Severity:   severity,
+	})
 	if err != nil {
 		writeAppError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, items)
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleUnreadNotificationCount(w http.ResponseWriter, r *http.Request) {
@@ -40,12 +48,17 @@ func (s *Server) handleMarkNotificationsRead(w http.ResponseWriter, r *http.Requ
 	}
 	var input struct {
 		IDs []int64 `json:"ids"`
+		All bool    `json:"all"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求参数不合法。")
 		return
 	}
-	if err := s.service.MarkNotificationsRead(r.Context(), input.IDs); err != nil {
+	if !input.All && len(input.IDs) == 0 {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请提供通知 ID 或全部已读标记。")
+		return
+	}
+	if err := s.service.MarkNotificationsRead(r.Context(), input.IDs, input.All); err != nil {
 		writeAppError(w, err)
 		return
 	}
@@ -56,8 +69,9 @@ func (s *Server) handleDeleteNotifications(w http.ResponseWriter, r *http.Reques
 	if !s.authenticateMutation(w, r) {
 		return
 	}
+	rawIDs := strings.TrimSpace(r.URL.Query().Get("ids"))
 	var ids []int64
-	for _, value := range strings.Split(r.URL.Query().Get("ids"), ",") {
+	for _, value := range strings.Split(rawIDs, ",") {
 		if value == "" {
 			continue
 		}
@@ -65,13 +79,14 @@ func (s *Server) handleDeleteNotifications(w http.ResponseWriter, r *http.Reques
 			ids = append(ids, id)
 		}
 	}
-	query := s.store.DB.WithContext(r.Context())
-	if len(ids) > 0 {
-		query = query.Where("id IN ?", ids)
+	if rawIDs != "" && len(ids) == 0 {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "通知 ID 不合法。")
+		return
 	}
-	if err := query.Delete(&store.Notification{}).Error; err != nil {
+	deleted, err := s.service.DeleteNotifications(r.Context(), ids)
+	if err != nil {
 		writeAppError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": deleted})
 }

@@ -19,7 +19,7 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /web/dist ./web/dist
-ARG VERSION=1.1.1
+ARG VERSION=1.2.0
 RUN CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/zolanx/drivevision/internal/api.Version=${VERSION}" \
       -o /out/drivevision ./cmd/drivevision

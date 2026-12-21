@@ -109,12 +109,139 @@ func TestNotificationChannelDeliveryAndDedupe(t *testing.T) {
 	if err != nil || unread != 1 {
 		t.Fatalf("unread count = %d, err = %v", unread, err)
 	}
-	if err := service.MarkNotificationsRead(context.Background(), []int64{notification.ID}); err != nil {
+	if err := service.MarkNotificationsRead(context.Background(), []int64{notification.ID}, false); err != nil {
 		t.Fatalf("mark read: %v", err)
 	}
 	unread, err = service.UnreadNotificationCount(context.Background())
 	if err != nil || unread != 0 {
 		t.Fatalf("unread after read = %d, err = %v", unread, err)
+	}
+}
+
+func TestNotificationListCursorFiltersAndLabels(t *testing.T) {
+	service, _, _ := notificationTestService(t)
+	ctx := context.Background()
+	first, err := service.Notify(ctx, "inspection.succeeded", "info", "第一条", "", "", "label-1", nil)
+	if err != nil {
+		t.Fatalf("notify first: %v", err)
+	}
+	if _, err := service.Notify(ctx, "inspection.failed", "error", "第二条", "", "", "label-2", nil); err != nil {
+		t.Fatalf("notify second: %v", err)
+	}
+	unknown, err := service.Notify(ctx, "custom.unknown", "warning", "第三条", "", "", "label-3", nil)
+	if err != nil {
+		t.Fatalf("notify third: %v", err)
+	}
+	if _, err := service.Notify(ctx, "plugin.run_finished", "info", "第四条", "", "", "label-4", nil); err != nil {
+		t.Fatalf("notify fourth: %v", err)
+	}
+	if err := service.MarkNotificationsRead(ctx, []int64{first.ID}, false); err != nil {
+		t.Fatalf("mark first read: %v", err)
+	}
+
+	page, err := service.ListNotifications(ctx, NotificationListQuery{Limit: 2})
+	if err != nil {
+		t.Fatalf("list first page: %v", err)
+	}
+	if len(page.Items) != 2 || page.NextCursor == nil || page.UnreadCount != 3 {
+		t.Fatalf("unexpected first page: %+v", page)
+	}
+	if page.Items[0].EventLabel != "插件任务完成" || page.Items[1].EventLabel != "custom.unknown" {
+		t.Fatalf("unexpected event labels: %q, %q", page.Items[0].EventLabel, page.Items[1].EventLabel)
+	}
+
+	next, err := service.ListNotifications(ctx, NotificationListQuery{Limit: 2, Cursor: page.NextCursor})
+	if err != nil {
+		t.Fatalf("list second page: %v", err)
+	}
+	if len(next.Items) != 2 || next.NextCursor != nil {
+		t.Fatalf("unexpected second page: %+v", next)
+	}
+
+	warnings, err := service.ListNotifications(ctx, NotificationListQuery{Limit: 10, Severity: "warning"})
+	if err != nil {
+		t.Fatalf("list warnings: %v", err)
+	}
+	if len(warnings.Items) != 1 || warnings.Items[0].ID != unknown.ID || warnings.Items[0].EventLabel != "custom.unknown" {
+		t.Fatalf("unexpected warning result: %+v", warnings)
+	}
+
+	unread, err := service.ListNotifications(ctx, NotificationListQuery{Limit: 10, UnreadOnly: true})
+	if err != nil {
+		t.Fatalf("list unread: %v", err)
+	}
+	if len(unread.Items) != 3 || unread.UnreadCount != 3 {
+		t.Fatalf("unexpected unread result: %+v", unread)
+	}
+}
+
+func TestNotificationMarkAllAndDeleteCascades(t *testing.T) {
+	service, db, _ := notificationTestService(t)
+	ctx := context.Background()
+	enabled := true
+	channel, err := service.SaveNotificationChannel(ctx, 0, ChannelInput{
+		Kind: "wecom_robot", Name: "删除测试", Enabled: &enabled,
+		EventCodes: []string{"subscription.updated"},
+		Config:     map[string]any{"webhookUrl": "https://example.invalid/webhook"},
+	})
+	if err != nil {
+		t.Fatalf("save channel: %v", err)
+	}
+	first, err := service.Notify(ctx, "subscription.updated", "info", "第一条", "", "", "delete-1", nil)
+	if err != nil {
+		t.Fatalf("notify first: %v", err)
+	}
+	second, err := service.Notify(ctx, "subscription.updated", "info", "第二条", "", "", "delete-2", nil)
+	if err != nil {
+		t.Fatalf("notify second: %v", err)
+	}
+	if err := service.MarkNotificationsRead(ctx, nil, false); err != nil {
+		t.Fatalf("empty mark read: %v", err)
+	}
+	unreadBeforeAll, err := service.UnreadNotificationCount(ctx)
+	if err != nil || unreadBeforeAll != 2 {
+		t.Fatalf("unread after empty mark read = %d, err = %v", unreadBeforeAll, err)
+	}
+	if err := service.MarkNotificationsRead(ctx, nil, true); err != nil {
+		t.Fatalf("mark all read: %v", err)
+	}
+	unread, err := service.UnreadNotificationCount(ctx)
+	if err != nil || unread != 0 {
+		t.Fatalf("unread after mark all = %d, err = %v", unread, err)
+	}
+
+	var before int64
+	if err := db.DB.Model(&store.NotificationDelivery{}).Where("channel_id = ?", channel.ID).Count(&before).Error; err != nil {
+		t.Fatalf("count deliveries before delete: %v", err)
+	}
+	if before != 2 {
+		t.Fatalf("delivery count before delete = %d, want 2", before)
+	}
+	deleted, err := service.DeleteNotifications(ctx, []int64{first.ID})
+	if err != nil || deleted != 1 {
+		t.Fatalf("delete first = %d, err = %v", deleted, err)
+	}
+	var after int64
+	if err := db.DB.Model(&store.NotificationDelivery{}).Where("channel_id = ?", channel.ID).Count(&after).Error; err != nil {
+		t.Fatalf("count deliveries after delete: %v", err)
+	}
+	if after != 1 {
+		t.Fatalf("delivery count after delete = %d, want 1", after)
+	}
+	deleted, err = service.DeleteNotifications(ctx, nil)
+	if err != nil || deleted != 1 {
+		t.Fatalf("delete remaining = %d, err = %v", deleted, err)
+	}
+	var notifications int64
+	var deliveries int64
+	if err := db.DB.Model(&store.Notification{}).Where("id = ?", second.ID).Count(&notifications).Error; err != nil {
+		t.Fatalf("count notifications: %v", err)
+	}
+	if err := db.DB.Model(&store.NotificationDelivery{}).Count(&deliveries).Error; err != nil {
+		t.Fatalf("count deliveries: %v", err)
+	}
+	if notifications != 0 || deliveries != 0 {
+		t.Fatalf("remaining notifications = %d, deliveries = %d", notifications, deliveries)
 	}
 }
 

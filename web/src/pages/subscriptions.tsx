@@ -13,7 +13,9 @@ import {
   type CatalogEntry
 } from "../api";
 import { ErrorBox, Loading } from "../ui";
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SubscriptionCardMenu } from "@/components/subscription-card-menu";
 import type { CancelableSeason } from "@/components/subscription-cancel-dialog";
 import {
@@ -22,11 +24,14 @@ import {
   type MediaIdentity
 } from "@/lib/media-routes";
 
+type SubscriptionFilter = "all" | "active" | "completed";
+
 export default function SubscriptionsPage() {
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
   const [currentAccountName, setCurrentAccountName] = useState("当前用户");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<SubscriptionFilter>("all");
 
   async function load() {
     setError("");
@@ -50,8 +55,21 @@ export default function SubscriptionsPage() {
 
   if (loading) return <Loading />;
 
-  const movies = entries.filter((entry) => entry.mediaType === "movie");
-  const shows = entries.filter((entry) => entry.mediaType === "tv");
+  const counts: Record<SubscriptionFilter, number> = {
+    all: entries.length,
+    active: entries.filter(
+      (entry) => entry.subscriptionStatus === "active"
+    ).length,
+    completed: entries.filter(
+      (entry) => entry.subscriptionStatus === "completed"
+    ).length
+  };
+  const visibleEntries =
+    filter === "all"
+      ? entries
+      : entries.filter((entry) => entry.subscriptionStatus === filter);
+  const movies = visibleEntries.filter((entry) => entry.mediaType === "movie");
+  const shows = visibleEntries.filter((entry) => entry.mediaType === "tv");
 
   return (
     <>
@@ -71,43 +89,91 @@ export default function SubscriptionsPage() {
           }
         />
       ) : (
-        <div className="grid gap-7">
-          {shows.length > 0 ? (
-            <section>
-              <h2 className="subscription-section-title">
-                电视剧
-                <span className="section-count">{shows.length}</span>
-              </h2>
-              <div className="subscription-grid">
-                {shows.map((entry) => (
-                  <TvSubscriptionCard
-                    entry={entry}
-                    currentAccountName={currentAccountName}
-                    onChanged={() => void load()}
-                    key={`${entry.metadataSource}-${entry.mediaType}-${entry.externalId}`}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
-          {movies.length > 0 ? (
-            <section>
-              <h2 className="subscription-section-title">
-                电影
-                <span className="section-count">{movies.length}</span>
-              </h2>
-              <div className="subscription-grid">
-                {movies.map((entry) => (
-                  <SubscriptionCard
-                    entry={entry}
-                    currentAccountName={currentAccountName}
-                    onChanged={() => void load()}
-                    key={`${entry.metadataSource}-${entry.mediaType}-${entry.externalId}`}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
+        <div className="grid gap-5">
+          <Tabs
+            value={filter}
+            onValueChange={(value) =>
+              setFilter(value as SubscriptionFilter)
+            }
+          >
+            <TabsList aria-label="订阅状态">
+              {(
+                [
+                  ["all", "全部"],
+                  ["active", "订阅中"],
+                  ["completed", "已完成"]
+                ] as const
+              ).map(([value, label]) => (
+                <TabsTrigger key={value} value={value}>
+                  {label}
+                  <span className="text-[10px] tabular-nums text-ink-muted">
+                    {counts[value]}
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          {visibleEntries.length === 0 ? (
+            <EmptyState
+              icon={<Clapperboard size={25} />}
+              title={
+                filter === "active" ? "没有订阅中的作品" : "没有已完成的作品"
+              }
+              description={
+                filter === "active"
+                  ? "当前没有仍在巡检的订阅。"
+                  : "当前没有已完成的订阅。"
+              }
+              action={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setFilter("all")}
+                >
+                  查看全部订阅
+                </Button>
+              }
+            />
+          ) : (
+            <div className="grid gap-7">
+              {shows.length > 0 ? (
+                <section>
+                  <h2 className="subscription-section-title">
+                    电视剧
+                    <span className="section-count">{shows.length}</span>
+                  </h2>
+                  <div className="subscription-grid">
+                    {shows.map((entry) => (
+                      <TvSubscriptionCard
+                        entry={entry}
+                        currentAccountName={currentAccountName}
+                        onChanged={() => void load()}
+                        key={`${entry.metadataSource}-${entry.mediaType}-${entry.externalId}`}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+              {movies.length > 0 ? (
+                <section>
+                  <h2 className="subscription-section-title">
+                    电影
+                    <span className="section-count">{movies.length}</span>
+                  </h2>
+                  <div className="subscription-grid">
+                    {movies.map((entry) => (
+                      <SubscriptionCard
+                        entry={entry}
+                        currentAccountName={currentAccountName}
+                        onChanged={() => void load()}
+                        key={`${entry.metadataSource}-${entry.mediaType}-${entry.externalId}`}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ) : null}
+            </div>
+          )}
         </div>
       )}
     </>
