@@ -177,7 +177,10 @@ func (m *Manager) InstallWithProgress(ctx context.Context, reader io.ReaderAt, s
 		return nil, fmt.Errorf("activate plugin package: %w", err)
 	}
 
-	enabled := manifest.Activation != "toggle"
+	enabled := true
+	if previous != nil && manifest.Activation == "toggle" {
+		enabled = previous.Enabled
+	}
 	manifestJSON, err := json.Marshal(manifest)
 	if err != nil {
 		_ = os.RemoveAll(targetDir)

@@ -106,13 +106,16 @@ func TestInstallListEnableUninstall(t *testing.T) {
 	if err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	if row.PluginID != "test-plugin" || row.Enabled {
+	if row.PluginID != "test-plugin" || !row.Enabled {
 		t.Fatalf("unexpected row: %+v", row)
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "plugins", "test-plugin", "1.0.0", "plugin.wasm")); err != nil {
 		t.Fatalf("plugin wasm missing: %v", err)
 	}
 
+	if err := manager.SetEnabled(ctx, "test-plugin", false); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
 	if err := manager.SetEnabled(ctx, "test-plugin", true); err != nil {
 		t.Fatalf("enable: %v", err)
 	}
@@ -148,8 +151,30 @@ func TestInstallTarPackage(t *testing.T) {
 	if row.PluginID != "test-plugin" {
 		t.Fatalf("unexpected plugin: %+v", row)
 	}
+	if !row.Enabled {
+		t.Fatalf("installed plugin should be enabled by default: %+v", row)
+	}
 	if _, err := os.Stat(filepath.Join(dataDir, "plugins", "test-plugin", "1.0.0", "plugin.wasm")); err != nil {
 		t.Fatalf("plugin wasm missing: %v", err)
+	}
+}
+
+func TestUpdatePreservesDisabledTogglePlugin(t *testing.T) {
+	manager, _, _ := testManager(t)
+	ctx := context.Background()
+	body := buildPackage(t)
+	if _, err := manager.Install(ctx, bytes.NewReader(body), int64(len(body)), "upload"); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := manager.SetEnabled(ctx, "test-plugin", false); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	row, err := manager.Install(ctx, bytes.NewReader(body), int64(len(body)), "upload")
+	if err != nil {
+		t.Fatalf("reinstall: %v", err)
+	}
+	if row.Enabled {
+		t.Fatalf("update should preserve disabled state: %+v", row)
 	}
 }
 

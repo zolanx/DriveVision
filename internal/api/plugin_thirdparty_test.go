@@ -456,10 +456,6 @@ func TestThirdPartyWasmPluginEndToEnd(t *testing.T) {
 		return response.StatusCode, result
 	}
 
-	if status, _ := rpc("echo", map[string]any{"value": "hello"}); status != http.StatusConflict {
-		t.Fatalf("expected disabled plugin to return 409, got %d", status)
-	}
-
 	enable := func(enabled bool) {
 		action := "enable"
 		if !enabled {
@@ -478,6 +474,10 @@ func TestThirdPartyWasmPluginEndToEnd(t *testing.T) {
 		if response.StatusCode != http.StatusOK {
 			t.Fatalf("%s plugin status: %d", action, response.StatusCode)
 		}
+	}
+	enable(false)
+	if status, _ := rpc("echo", map[string]any{"value": "hello"}); status != http.StatusConflict {
+		t.Fatalf("expected disabled plugin to return 409, got %d", status)
 	}
 	enable(true)
 

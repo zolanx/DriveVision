@@ -153,7 +153,7 @@ export default function SettingsPage() {
   const toast = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [form, setForm] = useState<Settings | null>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTab>("inspection");
+  const [activeTab, setActiveTab] = useState<SettingsTab>("system");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [pendingGroup, setPendingGroup] = useState<SaveGroup | null>(null);
@@ -535,7 +535,7 @@ export default function SettingsPage() {
   return (
     <section className="space-y-4">
       <Tabs value={activeTab} onValueChange={(value) => { setActiveTab(value as SettingsTab); setError(""); }}>
-        <TabsList className="flex h-auto flex-wrap">
+        <TabsList className="sticky top-14 z-20 flex h-auto w-fit max-w-full flex-wrap">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             return (
