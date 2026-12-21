@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 )
 
 const (
@@ -311,7 +312,7 @@ func ValidateURL(raw string) (string, error) {
 }
 
 func ValidateBypass(raw string) error {
-	for _, item := range strings.Split(raw, ",") {
+	for _, item := range splitBypassEntries(raw) {
 		entry := strings.TrimSpace(item)
 		if entry == "" || entry == "*" {
 			continue
@@ -358,7 +359,7 @@ func bypass(host, bypassList string) bool {
 	if host == "" {
 		return true
 	}
-	for _, raw := range strings.Split(bypassList, ",") {
+	for _, raw := range splitBypassEntries(bypassList) {
 		entry := strings.ToLower(strings.TrimSpace(raw))
 		if entry == "" {
 			continue
@@ -386,6 +387,12 @@ func bypass(host, bypassList string) bool {
 		}
 	}
 	return false
+}
+
+func splitBypassEntries(raw string) []string {
+	return strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || unicode.IsSpace(r)
+	})
 }
 
 func isLocalOrPrivate(host string) bool {

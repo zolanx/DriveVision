@@ -74,6 +74,21 @@ func TestResolveBypassWinsOverGitHubCustomProxy(t *testing.T) {
 	}
 }
 
+func TestResolveBypassAcceptsOneEntryPerLine(t *testing.T) {
+	cfg := Config{
+		Global: Endpoint{URL: "http://global.proxy:8080"},
+		Bypass: "localhost\n.example.org\n192.168.0.0/16",
+	}
+	target, _ := url.Parse("https://api.example.org/file")
+	resolved, err := Resolve(cfg, target)
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if resolved.Proxy != nil || resolved.Route != RouteDirect {
+		t.Fatalf("expected newline-separated bypass to route directly, got %+v", resolved)
+	}
+}
+
 func TestResolveGitHubDirectMode(t *testing.T) {
 	cfg := Config{Global: Endpoint{URL: "http://global.proxy:8080"}, GitHubMode: GitHubModeDirect}
 	for _, raw := range []string{"https://github.com", "https://raw.githubusercontent.com", "https://objects.githubusercontent.com"} {
@@ -126,7 +141,10 @@ func TestValidateProxyInputs(t *testing.T) {
 	if err := ValidateBypass("localhost, .example.com, 10.0.0.0/8, 192.168.1.10"); err != nil {
 		t.Fatalf("valid bypass rejected: %v", err)
 	}
-	for _, raw := range []string{"localhost:8080", "http://example.com", "bad host"} {
+	if err := ValidateBypass("localhost 127.0.0.0/8\n10.0.0.0/8\t172.16.0.0/12"); err != nil {
+		t.Fatalf("whitespace-separated bypass rejected: %v", err)
+	}
+	for _, raw := range []string{"localhost:8080", "http://example.com", "bad_host"} {
 		if err := ValidateBypass(raw); err == nil {
 			t.Fatalf("ValidateBypass(%q) should fail", raw)
 		}

@@ -83,6 +83,19 @@ const saveNotices: Record<SaveGroup, string> = {
   naming: "整理命名已保存。新规则用于后续入库与手动重新整理，不会自动重命名已有文件。"
 };
 
+const githubProxyModeOptions: Array<{ value: Settings["githubProxyMode"]; label: string }> = [
+  { value: "global", label: "跟随全局" },
+  { value: "direct", label: "直连" },
+  { value: "custom", label: "自定义" }
+];
+
+type GlobalProxyMode = "direct" | "custom";
+
+const globalProxyModeOptions: Array<{ value: GlobalProxyMode; label: string }> = [
+  { value: "direct", label: "直连" },
+  { value: "custom", label: "自定义" }
+];
+
 const subtitleLanguageOptions = [
   { value: "zh-CN", label: "简体中文" },
   { value: "zh-TW", label: "繁体中文" },
@@ -132,6 +145,10 @@ function splitList(value: string) {
   return value.split(",").map((item) => item.trim()).filter(Boolean);
 }
 
+function normalizeProxyNoProxy(value: string) {
+  return value.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean).join("\n");
+}
+
 export default function SettingsPage() {
   const toast = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -162,6 +179,7 @@ export default function SettingsPage() {
   const [clearGithubProxyPassword, setClearGithubProxyPassword] = useState(false);
   const [proxyTesting, setProxyTesting] = useState<"global" | "github" | null>(null);
   const [proxyTestResult, setProxyTestResult] = useState<Record<string, { ok: boolean; message: string }>>({});
+  const [globalProxyMode, setGlobalProxyMode] = useState<GlobalProxyMode>("direct");
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -179,7 +197,8 @@ export default function SettingsPage() {
       const value = await getSettings();
       if (!mountedRef.current) return;
       setSettings(value);
-      setForm(value);
+      setGlobalProxyMode(value.proxyUrl.trim() ? "custom" : "direct");
+      setForm({ ...value, proxyNoProxy: normalizeProxyNoProxy(value.proxyNoProxy) });
       setInspectionDraft(nextAvailableInspectionTime(value.inspectionTimes ?? []));
       setSourcePreferencesText((value.sourcePreferences ?? []).join(", "));
       setJyingApiKey("");
@@ -202,6 +221,10 @@ export default function SettingsPage() {
 
   async function saveGroup(group: SaveGroup, payload?: Record<string, unknown>, successMessage?: string) {
     if (!form) return false;
+    if (group === "proxy" && globalProxyMode === "custom" && !form.proxyUrl.trim()) {
+      toast.error("请填写全局代理地址。");
+      return false;
+    }
     setPendingGroup(group);
     setError("");
     try {
@@ -232,6 +255,7 @@ export default function SettingsPage() {
         setForm((current) => current ? { ...current, appBaseUrl: next.appBaseUrl } : current);
       }
       if (group === "proxy") {
+        setGlobalProxyMode(next.proxyUrl.trim() ? "custom" : "direct");
         setProxyPasswordDraft("");
         setGithubProxyPasswordDraft("");
         setClearProxyPassword(false);
@@ -255,19 +279,21 @@ export default function SettingsPage() {
         return {
           appBaseUrl: form.appBaseUrl
         };
-      case "proxy":
+      case "proxy": {
+        const customGlobal = globalProxyMode === "custom";
         return {
-          proxyUrl: form.proxyUrl.trim(),
-          proxyUsername: form.proxyUsername.trim(),
-          proxyPassword: clearProxyPassword ? "" : proxyPasswordDraft || undefined,
-          clearProxyPassword,
+          proxyUrl: customGlobal ? form.proxyUrl.trim() : "",
+          proxyUsername: customGlobal ? form.proxyUsername.trim() : "",
+          proxyPassword: customGlobal ? (clearProxyPassword ? "" : proxyPasswordDraft || undefined) : undefined,
+          clearProxyPassword: customGlobal ? clearProxyPassword : true,
           githubProxyMode: form.githubProxyMode,
           githubProxyUrl: form.githubProxyUrl.trim(),
           githubProxyUsername: form.githubProxyUsername.trim(),
           githubProxyPassword: clearGithubProxyPassword ? "" : githubProxyPasswordDraft || undefined,
           clearGithubProxyPassword,
-          proxyNoProxy: form.proxyNoProxy.trim()
+          proxyNoProxy: normalizeProxyNoProxy(form.proxyNoProxy)
         };
+      }
       case "inspection":
         return { inspectionTimes: form.inspectionTimes, inspectionConcurrency: form.inspectionConcurrency };
       case "inspectionPreferences":
@@ -449,6 +475,10 @@ export default function SettingsPage() {
 
   async function runProxyTest(kind: "global" | "github") {
     if (!form) return;
+    const globalURL = globalProxyMode === "custom" ? form.proxyUrl.trim() : "";
+    const globalUsername = globalProxyMode === "custom" ? form.proxyUsername.trim() : "";
+    const globalPassword = globalProxyMode === "custom" ? proxyPasswordDraft || undefined : undefined;
+    const globalClearPassword = globalProxyMode === "direct" || clearProxyPassword;
     setProxyTesting(kind);
     const key = kind;
     setProxyTestResult((current) => {
@@ -462,19 +492,19 @@ export default function SettingsPage() {
           ? {
               scope: "global",
               mode: "global",
-              url: form.proxyUrl.trim(),
-              username: form.proxyUsername.trim(),
-              password: proxyPasswordDraft || undefined,
-              clearPassword: clearProxyPassword,
+              url: globalURL,
+              username: globalUsername,
+              password: globalPassword,
+              clearPassword: globalClearPassword,
               bypass: form.proxyNoProxy.trim()
             }
           : {
               scope: "github",
               mode: form.githubProxyMode,
-              url: form.githubProxyMode === "custom" ? form.githubProxyUrl.trim() : form.proxyUrl.trim(),
-              username: form.githubProxyMode === "custom" ? form.githubProxyUsername.trim() : form.proxyUsername.trim(),
-              password: form.githubProxyMode === "custom" ? (githubProxyPasswordDraft || undefined) : (proxyPasswordDraft || undefined),
-              clearPassword: form.githubProxyMode === "custom" ? clearGithubProxyPassword : clearProxyPassword,
+              url: form.githubProxyMode === "custom" ? form.githubProxyUrl.trim() : globalURL,
+              username: form.githubProxyMode === "custom" ? form.githubProxyUsername.trim() : globalUsername,
+              password: form.githubProxyMode === "custom" ? (githubProxyPasswordDraft || undefined) : globalPassword,
+              clearPassword: form.githubProxyMode === "custom" ? clearGithubProxyPassword : globalClearPassword,
               bypass: form.proxyNoProxy.trim()
             }
       );
@@ -548,105 +578,164 @@ export default function SettingsPage() {
             <h3 className="m-0 text-[15px] font-semibold">代理</h3>
             <p className="mb-4 mt-1 text-xs text-ink-muted">后端所有外网请求的代理规则。本机、回环地址和私有网段始终直连。</p>
             <h4 className="m-0 text-sm font-semibold">全局代理</h4>
-            <p className="mb-4 mt-1 text-xs text-ink-muted">填写后，所有未命中不代理地址或 GitHub 独立规则的后端请求都走这个代理。</p>
-            <div className="grid gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="proxy-url">代理服务器</Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="proxy-url"
-                    value={form.proxyUrl}
-                    placeholder="http://127.0.0.1:7890"
-                    onChange={(event) => {
-                      update("proxyUrl", event.target.value);
-                      setProxyTestResult((current) => ({ ...current, global: undefined as never }));
-                    }}
-                  />
-                  <Button size="sm" onClick={() => runProxyTest("global")} disabled={proxyTesting !== null || !form.proxyUrl.trim()}>
-                    {proxyTesting === "global" ? <LoaderCircle className="size-4 animate-spin" /> : <Wifi className="size-4" />}
-                    测试代理
-                  </Button>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">选择自定义后，所有未命中不代理地址或 GitHub 独立规则的后端请求都走这个代理。</p>
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-ink-secondary">代理模式</span>
+                  <div className="inline-flex w-fit rounded-panel bg-surface-hover p-1">
+                    {globalProxyModeOptions.map((option) => (
+                      <label key={option.value} className="relative cursor-pointer">
+                        <input
+                          className="peer sr-only"
+                          type="radio"
+                          name="global-proxy-mode"
+                          value={option.value}
+                          checked={globalProxyMode === option.value}
+                          onChange={() => {
+                            setGlobalProxyMode(option.value);
+                            setProxyTestResult((current) => {
+                              const next = { ...current };
+                              delete next.global;
+                              return next;
+                            });
+                          }}
+                        />
+                        <span className="inline-flex h-8 items-center rounded-control px-3 text-xs font-medium text-ink-muted transition-colors hover:text-ink peer-checked:bg-surface peer-checked:text-ink peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-accent/35">
+                          {option.label}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
                 </div>
-                <span className="text-[11px] text-ink-muted">支持 http:// 和 https:// 代理；https:// 表示用 TLS 连接代理服务器。留空表示直连；用户名和密码要么都填，要么都留空。</span>
-                {proxyTestResult.global ? <TestResult result={proxyTestResult.global} /> : null}
+                <Button
+                  size="sm"
+                  onClick={() => runProxyTest("global")}
+                  disabled={proxyTesting !== null || (globalProxyMode === "custom" && !form.proxyUrl.trim())}
+                >
+                  {proxyTesting === "global" ? <LoaderCircle className="size-4 animate-spin" /> : <Wifi className="size-4" />}
+                  测试
+                </Button>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="proxy-username">用户名（可选）</Label>
-                  <Input
-                    id="proxy-username"
-                    value={form.proxyUsername}
-                    autoComplete="off"
-                    onChange={(event) => update("proxyUsername", event.target.value)}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="proxy-password">密码（可选）</Label>
-                  <Input
-                    id="proxy-password"
-                    type="password"
-                    value={proxyPasswordDraft}
-                    autoComplete="new-password"
-                  placeholder={form.proxyPasswordSet && !clearProxyPassword ? "已配置，留空保持原密码" : "未配置"}
-                    disabled={clearProxyPassword}
-                    onChange={(event) => setProxyPasswordDraft(event.target.value)}
-                  />
-                  {form.proxyPasswordSet ? (
-                    <label className="flex items-center gap-2 text-xs text-ink-secondary">
-                      <input
-                        type="checkbox"
-                        checked={clearProxyPassword}
-                        onChange={(event) => setClearProxyPassword(event.target.checked)}
+              {proxyTestResult.global ? <TestResult result={proxyTestResult.global} /> : null}
+              {globalProxyMode === "custom" ? (
+                <div className="grid gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="proxy-url">代理服务器</Label>
+                    <Input
+                      id="proxy-url"
+                      value={form.proxyUrl}
+                      placeholder="http://127.0.0.1:7890"
+                      onChange={(event) => {
+                        update("proxyUrl", event.target.value);
+                        setProxyTestResult((current) => {
+                          const next = { ...current };
+                          delete next.global;
+                          return next;
+                        });
+                      }}
+                    />
+                    <span className="text-[11px] text-ink-muted">支持 http:// 和 https:// 代理；https:// 表示用 TLS 连接代理服务器。用户名和密码要么都填，要么都留空。</span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="proxy-username">用户名（可选）</Label>
+                      <Input
+                        id="proxy-username"
+                        value={form.proxyUsername}
+                        autoComplete="off"
+                        onChange={(event) => update("proxyUsername", event.target.value)}
                       />
-                      清除已保存的密码
-                    </label>
-                  ) : null}
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <Label htmlFor="proxy-password">密码（可选）</Label>
+                      <Input
+                        id="proxy-password"
+                        type="password"
+                        value={proxyPasswordDraft}
+                        autoComplete="new-password"
+                      placeholder={form.proxyPasswordSet && !clearProxyPassword ? "已配置，留空保持原密码" : "未配置"}
+                        disabled={clearProxyPassword}
+                        onChange={(event) => setProxyPasswordDraft(event.target.value)}
+                      />
+                      {form.proxyPasswordSet ? (
+                        <label className="flex items-center gap-2 text-xs text-ink-secondary">
+                          <input
+                            type="checkbox"
+                            checked={clearProxyPassword}
+                            onChange={(event) => setClearProxyPassword(event.target.checked)}
+                          />
+                          清除已保存的密码
+                        </label>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <Label htmlFor="proxy-no-proxy">不代理地址</Label>
+                    <Textarea
+                      id="proxy-no-proxy"
+                      className="min-h-40 font-mono text-xs"
+                      value={form.proxyNoProxy}
+                      placeholder="10.0.0.0/8"
+                      spellCheck={false}
+                      onChange={(event) => update("proxyNoProxy", event.target.value)}
+                    />
+                    <span className="text-[11px] text-ink-muted">每行一个；支持主机名、IP 或 CIDR，不支持端口。本机、回环和私有网段始终直连。</span>
+                  </div>
                 </div>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="proxy-no-proxy">不代理地址（可选）</Label>
-                <Textarea
-                  id="proxy-no-proxy"
-                  className="min-h-20 font-mono text-xs"
-                  value={form.proxyNoProxy}
-                  placeholder="localhost, .corp.example, 10.0.0.0/8"
-                  spellCheck={false}
-                  onChange={(event) => update("proxyNoProxy", event.target.value)}
-                />
-                <span className="text-[11px] text-ink-muted">逗号分隔；填写主机名、IP 或 CIDR，不支持端口。本机、回环和私有网段无论是否填写都直连。</span>
-              </div>
+              ) : null}
             </div>
             <div className="my-5 border-t border-line" />
             <h4 className="m-0 text-sm font-semibold">GitHub 代理</h4>
             <p className="mb-4 mt-1 text-xs text-ink-muted">按目标域名匹配：github.com、*.github.com 和 *.githubusercontent.com，作用于所有后端请求。</p>
             <div className="grid gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="github-proxy-mode">代理模式</Label>
-                <Select value={form.githubProxyMode} onValueChange={(value) => update("githubProxyMode", value as Settings["githubProxyMode"])}>
-                  <SelectTrigger id="github-proxy-mode"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="global">跟随全局代理</SelectItem>
-                    <SelectItem value="direct">直连</SelectItem>
-                    <SelectItem value="custom">单独代理</SelectItem>
-                  </SelectContent>
-                </Select>
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-medium text-ink-secondary">代理模式</span>
+                  <div className="inline-flex w-fit rounded-panel bg-surface-hover p-1">
+                    {githubProxyModeOptions.map((option) => (
+                      <label key={option.value} className="relative cursor-pointer">
+                        <input
+                          className="peer sr-only"
+                          type="radio"
+                          name="github-proxy-mode"
+                          value={option.value}
+                          checked={form.githubProxyMode === option.value}
+                          onChange={() => {
+                            update("githubProxyMode", option.value);
+                            setProxyTestResult((current) => {
+                              const next = { ...current };
+                              delete next.github;
+                              return next;
+                            });
+                          }}
+                        />
+                        <span className="inline-flex h-8 items-center rounded-control px-3 text-xs font-medium text-ink-muted transition-colors hover:text-ink peer-checked:bg-surface peer-checked:text-ink peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-accent/35">
+                          {option.label}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+                <Button
+                  size="sm"
+                  onClick={() => runProxyTest("github")}
+                  disabled={proxyTesting !== null || (form.githubProxyMode === "custom" && !form.githubProxyUrl.trim())}
+                >
+                  {proxyTesting === "github" ? <LoaderCircle className="size-4 animate-spin" /> : <Wifi className="size-4" />}
+                  测试
+                </Button>
               </div>
               {form.githubProxyMode === "custom" ? (
                 <>
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="github-proxy-url">代理服务器</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="github-proxy-url"
-                        value={form.githubProxyUrl}
-                    placeholder="http://127.0.0.1:7890"
-                        onChange={(event) => update("githubProxyUrl", event.target.value)}
-                      />
-                      <Button size="sm" onClick={() => runProxyTest("github")} disabled={proxyTesting !== null || !form.githubProxyUrl.trim()}>
-                        {proxyTesting === "github" ? <LoaderCircle className="size-4 animate-spin" /> : <Wifi className="size-4" />}
-                        测试代理
-                      </Button>
-                    </div>
+                    <Input
+                      id="github-proxy-url"
+                      value={form.githubProxyUrl}
+                      placeholder="http://127.0.0.1:7890"
+                      onChange={(event) => update("githubProxyUrl", event.target.value)}
+                    />
                   </div>
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
@@ -682,17 +771,7 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 </>
-              ) : (
-                <div className="flex items-center justify-between gap-3 rounded-control border border-line bg-surface-inset p-3">
-                  <span className="text-xs text-ink-muted">
-                    {form.githubProxyMode === "direct" ? "GitHub 请求始终直连，不受全局代理影响。" : "GitHub 请求跟随全局代理；全局未配置时直连，不代理地址始终优先。"}
-                  </span>
-                  <Button size="sm" onClick={() => runProxyTest("github")} disabled={proxyTesting !== null}>
-                    {proxyTesting === "github" ? <LoaderCircle className="size-4 animate-spin" /> : <Wifi className="size-4" />}
-                    测试 GitHub 访问
-                  </Button>
-                </div>
-              )}
+              ) : null}
               {proxyTestResult.github ? <TestResult result={proxyTestResult.github} /> : null}
             </div>
             <div className="mt-4 flex items-center gap-2">
