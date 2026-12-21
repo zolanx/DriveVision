@@ -34,6 +34,7 @@ interface RepositoryRow {
   id: number;
   label: string;
   url: string;
+  official: boolean;
   pluginCount: number;
   fetchedAt: string | null;
   error: string | null;
@@ -87,14 +88,139 @@ function statusDotClass(plugin: PluginRow) {
   return "bg-success";
 }
 
+function PluginCard({ plugin, onChanged }: { plugin: PluginRow; onChanged: () => Promise<void> }) {
+  const toast = useToast();
+  return (
+    <Card className="flex h-[150px] min-w-0 max-w-[350px] flex-col overflow-hidden transition-colors hover:border-line-strong">
+      <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={cn("size-2 shrink-0 rounded-full", statusDotClass(plugin))}
+              title={statusLabel(plugin)}
+            />
+            <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold">
+              {plugin.manifest.name}
+            </h2>
+            <span className="shrink-0 rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
+              v{plugin.version}
+            </span>
+          </div>
+          <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+            <p className="mb-0 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
+              {plugin.manifest.description || "没有描述。"}
+            </p>
+            <PluginIcon pluginId={plugin.id} className="size-10 shrink-0 rounded-[10px] object-cover" />
+          </div>
+        </div>
+      </div>
+      <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line bg-surface-inset/50 px-3">
+        {plugin.source === "builtin" ? (
+          <img src="/favicon.svg" alt="" className="size-5 shrink-0 rounded-full object-cover" />
+        ) : (
+          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
+            {(plugin.manifest.author || plugin.id).slice(0, 1).toUpperCase()}
+          </span>
+        )}
+        <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
+          {plugin.manifest.author || plugin.id}
+        </span>
+        <span className="shrink-0 text-xs text-ink-muted">{pluginTypeLabel(plugin)}</span>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7 shrink-0 border-transparent bg-transparent"
+              aria-label={`${plugin.manifest.name} 操作`}
+            >
+              <EllipsisVertical />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-44">
+            {plugin.manifest.activation === "toggle" ? (
+              <DropdownMenuItem
+                onSelect={async () => {
+                  try {
+                    await setPluginEnabled(plugin.id, !plugin.enabled);
+                    await onChanged();
+                  } catch (caught) {
+                    toast.error(caught instanceof Error ? caught.message : "切换失败");
+                  }
+                }}
+              >
+                {plugin.enabled ? "禁用" : "启用"}
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuItem
+              onSelect={async () => {
+                try {
+                  const result = await runPlugin(plugin.id);
+                  toast.success(`插件返回：${result.result}`);
+                  await onChanged();
+                } catch (caught) {
+                  toast.error(caught instanceof Error ? caught.message : "运行失败");
+                }
+              }}
+            >
+              运行
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link to={`/plugins/${plugin.id}`}>管理</Link>
+            </DropdownMenuItem>
+            {plugin.manifest.ui?.entry ? (
+              <DropdownMenuItem asChild>
+                <Link to={`/plugins/${plugin.id}/view`}>打开界面</Link>
+              </DropdownMenuItem>
+            ) : null}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onSelect={async () => {
+                if (!confirm("清理插件数据？")) return;
+                try {
+                  await purgePlugin(plugin.id);
+                  toast.success("插件数据已清理");
+                } catch (caught) {
+                  toast.error(caught instanceof Error ? caught.message : "清理失败");
+                }
+              }}
+            >
+              清理数据
+            </DropdownMenuItem>
+            {plugin.source !== "builtin" ? (
+              <DropdownMenuItem
+                className="text-danger focus:text-danger"
+                onSelect={async () => {
+                  const retain = confirm("卸载时保留数据？点击“确定”保留，点击“取消”同时清除数据。");
+                  try {
+                    await uninstallPlugin(plugin.id, retain);
+                    toast.success("插件已卸载");
+                    await onChanged();
+                  } catch (caught) {
+                    toast.error(caught instanceof Error ? caught.message : "卸载失败");
+                  }
+                }}
+              >
+                卸载
+              </DropdownMenuItem>
+            ) : null}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </Card>
+  );
+}
+
 export default function PluginsPage() {
   const toast = useToast();
   const [plugins, setPlugins] = useState<PluginRow[]>([]);
   const [repositories, setRepositories] = useState<RepositoryRow[]>([]);
   const [repositoryUrl, setRepositoryUrl] = useState("");
-  const [tab, setTab] = useState("installed");
+  const [tab, setTab] = useState("builtin");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const builtinPlugins = plugins.filter((plugin) => plugin.source === "builtin");
+  const installedPlugins = plugins.filter((plugin) => plugin.source !== "builtin");
 
   const load = async () => {
     setLoading(true);
@@ -119,147 +245,41 @@ export default function PluginsPage() {
       <ErrorBox message={error} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
-          <TabsTrigger value="installed">已安装 {plugins.length}</TabsTrigger>
-          <TabsTrigger value="repositories">插件仓库 {repositories.length}</TabsTrigger>
+          <TabsTrigger value="builtin">内置 {builtinPlugins.length}</TabsTrigger>
+          <TabsTrigger value="installed">已安装 {installedPlugins.length}</TabsTrigger>
+          <TabsTrigger value="market">插件市场 {repositories.length}</TabsTrigger>
         </TabsList>
-        <TabsContent value="installed">
+        <TabsContent value="builtin">
           {loading ? (
             <Loading />
-          ) : plugins.length === 0 ? (
+          ) : builtinPlugins.length === 0 ? (
             <div className="flex min-h-44 items-center rounded-panel border border-dashed border-line-strong bg-surface/60 p-6 text-[13px] text-ink-muted">
-              还没有插件。上传 manifest.json、plugin.wasm 和 ui/ 组成的 zip 包。
+              没有内置插件。
             </div>
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
-              {plugins.map((plugin) => (
-                <Card
-                  key={plugin.id}
-                  className="flex h-[150px] min-w-0 max-w-[350px] flex-col overflow-hidden transition-colors hover:border-line-strong"
-                >
-                  <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span
-                          className={cn("size-2 shrink-0 rounded-full", statusDotClass(plugin))}
-                          title={statusLabel(plugin)}
-                        />
-                        <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold">
-                          {plugin.manifest.name}
-                        </h2>
-                        <span className="shrink-0 rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
-                          v{plugin.version}
-                        </span>
-                      </div>
-                      <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-                        <p className="mb-0 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
-                          {plugin.manifest.description || "没有描述。"}
-                        </p>
-                        <PluginIcon
-                          pluginId={plugin.id}
-                          className="size-10 shrink-0 rounded-[10px] object-cover"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line bg-surface-inset/50 px-3">
-                    {plugin.source === "builtin" ? (
-                      <img src="/favicon.svg" alt="" className="size-5 shrink-0 rounded-full object-cover" />
-                    ) : (
-                      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
-                        {(plugin.manifest.author || plugin.id).slice(0, 1).toUpperCase()}
-                      </span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
-                      {plugin.manifest.author || plugin.id}
-                    </span>
-                    <span className="shrink-0 text-xs text-ink-muted">{pluginTypeLabel(plugin)}</span>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="size-7 shrink-0 border-transparent bg-transparent"
-                          aria-label={`${plugin.manifest.name} 操作`}
-                        >
-                          <EllipsisVertical />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-44">
-                        {plugin.manifest.activation === "toggle" ? (
-                          <DropdownMenuItem
-                            onSelect={async () => {
-                              try {
-                                await setPluginEnabled(plugin.id, !plugin.enabled);
-                                await load();
-                              } catch (caught) {
-                                toast.error(caught instanceof Error ? caught.message : "切换失败");
-                              }
-                            }}
-                          >
-                            {plugin.enabled ? "禁用" : "启用"}
-                          </DropdownMenuItem>
-                        ) : null}
-                        <DropdownMenuItem
-                          onSelect={async () => {
-                            try {
-                              const result = await runPlugin(plugin.id);
-                              toast.success(`插件返回：${result.result}`);
-                              await load();
-                            } catch (caught) {
-                              toast.error(caught instanceof Error ? caught.message : "运行失败");
-                            }
-                          }}
-                        >
-                          运行
-                        </DropdownMenuItem>
-                        <DropdownMenuItem asChild>
-                          <Link to={`/plugins/${plugin.id}`}>管理</Link>
-                        </DropdownMenuItem>
-                        {plugin.manifest.ui?.entry ? (
-                          <DropdownMenuItem asChild>
-                            <Link to={`/plugins/${plugin.id}/view`}>打开界面</Link>
-                          </DropdownMenuItem>
-                        ) : null}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onSelect={async () => {
-                            if (!confirm("清理插件数据？")) return;
-                            try {
-                              await purgePlugin(plugin.id);
-                              toast.success("插件数据已清理");
-                            } catch (caught) {
-                              toast.error(caught instanceof Error ? caught.message : "清理失败");
-                            }
-                          }}
-                        >
-                          清理数据
-                        </DropdownMenuItem>
-                        {plugin.source !== "builtin" ? (
-                          <DropdownMenuItem
-                            className="text-danger focus:text-danger"
-                            onSelect={async () => {
-                              const retain = confirm("卸载时保留数据？点击“确定”保留，点击“取消”同时清除数据。");
-                              try {
-                                await uninstallPlugin(plugin.id, retain);
-                                toast.success("插件已卸载");
-                                await load();
-                              } catch (caught) {
-                                toast.error(caught instanceof Error ? caught.message : "卸载失败");
-                              }
-                            }}
-                          >
-                            卸载
-                          </DropdownMenuItem>
-                        ) : null}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                </Card>
+              {builtinPlugins.map((plugin) => (
+                <PluginCard key={plugin.id} plugin={plugin} onChanged={load} />
               ))}
             </div>
           )}
         </TabsContent>
-        <TabsContent value="repositories">
+        <TabsContent value="installed">
+          {loading ? (
+            <Loading />
+          ) : installedPlugins.length === 0 ? (
+            <div className="flex min-h-44 items-center rounded-panel border border-dashed border-line-strong bg-surface/60 p-6 text-[13px] text-ink-muted">
+              还没有安装第三方插件。去插件市场安装。
+            </div>
+          ) : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
+              {installedPlugins.map((plugin) => (
+                <PluginCard key={plugin.id} plugin={plugin} onChanged={load} />
+              ))}
+            </div>
+          )}
+        </TabsContent>
+        <TabsContent value="market">
           <div className="space-y-3">
             <form
               className="flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface p-3"
@@ -291,7 +311,14 @@ export default function PluginsPage() {
               <Card className="p-4" key={repository.id}>
                 <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="m-0 text-[15px] font-semibold">{repository.label}</h2>
+                    <div className="flex items-center gap-2">
+                      <h2 className="m-0 text-[15px] font-semibold">{repository.label}</h2>
+                      {repository.official ? (
+                        <span className="rounded-[4px] border border-accent/35 bg-accent/10 px-2 py-0.5 text-[11px] font-medium leading-4 text-accent">
+                          官方
+                        </span>
+                      ) : null}
+                    </div>
                     <p className="mb-0 mt-1 text-xs text-ink-muted">
                       {repository.pluginCount} 个插件 · 更新于 {formatDate(repository.fetchedAt)}
                       {repository.error ? ` · ${repository.error}` : ""}

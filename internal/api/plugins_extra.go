@@ -609,7 +609,8 @@ func (s *Server) handleListRepositories(w http.ResponseWriter, r *http.Request) 
 		output = append(output, map[string]any{
 			"id": row.ID, "owner": row.Owner, "repo": row.Repo, "url": row.URL,
 			"label": row.Owner + "/" + row.Repo, "pluginCount": len(index.Plugins),
-			"plugins": index.Plugins, "fetchedAt": row.FetchedAt, "error": row.FetchError,
+			"official": isOfficialPluginRepository(row.Owner, row.Repo),
+			"plugins":  index.Plugins, "fetchedAt": row.FetchedAt, "error": row.FetchError,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"repositories": output})
@@ -650,7 +651,12 @@ func (s *Server) handleAddRepository(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id": refreshed.ID, "label": owner + "/" + repo, "url": refreshed.URL,
+		"official": isOfficialPluginRepository(owner, repo),
 	})
+}
+
+func isOfficialPluginRepository(owner, repo string) bool {
+	return strings.EqualFold(owner, "zolanx") && strings.EqualFold(repo, "DriveVision-Plugins")
 }
 
 func (s *Server) handleRefreshRepository(w http.ResponseWriter, r *http.Request) {
