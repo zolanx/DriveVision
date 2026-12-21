@@ -347,6 +347,27 @@ type inspectionTransferOutcome struct {
 	Message       string
 }
 
+func (s *Service) resolveInspectionAccount(ctx context.Context, subscription store.Subscription) (store.CloudAccount, error) {
+	if subscription.TargetCloudAccountID != nil {
+		account, compatible, err := s.AccountCompatible(ctx, *subscription.TargetCloudAccountID)
+		if err != nil {
+			return account, err
+		}
+		if !compatible {
+			return account, NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。")
+		}
+		return account, nil
+	}
+	account, compatible, err := s.DefaultInspectionAccount(ctx)
+	if err != nil {
+		return account, err
+	}
+	if !compatible {
+		return account, NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "没有可用的网盘账号。")
+	}
+	return account, nil
+}
+
 func (s *Service) processInspectionTask(ctx context.Context, task store.InspectionTask) {
 	now := time.Now().UTC()
 	_ = s.Store.DB.WithContext(ctx).Model(&task).Updates(map[string]any{
@@ -377,16 +398,20 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 		return
 	}
 	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "缺集判定完成。", "missing="+formatIntList(missing))
-	if subscription.TargetCloudAccountID == nil {
-		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "订阅未设置目标网盘账号。")
-		s.failInspectionTask(ctx, task, "NO_COMPATIBLE_CLOUD_ACCOUNT", "订阅未设置目标网盘账号。", false)
+	account, accountErr := s.resolveInspectionAccount(ctx, subscription)
+	if accountErr != nil {
+		if appErr := AsAppError(accountErr); appErr != nil {
+			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, appErr.Message)
+			s.failInspectionTask(ctx, task, appErr.Code, appErr.Message, false)
+			return
+		}
+		s.TaskLog(applog.LevelError, "inspection", task.RunID, "解析巡检网盘账号失败。", "error="+quoteLogValue(accountErr.Error()))
+		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", accountErr.Error(), true)
 		return
 	}
-	account, compatible, err := s.AccountCompatible(ctx, *subscription.TargetCloudAccountID)
-	if err != nil || !compatible {
-		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "指定的网盘账号不可用。", "accountId="+strconv.FormatInt(*subscription.TargetCloudAccountID, 10))
-		s.failInspectionTask(ctx, task, "NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。", false)
-		return
+	if subscription.TargetCloudAccountID == nil {
+		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "订阅未指定目标账号，已按全局巡检顺序选择网盘账号。",
+			"accountId="+strconv.FormatInt(account.ID, 10), "cloudClientId="+account.CloudClientID)
 	}
 	if s.CloudTransfer == nil {
 		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "当前没有可用的转存实现。")
@@ -772,10 +797,8 @@ func (s *Service) transferInspectionCandidate(ctx context.Context, task store.In
 	}
 	outcome.FileIDs = fileIDs
 	outcome.Recorded = len(fileIDs)
-	if subscription.TargetCloudAccountID != nil {
-		if item, itemErr := s.ensureSubscriptionMediaItem(ctx, subscription); itemErr == nil {
-			_, _ = s.scanItem(ctx, *item)
-		}
+	if item, itemErr := s.ensureSubscriptionMediaItem(ctx, subscription); itemErr == nil {
+		_, _ = s.scanItem(ctx, *item)
 	}
 	outcome.RecordedAired = s.countAiredRecordedFiles(ctx, subscription, fileIDs, missing)
 	if outcome.RecordedAired > 0 {

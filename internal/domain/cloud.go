@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -44,7 +46,7 @@ func CloudClientDefinitions() []CloudClientDefinition {
 			}},
 		{ID: "quark", Name: "夸克", Description: "夸克网盘客户端。", Accent: "#5b8cff", Mark: "夸", ShareHosts: []string{"quark.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 pan.quark.cn 的完整 Cookie"},
 		{ID: "uc", Name: "UC", Description: "UC 网盘客户端。", Accent: "#f59e0b", Mark: "UC", ShareHosts: []string{"uc.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 drive.uc.cn 的完整 Cookie"},
-		{ID: "guangya", Name: "光雅", Description: "光雅网盘客户端。", Accent: "#8b5cf6", Mark: "光", ShareHosts: []string{"guangyapan.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴光雅网盘的完整 Cookie"},
+		{ID: "guangya", Name: "光鸭", Description: "光鸭网盘客户端。", Accent: "#8b5cf6", Mark: "光", ShareHosts: []string{"guangyapan.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴光鸭网盘的完整 Cookie"},
 		{ID: "tianyi", Name: "天翼", Description: "天翼云盘客户端。", Accent: "#0ea5e9", Mark: "天", ShareHosts: []string{"cloud.189.cn"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴天翼云盘的完整 Cookie"},
 		{ID: "pan123", Name: "123 云盘", Description: "123 云盘客户端。", Accent: "#10b981", Mark: "123", ShareHosts: []string{"123pan.com", "123684.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 123 云盘的完整 Cookie"},
 	}
@@ -412,6 +414,72 @@ func (s *Service) GlobalDriveOrder(ctx context.Context) map[string]any {
 		return map[string]any{"cloudClientOrder": []string{}, "accountOrder": []string{}}
 	}
 	return value
+}
+
+func (s *Service) DefaultInspectionAccount(ctx context.Context) (store.CloudAccount, bool, error) {
+	var accounts []store.CloudAccount
+	if err := s.Store.DB.WithContext(ctx).Where("status = ?", "connected").Find(&accounts).Error; err != nil {
+		return store.CloudAccount{}, false, err
+	}
+	if len(accounts) == 0 {
+		return store.CloudAccount{}, false, nil
+	}
+
+	order := s.GlobalDriveOrder(ctx)
+	clientOrder, _ := stringSlice(order["cloudClientOrder"])
+	accountOrder, _ := stringSlice(order["accountOrder"])
+	clientRanks := make(map[string]int, len(clientOrder))
+	for index, id := range clientOrder {
+		if _, exists := clientRanks[id]; !exists {
+			clientRanks[id] = index
+		}
+	}
+	accountRanks := make(map[string]int, len(accountOrder))
+	for index, id := range accountOrder {
+		if _, exists := accountRanks[id]; !exists {
+			accountRanks[id] = index
+		}
+	}
+
+	sort.SliceStable(accounts, func(left, right int) bool {
+		leftClientRank := cloudClientOrderRank(accounts[left].CloudClientID, clientRanks, len(clientOrder))
+		rightClientRank := cloudClientOrderRank(accounts[right].CloudClientID, clientRanks, len(clientOrder))
+		if leftClientRank != rightClientRank {
+			return leftClientRank < rightClientRank
+		}
+		leftAccountRank, leftOrdered := accountRanks[strconv.FormatInt(accounts[left].ID, 10)]
+		rightAccountRank, rightOrdered := accountRanks[strconv.FormatInt(accounts[right].ID, 10)]
+		if leftOrdered != rightOrdered {
+			return leftOrdered
+		}
+		if leftOrdered && leftAccountRank != rightAccountRank {
+			return leftAccountRank < rightAccountRank
+		}
+		return accounts[left].ID < accounts[right].ID
+	})
+
+	for _, account := range accounts {
+		if err := ctx.Err(); err != nil {
+			return store.CloudAccount{}, false, err
+		}
+		resolved, compatible, err := s.AccountCompatible(ctx, account.ID)
+		if err == nil && compatible {
+			return resolved, true, nil
+		}
+	}
+	return store.CloudAccount{}, false, nil
+}
+
+func cloudClientOrderRank(clientID string, order map[string]int, orderedCount int) int {
+	if rank, exists := order[clientID]; exists {
+		return rank
+	}
+	for index, definition := range CloudClientDefinitions() {
+		if definition.ID == clientID {
+			return orderedCount + index
+		}
+	}
+	return orderedCount + len(CloudClientDefinitions())
 }
 
 func (s *Service) SetCloudClientEnabled(ctx context.Context, pluginID string, enabled bool) error {
