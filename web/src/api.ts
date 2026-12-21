@@ -935,8 +935,28 @@ export const listRepositories = () =>
 export const addRepository = (url: string) => post("/api/plugins/repositories", { url });
 export const refreshRepository = (id: number) => post(`/api/plugins/repositories/${id}`);
 export const deleteRepository = (id: number) => del(`/api/plugins/repositories/${id}`);
+
+export interface PluginInstallProgress {
+  id: string;
+  repositoryId: number;
+  pluginId: string;
+  name: string;
+  stage: "downloading" | "validating" | "installing" | "initializing" | "completed" | "failed";
+  status: "running" | "completed" | "failed";
+  message: string;
+  error?: string;
+  result?: PluginRow;
+  updatedAt: string;
+}
+
 export const installRepositoryPlugin = (repositoryId: number, pluginId: string) =>
-  post("/api/plugins/repositories/install", { repositoryId, pluginId });
+  post<PluginInstallProgress>("/api/plugins/repositories/install", {
+    repositoryId,
+    pluginId
+  });
+
+export const pluginInstallProgress = (id: string) =>
+  get<PluginInstallProgress>(`/api/plugins/install-progress?id=${encodeURIComponent(id)}`);
 
 export type LogLevel = "debug" | "info" | "warning" | "error";
 

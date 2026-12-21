@@ -251,6 +251,32 @@ func (s *Store) ListPluginCapabilities(ctx context.Context, capabilityType strin
 	return rows, nil
 }
 
+func (s *Store) ListPluginCapabilitiesByPlugin(ctx context.Context, pluginID string) ([]PluginCapability, error) {
+	var rows []PluginCapability
+	if err := s.DB.WithContext(ctx).
+		Where("plugin_id = ?", pluginID).
+		Order("capability_id").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func (s *Store) RestorePluginCapabilities(ctx context.Context, pluginID string, values []PluginCapability) error {
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("plugin_id = ?", pluginID).Delete(&PluginCapability{}).Error; err != nil {
+			return err
+		}
+		if len(values) == 0 {
+			return nil
+		}
+		for index := range values {
+			values[index].PluginID = pluginID
+		}
+		return tx.Create(&values).Error
+	})
+}
+
 func (s *Store) ListPluginRepositories(ctx context.Context) ([]PluginRepository, error) {
 	var rows []PluginRepository
 	if err := s.DB.WithContext(ctx).Order("updated_at desc").Find(&rows).Error; err != nil {

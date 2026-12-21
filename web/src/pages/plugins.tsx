@@ -1,17 +1,19 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { EllipsisVertical, Plus, RefreshCw } from "lucide-react";
+import { EllipsisVertical, LoaderCircle, Plus, RefreshCw } from "lucide-react";
 import {
   addRepository,
   deleteRepository,
   installRepositoryPlugin,
   listPlugins,
   listRepositories,
+  pluginInstallProgress,
   purgePlugin,
   refreshRepository,
   runPlugin,
   setPluginEnabled,
   uninstallPlugin,
+  type PluginInstallProgress,
   type PluginRow
 } from "../api";
 import { ErrorBox, Loading, formatDate } from "../ui";
@@ -86,6 +88,90 @@ function statusDotClass(plugin: PluginRow) {
   if (!plugin.enabled) return "border border-ink-muted";
   if (plugin.lastRunStatus === "error") return "bg-danger";
   return "bg-success";
+}
+
+const installStageLabels: Record<PluginInstallProgress["stage"], string> = {
+  downloading: "下载中",
+  validating: "校验中",
+  installing: "解压中",
+  initializing: "初始化中",
+  completed: "安装完成",
+  failed: "安装失败"
+};
+
+function RepositoryInstallButton({
+  repositoryId,
+  pluginId,
+  name,
+  release,
+  onInstalled
+}: {
+  repositoryId: number;
+  pluginId: string;
+  name: string;
+  release: boolean;
+  onInstalled: () => Promise<void>;
+}) {
+  const toast = useToast();
+  const [pending, setPending] = useState(false);
+  const [progress, setProgress] = useState<PluginInstallProgress | null>(null);
+  const stopped = useRef(false);
+  const timer = useRef<number | null>(null);
+
+  useEffect(() => {
+    stopped.current = false;
+    return () => {
+      stopped.current = true;
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    };
+  }, []);
+
+  const wait = (delay: number) =>
+    new Promise<void>((resolve) => {
+      timer.current = window.setTimeout(resolve, delay);
+    });
+
+  const install = async () => {
+    setPending(true);
+    setProgress({
+      id: "",
+      repositoryId,
+      pluginId,
+      name,
+      stage: "downloading",
+      status: "running",
+      message: "正在下载插件包…",
+      updatedAt: ""
+    });
+    try {
+      let current = await installRepositoryPlugin(repositoryId, pluginId);
+      setProgress(current);
+      while (!stopped.current && current.status === "running") {
+        await wait(350);
+        if (stopped.current) return;
+        current = await pluginInstallProgress(current.id);
+        setProgress(current);
+      }
+      if (stopped.current) return;
+      if (current.status === "failed") {
+        toast.error(current.error || "安装失败");
+        return;
+      }
+      toast.success(`已安装 ${name}`);
+      await onInstalled();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "安装失败");
+    } finally {
+      if (!stopped.current) setPending(false);
+    }
+  };
+
+  return (
+    <Button size="sm" disabled={!release || pending} onClick={() => void install()}>
+      {pending ? <LoaderCircle className="animate-spin" /> : null}
+      {pending && progress ? installStageLabels[progress.stage] : "安装"}
+    </Button>
+  );
 }
 
 function PluginCard({ plugin, onChanged }: { plugin: PluginRow; onChanged: () => Promise<void> }) {
@@ -375,21 +461,13 @@ export default function PluginsPage() {
                         <TableCell className="font-mono tabular-nums">{entry.version}</TableCell>
                         <TableCell className="max-w-[320px] break-all">{entry.description}</TableCell>
                         <TableCell>
-                          <Button
-                            size="sm"
-                            disabled={!entry.release}
-                            onClick={async () => {
-                              try {
-                                await installRepositoryPlugin(repository.id, pluginId);
-                                toast.success(`已安装 ${entry.name}`);
-                                await load();
-                              } catch (caught) {
-                                toast.error(caught instanceof Error ? caught.message : "安装失败");
-                              }
-                            }}
-                          >
-                            安装
-                          </Button>
+                          <RepositoryInstallButton
+                            repositoryId={repository.id}
+                            pluginId={pluginId}
+                            name={entry.name}
+                            release={entry.release}
+                            onInstalled={load}
+                          />
                         </TableCell>
                       </TableRow>
                     ))}

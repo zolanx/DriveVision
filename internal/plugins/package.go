@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +26,14 @@ const (
 	maxPackageBytes = 64 << 20
 	maxFileBytes    = 32 << 20
 	maxFiles        = 512
+)
+
+type InstallStage string
+
+const (
+	InstallStageValidating   InstallStage = "validating"
+	InstallStageInstalling   InstallStage = "installing"
+	InstallStageInitializing InstallStage = "initializing"
 )
 
 type Manager struct {
@@ -61,6 +70,16 @@ func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *
 }
 
 func (m *Manager) Install(ctx context.Context, reader io.ReaderAt, size int64, source string) (*store.PluginInstallation, error) {
+	return m.InstallWithProgress(ctx, reader, size, source, nil)
+}
+
+func (m *Manager) InstallWithProgress(ctx context.Context, reader io.ReaderAt, size int64, source string, progress func(InstallStage)) (*store.PluginInstallation, error) {
+	report := func(stage InstallStage) {
+		if progress != nil {
+			progress(stage)
+		}
+	}
+	report(InstallStageValidating)
 	if size <= 0 || size > maxPackageBytes {
 		return nil, fmt.Errorf("plugin package must be between 1 byte and %d bytes", maxPackageBytes)
 	}
@@ -82,6 +101,16 @@ func (m *Manager) Install(ctx context.Context, reader io.ReaderAt, size int64, s
 	}
 	if err := manifest.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid manifest: %w", err)
+	}
+
+	var previous *store.PluginInstallation
+	if row, err := m.store.GetPluginInstallation(ctx, manifest.ID); err == nil {
+		snapshot := *row
+		previous = &snapshot
+	}
+	previousCapabilities, err := m.store.ListPluginCapabilitiesByPlugin(ctx, manifest.ID)
+	if err != nil {
+		return nil, fmt.Errorf("read plugin capabilities: %w", err)
 	}
 
 	targetDir := filepath.Join(m.pluginDir, manifest.ID, manifest.Version)
@@ -110,11 +139,22 @@ func (m *Manager) Install(ctx context.Context, reader io.ReaderAt, size int64, s
 		}
 	}
 
-	if err := os.RemoveAll(targetDir); err != nil {
+	report(InstallStageInstalling)
+	backupDir := ""
+	if _, err := os.Stat(targetDir); err == nil {
+		backupDir = filepath.Join(parentDir, ".backup-"+manifest.Version+"-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+		if err := os.Rename(targetDir, backupDir); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("backup plugin version: %w", err)
+		}
+	} else if !os.IsNotExist(err) {
 		cleanup()
-		return nil, fmt.Errorf("replace plugin version: %w", err)
+		return nil, fmt.Errorf("inspect plugin version: %w", err)
 	}
 	if err := os.Rename(tempDir, targetDir); err != nil {
+		if backupDir != "" {
+			_ = os.Rename(backupDir, targetDir)
+		}
 		cleanup()
 		return nil, fmt.Errorf("activate plugin package: %w", err)
 	}
@@ -122,6 +162,10 @@ func (m *Manager) Install(ctx context.Context, reader io.ReaderAt, size int64, s
 	enabled := manifest.Activation != "toggle"
 	manifestJSON, err := json.Marshal(manifest)
 	if err != nil {
+		_ = os.RemoveAll(targetDir)
+		if backupDir != "" {
+			_ = os.Rename(backupDir, targetDir)
+		}
 		return nil, err
 	}
 	row := &store.PluginInstallation{
@@ -136,7 +180,55 @@ func (m *Manager) Install(ctx context.Context, reader io.ReaderAt, size int64, s
 		PackagePath: &targetDir,
 	}
 	if err := m.store.SavePluginInstallation(ctx, row); err != nil {
+		_ = os.RemoveAll(targetDir)
+		if backupDir != "" {
+			_ = os.Rename(backupDir, targetDir)
+		}
 		return nil, fmt.Errorf("save plugin installation: %w", err)
+	}
+
+	report(InstallStageInitializing)
+	if manifest.Permissions.Services {
+		host := &pluginHost{manager: m, manifest: manifest}
+		entry := filepath.Join(targetDir, filepath.FromSlash(manifest.Entry))
+		result, err := m.runtime.Invoke(ctx, manifest.ID, entry, host, "plugin.initialize", map[string]any{})
+		if err == nil {
+			var response struct {
+				OK      *bool  `json:"ok"`
+				Message string `json:"message"`
+				Error   string `json:"error"`
+			}
+			if json.Unmarshal(result, &response) == nil && response.OK != nil && !*response.OK {
+				message := strings.TrimSpace(response.Message)
+				if message == "" {
+					message = strings.TrimSpace(response.Error)
+				}
+				if message == "" {
+					message = "plugin initialization failed"
+				}
+				err = errors.New(message)
+			}
+		}
+		if err == nil && !host.capabilitiesRegistered {
+			err = errors.New("plugin initialization did not register capabilities")
+		}
+		if err != nil {
+			_ = os.RemoveAll(targetDir)
+			if backupDir != "" {
+				_ = os.Rename(backupDir, targetDir)
+			}
+			if previous != nil {
+				_ = m.store.SavePluginInstallation(ctx, previous)
+				_ = m.store.RestorePluginCapabilities(ctx, manifest.ID, previousCapabilities)
+			} else {
+				_ = m.store.DeletePluginInstallation(ctx, manifest.ID)
+				_ = m.store.RestorePluginCapabilities(ctx, manifest.ID, nil)
+			}
+			return nil, fmt.Errorf("initialize plugin: %w", err)
+		}
+	}
+	if backupDir != "" {
+		_ = os.RemoveAll(backupDir)
 	}
 	_ = m.store.InsertPluginAudit(ctx, manifest.ID, "install", fmt.Sprintf("version=%s source=%s", manifest.Version, source))
 	return row, nil

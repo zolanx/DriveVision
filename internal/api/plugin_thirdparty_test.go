@@ -55,6 +55,12 @@ func dvInvoke(ptr, size uint32) uint64 {
 	_ = json.Unmarshal(readMemory(ptr, size), &input)
 	var result any
 	switch input.Method {
+	case "plugin.initialize":
+		result = callHost("capabilities.replaceAll", map[string]any{
+			"capabilities": []map[string]any{{
+				"id": "sample-wasm.echo", "type": "task", "label": "Sample", "description": "Sample task.",
+			}},
+		})
 	case "echo":
 		result = map[string]any{"echo": input.Params["value"]}
 	case "store":

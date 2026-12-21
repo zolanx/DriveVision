@@ -26,6 +26,7 @@ type Server struct {
 	service  *domain.Service
 	logger   *slog.Logger
 	logs     *applog.Writer
+	installs installRegistry
 }
 
 func New(cfg *config.Config, db *store.Store, service *domain.Service, manager *plugins.Manager, logger *slog.Logger) *Server {
@@ -152,6 +153,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/plugins/repositories", s.handleListRepositories)
 	mux.HandleFunc("POST /api/plugins/repositories", s.handleAddRepository)
 	mux.HandleFunc("POST /api/plugins/repositories/install", s.handleInstallRepositoryPlugin)
+	mux.HandleFunc("GET /api/plugins/install-progress", s.handlePluginInstallProgress)
 	mux.HandleFunc("POST /api/plugins/repositories/{id}", s.handleRefreshRepository)
 	mux.HandleFunc("DELETE /api/plugins/repositories/{id}", s.handleDeleteRepository)
 	mux.HandleFunc("GET /api/plugins/repositories/{id}/icon", s.handleRepositoryIcon)

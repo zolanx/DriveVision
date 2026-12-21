@@ -29,8 +29,9 @@ func hostError(code, message string) *HostError {
 }
 
 type pluginHost struct {
-	manager  *Manager
-	manifest Manifest
+	manager                *Manager
+	manifest               Manifest
+	capabilitiesRegistered bool
 }
 
 const (
@@ -187,6 +188,7 @@ func (h *pluginHost) Call(ctx context.Context, pluginID, method string, raw json
 		if err := h.manager.store.ReplacePluginCapabilities(ctx, pluginID, row.Version, values); err != nil {
 			return nil, err
 		}
+		h.capabilitiesRegistered = true
 		return map[string]any{"ok": true, "count": len(values)}, nil
 	case "audit.record":
 		if err := h.manager.store.InsertPluginAudit(ctx, pluginID, stringParam(params, "action", "record"), store.JSONString(params)); err != nil {

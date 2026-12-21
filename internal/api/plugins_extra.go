@@ -1,10 +1,7 @@
 package api
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -730,26 +727,9 @@ func (s *Server) handleInstallRepositoryPlugin(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "PLUGIN_REPOSITORY_INVALID", "该插件当前没有发布可安装版本。")
 		return
 	}
-	downloadURL := fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s",
-		url.PathEscape(row.Owner), url.PathEscape(row.Repo), url.PathEscape(entry.ReleaseTag), url.PathEscape(entry.Asset))
-	body, err := downloadContext(r.Context(), downloadURL, 64<<20)
-	if err != nil {
-		writeError(w, http.StatusBadGateway, "PLUGIN_PACKAGE_INVALID", "下载插件包失败。")
-		return
-	}
-	if entry.SHA256 != "" {
-		sum := sha256.Sum256(body)
-		if !strings.EqualFold(hex.EncodeToString(sum[:]), entry.SHA256) {
-			writeError(w, http.StatusBadRequest, "PLUGIN_PACKAGE_INVALID", "插件包校验失败。")
-			return
-		}
-	}
-	installed, err := s.plugins.Install(r.Context(), bytes.NewReader(body), int64(len(body)), row.URL)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "PLUGIN_PACKAGE_INVALID", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, pluginView(*installed))
+	task := s.createPluginInstallTask(row.ID, input.PluginID, entry.Name)
+	go s.runPluginRepositoryInstall(task, *row, input.PluginID, entry)
+	writeJSON(w, http.StatusAccepted, task.view())
 }
 
 func (s *Server) handleRepositoryIcon(w http.ResponseWriter, r *http.Request) {
