@@ -51,8 +51,10 @@ import {
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { CronField } from "@/components/cron-field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
+import { validateCron } from "@/lib/cron";
 import { cn } from "@/lib/utils";
 
 interface RepositoryPluginEntry {
@@ -113,26 +115,19 @@ function PluginIcon({
   );
 }
 
-function sourceLabel(source: string) {
-  if (source === "builtin") return "内置";
-  if (source === "upload") return "上传";
-  if (source === "repository" || source.startsWith("http")) return "仓库";
-  return source;
-}
-
-const capabilityLabels: Record<string, string> = {
+const pluginTypeLabels: Record<string, string> = {
   "metadata-provider": "元数据源",
   "cloud-client": "网盘客户端",
   "notification-channel": "通知",
-  task: "订阅",
+  task: "任务",
+  subscription: "订阅",
   service: "服务"
 };
 
 function pluginTypeLabel(plugin: PluginRow) {
-  const capability = plugin.manifest.capabilities?.[0];
-  if (capability) return capabilityLabels[capability] ?? capability;
-  if (plugin.source === "builtin") return "内置";
-  return sourceLabel(plugin.source);
+  const type = plugin.manifest.type;
+  if (!type) return "";
+  return pluginTypeLabels[type] ?? type;
 }
 
 function statusLabel(plugin: PluginRow) {
@@ -499,6 +494,16 @@ function PluginSettingsDialog({
   const fields = plugin.manifest.configFields ?? [];
 
   const save = async () => {
+    for (const field of fields) {
+      if (field.type !== "cron") continue;
+      const message = validateCron(String(values[field.key] ?? field.defaultValue ?? ""));
+      if (message) {
+        const text = `${field.label}：${message}`;
+        setError(text);
+        toast.error(text);
+        return;
+      }
+    }
     setSaving(true);
     setError("");
     try {
@@ -531,7 +536,26 @@ function PluginSettingsDialog({
           <>
             <ErrorBox message={error} />
             <div className="grid gap-3 md:grid-cols-2">
-              {fields.map((field) => (
+              {fields.map((field) => {
+                if (field.type === "cron") {
+                  return (
+                    <div className="flex flex-col gap-1.5" key={field.key}>
+                      <span className="text-xs font-medium text-ink-secondary">
+                        {field.label}
+                        {field.required ? <span className="text-danger"> *</span> : null}
+                      </span>
+                      <CronField
+                        label={field.label}
+                        value={String(values[field.key] ?? field.defaultValue ?? "")}
+                        help={field.help}
+                        onChange={(next) =>
+                          setValues((current) => ({ ...current, [field.key]: next }))
+                        }
+                      />
+                    </div>
+                  );
+                }
+                return (
                 <label
                   className={`flex flex-col gap-1.5 ${field.type === "textarea" ? "md:col-span-2" : ""}`}
                   key={field.key}
@@ -633,7 +657,8 @@ function PluginSettingsDialog({
                     />
                   )}
                 </label>
-              ))}
+                );
+              })}
             </div>
             <div className="mt-5 flex justify-end">
               <Button variant="primary" size="sm" disabled={saving} onClick={() => void save()}>
@@ -876,15 +901,14 @@ function PluginCard({ plugin, onChanged }: { plugin: PluginRow; onChanged: () =>
           <span className="shrink-0 text-xs text-ink-muted">{pluginTypeLabel(plugin)}</span>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="size-7 shrink-0 border-transparent bg-transparent"
+              <button
+                type="button"
+                className="grid size-7 shrink-0 place-items-center rounded-control text-ink-muted transition-colors hover:text-ink focus-visible:text-ink focus-visible:outline-none"
                 aria-label={`${manifest.name} 操作`}
                 onClick={(event) => event.stopPropagation()}
               >
-                <EllipsisVertical />
-              </Button>
+                <EllipsisVertical className="size-4" />
+              </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"

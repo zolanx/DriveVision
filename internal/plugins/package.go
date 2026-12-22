@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/robfig/cron/v3"
 	"github.com/zolanx/drivevision/internal/cloudprovider"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/domain"
@@ -502,6 +503,9 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[s
 		}
 		config[key] = value
 	}
+	if err := validateCronConfig(manifest, config); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(config)
 	if err != nil {
 		return nil, err
@@ -522,6 +526,29 @@ func normalizeEndpointURL(value string) string {
 		text = "https://" + text
 	}
 	return strings.TrimRight(text, "/")
+}
+
+func validateCronConfig(manifest Manifest, config map[string]any) error {
+	for _, field := range manifest.ConfigFields {
+		if field.Type != "cron" {
+			continue
+		}
+		value, _ := config[field.Key].(string)
+		value = strings.TrimSpace(value)
+		if value == "" {
+			if field.Required {
+				return domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("%s不能为空。", field.Label))
+			}
+			continue
+		}
+		if len(strings.Fields(value)) != 5 {
+			return domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("%s不是合法的 5 位 cron 表达式。", field.Label))
+		}
+		if _, err := cron.ParseStandard(value); err != nil {
+			return domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("%s不是合法的 5 位 cron 表达式。", field.Label))
+		}
+	}
+	return nil
 }
 
 func (m *Manager) PurgeData(ctx context.Context, pluginID string) error {

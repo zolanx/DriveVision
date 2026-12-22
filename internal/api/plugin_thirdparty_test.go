@@ -56,7 +56,7 @@ func dvInvoke(ptr, size uint32) uint64 {
 	var result any
 	switch input.Method {
 	case "plugin.initialize":
-		result = callHost("capabilities.replaceAll", map[string]any{
+		result = callHost("capabilities.set", map[string]any{
 			"capabilities": []map[string]any{{
 				"id": "sample-wasm.echo", "type": "task", "label": "Sample", "description": "Sample task.",
 			}},
@@ -176,6 +176,7 @@ func buildSamplePackage(t *testing.T, wasm []byte) []byte {
   "apiVersion": "1.0",
   "runtime": "wasm",
   "activation": "toggle",
+  "type": "task",
   "entry": "plugin.wasm",
   "capabilities": ["task", "notification-channel"],
   "permissions": {

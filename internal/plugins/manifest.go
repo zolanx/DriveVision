@@ -13,6 +13,7 @@ var (
 	pluginIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	versionPattern   = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
 	capabilitySet    = map[string]bool{"cloud-client": true, "metadata-provider": true, "notification-channel": true, "task": true, "service": true}
+	pluginTypeSet    = map[string]bool{"cloud-client": true, "metadata-provider": true, "notification-channel": true, "task": true, "subscription": true, "service": true}
 	activationValues = map[string]bool{"required": true, "always-on": true, "toggle": true}
 )
 
@@ -65,6 +66,7 @@ type Manifest struct {
 	APIVersion        string        `json:"apiVersion"`
 	Runtime           string        `json:"runtime"`
 	Activation        string        `json:"activation"`
+	Type              string        `json:"type"`
 	Entry             string        `json:"entry"`
 	Capabilities      []string      `json:"capabilities"`
 	Permissions       Permissions   `json:"permissions"`
@@ -95,6 +97,12 @@ func (m Manifest) Validate() error {
 	}
 	if m.Runtime != "wasm" {
 		return errors.New("manifest.runtime must be wasm")
+	}
+	if !pluginTypeSet[m.Type] {
+		return errors.New("manifest.type must be cloud-client, metadata-provider, notification-channel, task, subscription or service")
+	}
+	if m.Type == "subscription" && !m.Permissions.Subscriptions {
+		return errors.New("manifest.type subscription requires permissions.subscriptions")
 	}
 	if !activationValues[m.Activation] {
 		return errors.New("manifest.activation must be required, always-on or toggle")

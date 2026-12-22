@@ -379,6 +379,7 @@ export interface PluginManifest {
   author?: string;
   icon?: string;
   activation: "required" | "always-on" | "toggle";
+  type?: string;
   capabilities?: string[];
   configFields?: Array<{
     key: string;

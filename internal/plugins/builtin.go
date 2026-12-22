@@ -21,6 +21,7 @@ type builtinPlugin struct {
 	description string
 	version     string
 	capability  string
+	pluginType  string
 	activation  string
 	network     []string
 	config      []ConfigField
@@ -37,10 +38,10 @@ type ScheduledTask struct {
 var builtinPlugins = []builtinPlugin{
 	{id: "tmdb", name: "TMDB", description: "The Movie Database 元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "required", network: []string{"https://api.themoviedb.org", "https://api.tmdb.org", "https://image.tmdb.org"}, reset: true},
 	{id: "douban", name: "豆瓣", description: "豆瓣元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "always-on", network: []string{"https://m.douban.com"}},
-	{id: "douban-wish", name: "豆瓣想看", description: "同步豆瓣想看列表。", version: "1.0.0", capability: "task", activation: "toggle", network: []string{"https://www.douban.com"}, dataView: true, purge: true, reset: true,
+	{id: "douban-wish", name: "豆瓣想看", description: "同步豆瓣想看列表。", version: "1.0.0", capability: "task", pluginType: "subscription", activation: "toggle", network: []string{"https://www.douban.com"}, dataView: true, purge: true, reset: true,
 		config: []ConfigField{
 			{Key: "scheduleEnabled", Label: "启用定时同步", Type: "boolean", DefaultValue: true},
-			{Key: "cron", Label: "执行周期", Type: "text", Required: true, DefaultValue: "*/30 * * * *", Help: "5 位 cron 表达式。"},
+			{Key: "cron", Label: "执行周期", Type: "cron", Required: true, DefaultValue: "*/30 * * * *", Help: "5 位 cron 表达式，按系统时区解释。"},
 			{Key: "days", Label: "同步天数", Type: "number", Required: true, DefaultValue: 7, Help: "只同步最近多少天的想看记录，范围 1–365。"},
 			{Key: "users", Label: "豆瓣用户", Type: "textarea", Help: "每行一个豆瓣 ID 或主页链接。"},
 			{Key: "notify", Label: "完成后发送通知", Type: "boolean", DefaultValue: false},
@@ -83,10 +84,14 @@ func builtinManifest(item builtinPlugin) Manifest {
 		permissions.MetadataSources = []string{"douban"}
 		permissions.Notifications = []string{"plugin.run_finished"}
 	}
+	pluginType := item.pluginType
+	if pluginType == "" {
+		pluginType = item.capability
+	}
 	return Manifest{
 		SchemaVersion: 1, ID: item.id, Name: item.name, Description: item.description,
 		Version: item.version, Author: "内置", APIVersion: "1.0", Runtime: "wasm",
-		Activation: item.activation, Entry: "plugin.wasm",
+		Activation: item.activation, Type: pluginType, Entry: "plugin.wasm",
 		Capabilities: []string{item.capability}, Permissions: permissions, ConfigFields: configFields,
 		UI:                UIConfig{Entry: "ui/index.html", Pages: []UIPage{{Key: "data", Title: "插件数据"}}},
 		DataRetentionDays: 30,

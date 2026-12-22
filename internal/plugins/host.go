@@ -168,12 +168,18 @@ func (h *pluginHost) Call(ctx context.Context, pluginID, method string, raw json
 	case "http.request":
 		return h.httpRequest(ctx, params)
 	case "capabilities.list":
-		rows, err := h.manager.store.ListPluginCapabilities(ctx, "")
+		rows, err := h.manager.store.ListPluginCapabilitiesByPlugin(ctx, pluginID)
 		if err != nil {
 			return nil, err
 		}
-		return rows, nil
-	case "capabilities.replaceAll":
+		active := make([]store.PluginCapability, 0, len(rows))
+		for _, row := range rows {
+			if row.Status == "active" {
+				active = append(active, row)
+			}
+		}
+		return active, nil
+	case "capabilities.set":
 		if !h.manifest.Permissions.Services {
 			return nil, hostError("PLUGIN_UNAUTHORIZED", "插件未声明平台服务权限。")
 		}
@@ -445,7 +451,10 @@ func parseCapabilities(params map[string]any) ([]store.PluginCapability, error) 
 	output := make([]store.PluginCapability, 0, len(items))
 	for _, item := range items {
 		if item.ID == "" || item.Type == "" {
-			continue
+			return nil, hostError("PLUGIN_INVALID_REQUEST", "能力必须包含 id 和 type。")
+		}
+		if !capabilitySet[item.Type] {
+			return nil, hostError("PLUGIN_INVALID_REQUEST", fmt.Sprintf("未知能力类型 %q。", item.Type))
 		}
 		descriptor, _ := json.Marshal(raw)
 		output = append(output, store.PluginCapability{

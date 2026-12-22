@@ -104,6 +104,7 @@ func buildTaskPluginPackage(t *testing.T) []byte {
   "apiVersion": "1.0",
   "runtime": "wasm",
   "activation": "toggle",
+  "type": "task",
   "entry": "plugin.wasm",
   "capabilities": ["task"],
   "permissions": {

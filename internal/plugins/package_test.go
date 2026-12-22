@@ -46,6 +46,7 @@ func testPackageFiles() map[string]string {
 			"apiVersion": "1.0",
 			"runtime": "wasm",
 			"activation": "toggle",
+			"type": "task",
 			"entry": "plugin.wasm",
 			"capabilities": ["task"],
 			"permissions": {"network": ["https://example.com"], "storage": true},

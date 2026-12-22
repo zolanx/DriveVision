@@ -59,7 +59,7 @@ func dvInvoke(ptr, size uint32) uint64 {
 	_ = json.Unmarshal(readMemory(ptr, size), &input)
 	if input.Method == "plugin.initialize" && "REGISTER_CAPABILITIES" == "true" {
 		payload, _ := json.Marshal(map[string]any{
-			"method": "capabilities.replaceAll",
+			"method": "capabilities.set",
 			"params": map[string]any{"capabilities": []map[string]any{{
 				"id": "handshake-plugin.task", "type": "task", "label": "Handshake",
 			}}},
@@ -125,6 +125,7 @@ func buildInstallHandshakePackageWithID(t *testing.T, pluginID, registeredID str
   "apiVersion": "1.0",
   "runtime": "wasm",
   "activation": "toggle",
+  "type": "task",
   "entry": "plugin.wasm",
   "capabilities": ["task"],
   "permissions": {"network": [], "storage": true, "scheduler": true, "services": true}
