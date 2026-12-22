@@ -47,3 +47,36 @@ func TestMigrateUpgradesLegacySchemaMigrations(t *testing.T) {
 		t.Fatalf("legacy migration count = %d", legacy)
 	}
 }
+
+func TestMigrateUserProfileColumnsAreIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{DataDir: dir, SQLitePath: filepath.Join(dir, "test.db")}
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("first migrate: %v", err)
+	}
+	user := &User{
+		Username:     "admin",
+		PasswordHash: "hash",
+		Role:         "admin",
+		Status:       "active",
+	}
+	if err := db.CreateUser(ctx, user); err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("second migrate: %v", err)
+	}
+	reloaded, err := db.GetUserByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("reload user: %v", err)
+	}
+	if reloaded.Email != "" || reloaded.AvatarFile != "" || reloaded.SessionVersion != 1 {
+		t.Fatalf("unexpected profile defaults: %+v", reloaded)
+	}
+}

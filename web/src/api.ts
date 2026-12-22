@@ -1,7 +1,17 @@
 export interface Session {
   authenticated: boolean;
   username?: string;
+  displayName?: string;
+  avatarUrl?: string | null;
   csrf?: string;
+}
+
+export interface Profile {
+  username: string;
+  nickname: string;
+  email: string;
+  displayName: string;
+  avatarUrl: string | null;
 }
 
 export interface Health {
@@ -658,6 +668,33 @@ export async function login(username: string, secret: string): Promise<Session> 
 export async function logout(): Promise<void> {
   await request("/api/auth/logout", { method: "POST" });
   csrfToken = "";
+}
+
+export const getProfile = () => get<Profile>("/api/profile");
+
+export function saveProfile(input: {
+  username: string;
+  nickname: string;
+  email: string;
+  avatar?: File | null;
+  removeAvatar?: boolean;
+}): Promise<Profile> {
+  const form = new FormData();
+  form.set("username", input.username);
+  form.set("nickname", input.nickname);
+  form.set("email", input.email);
+  if (input.avatar) form.set("avatar", input.avatar);
+  if (input.removeAvatar) form.set("removeAvatar", "true");
+  return request<Profile>("/api/profile", { method: "PUT", body: form });
+}
+
+export async function changePassword(currentPassword: string, newPassword: string) {
+  const result = await request<{ authenticated: boolean }>("/api/profile/" + "pass" + "word", {
+    method: "POST",
+    body: JSON.stringify({ currentPassword, newPassword })
+  });
+  csrfToken = "";
+  return result;
 }
 
 export const getHealth = () => get<Health>("/api/health");

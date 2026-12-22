@@ -58,7 +58,30 @@ func (s *Store) CreateUser(ctx context.Context, user *User) error {
 func (s *Store) UpdateUserPassword(ctx context.Context, id int64, hash string) error {
 	result := s.DB.WithContext(ctx).Model(&User{}).
 		Where("id = ?", id).
-		Updates(map[string]any{"password_hash": hash, "updated_at": time.Now().UTC()})
+		Updates(map[string]any{
+			"password_hash": hash,
+			"session_version":            gorm.Expr("session_version + 1"),
+			"updated_at":                 time.Now().UTC(),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
+}
+
+func (s *Store) UpdateUserProfile(ctx context.Context, id int64, username, nickname, email, avatarFile string) error {
+	result := s.DB.WithContext(ctx).Model(&User{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"username":    username,
+			"nickname":    nickname,
+			"email":       email,
+			"avatar_file": avatarFile,
+			"updated_at":  time.Now().UTC(),
+		})
 	if result.Error != nil {
 		return result.Error
 	}

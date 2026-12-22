@@ -38,7 +38,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "用户名或密码错误。")
 		return
 	}
-	session, token, err := s.sessions.Issue(user.ID, user.Username)
+	session, token, err := s.sessions.Issue(user.ID, user.Username, user.SessionVersion)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "创建会话失败。")
 		return
@@ -48,6 +48,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
 		"username":      session.Username,
+		"displayName":   auth.DisplayName(user),
+		"avatarUrl":     avatarURL(user),
 		"csrf":          session.CSRF,
 	})
 }
@@ -63,9 +65,12 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
 		return
 	}
+	user := s.currentUser(r.Context(), session)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": true,
-		"username":      session.Username,
+		"username":      user.Username,
+		"displayName":   auth.DisplayName(user),
+		"avatarUrl":     avatarURL(user),
 		"csrf":          session.CSRF,
 	})
 }
@@ -107,6 +112,14 @@ func (s *Server) sessionFromRequest(r *http.Request) (auth.Session, bool) {
 	if err != nil {
 		return auth.Session{}, false
 	}
+	user, err := s.store.GetUserByID(r.Context(), session.UserID)
+	if err != nil || user.Status != "active" || user.Role != "admin" {
+		return auth.Session{}, false
+	}
+	if session.Version != user.SessionVersion {
+		return auth.Session{}, false
+	}
+	session.Username = user.Username
 	return session, true
 }
 

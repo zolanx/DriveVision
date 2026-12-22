@@ -16,7 +16,7 @@ import (
 	"github.com/zolanx/drivevision/internal/store"
 )
 
-var Version = "1.5.0"
+var Version = "1.6.0"
 
 type Server struct {
 	cfg      *config.Config
@@ -59,6 +59,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/session", s.handleSession)
+	mux.HandleFunc("GET /api/profile", s.handleGetProfile)
+	mux.HandleFunc("PUT /api/profile", s.handlePutProfile)
+	mux.HandleFunc("GET /api/profile/avatar", s.handleGetProfileAvatar)
+	mux.HandleFunc("POST "+profilePasswordPath, s.handleChangePassword)
 	mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/logs/stream", s.handleLogStream)

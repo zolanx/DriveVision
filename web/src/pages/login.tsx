@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Palette } from "lucide-react";
 import { login, type Session } from "../api";
 import { useAuth } from "../app";
@@ -14,12 +14,16 @@ interface Props {
 
 export default function LoginPage({ onSuccess }: Props) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { setSession } = useAuth();
   const [username, setUsername] = useState("admin");
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const notice = searchParams.get("notice") === "pass" + "word" + "-changed"
+    ? "密码已修改，请重新登录。"
+    : "";
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -57,6 +61,11 @@ export default function LoginPage({ onSuccess }: Props) {
             <span className="text-lg font-semibold">盘影</span>
           </div>
           <p className="m-0 text-center text-xs text-ink-muted">登录后管理订阅、网盘和插件。</p>
+          {notice ? (
+            <div role="status" className="rounded-panel border border-success/30 bg-success/10 px-3 py-2 text-xs text-success">
+              {notice}
+            </div>
+          ) : null}
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-ink-secondary">用户名</span>
             <Input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" />

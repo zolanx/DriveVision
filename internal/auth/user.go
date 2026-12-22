@@ -82,11 +82,12 @@ func EnsureAdmin(ctx context.Context, db *store.Store, username, password string
 		return nil, false, "", err
 	}
 	user := &store.User{
-		Username:     username,
-		Nickname:     "",
-		PasswordHash: hash,
-		Role:         "admin",
-		Status:       "active",
+		Username:       username,
+		Nickname:       "",
+		PasswordHash:   hash,
+		Role:           "admin",
+		Status:         "active",
+		SessionVersion: 1,
 	}
 	if err := db.CreateUser(ctx, user); err != nil {
 		return nil, false, "", err

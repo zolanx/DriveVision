@@ -54,6 +54,9 @@ func TestEnsureAdminAndAuthenticate(t *testing.T) {
 	if got.ID != user.ID {
 		t.Fatalf("user id = %d, want %d", got.ID, user.ID)
 	}
+	if got.SessionVersion != 1 {
+		t.Fatalf("session version = %d, want 1", got.SessionVersion)
+	}
 }
 
 func TestEnsureAdminGeneratesRandomPassword(t *testing.T) {
@@ -96,11 +99,25 @@ func TestResetPassword(t *testing.T) {
 	if _, err := Authenticate(ctx, db, user.Username, "old-secret"); err == nil {
 		t.Fatal("old password should fail")
 	}
+	updated, err := db.GetUserByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("reload user: %v", err)
+	}
+	if updated.SessionVersion != 2 {
+		t.Fatalf("session version = %d, want 2", updated.SessionVersion)
+	}
 	if _, _, _, err := ResetPassword(ctx, db, "", "explicit-secret"); err != nil {
 		t.Fatalf("reset explicit: %v", err)
 	}
 	if _, err := Authenticate(ctx, db, "admin", "explicit-secret"); err != nil {
 		t.Fatalf("authenticate explicit: %v", err)
+	}
+	updated, err = db.GetUserByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("reload user after second reset: %v", err)
+	}
+	if updated.SessionVersion != 3 {
+		t.Fatalf("session version = %d, want 3", updated.SessionVersion)
 	}
 }
 

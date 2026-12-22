@@ -24,6 +24,7 @@ type Config struct {
 	SQLitePath    string
 	LogDir        string
 	PluginDir     string
+	AvatarDir     string
 	SecretKeyPath string
 	APIToken      string
 
@@ -80,6 +81,7 @@ func Load() (*Config, error) {
 	cfg.DataDir = absolute
 	cfg.LogDir = filepath.Join(cfg.DataDir, "logs")
 	cfg.PluginDir = filepath.Join(cfg.DataDir, "plugins")
+	cfg.AvatarDir = filepath.Join(cfg.DataDir, "avatars")
 	cfg.SQLitePath = filepath.Join(cfg.DataDir, "drivevision.db")
 	cfg.SecretKeyPath = filepath.Join(cfg.DataDir, "secret.key")
 
@@ -103,6 +105,9 @@ func Load() (*Config, error) {
 	}
 	if err := os.MkdirAll(cfg.PluginDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create plugin dir: %w", err)
+	}
+	if err := os.MkdirAll(cfg.AvatarDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create avatar dir: %w", err)
 	}
 	secretKey, generated, err := loadOrCreateSecretKey(cfg.SecretKeyPath)
 	if err != nil {

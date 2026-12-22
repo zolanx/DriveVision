@@ -12,14 +12,17 @@ type AppSetting struct {
 func (AppSetting) TableName() string { return "app_setting" }
 
 type User struct {
-	ID           int64     `gorm:"column:id;primaryKey;autoIncrement"`
-	Username     string    `gorm:"column:username"`
-	Nickname     string    `gorm:"column:nickname"`
-	PasswordHash string    `gorm:"column:password_hash"`
-	Role         string    `gorm:"column:role"`
-	Status       string    `gorm:"column:status"`
-	CreatedAt    time.Time `gorm:"column:created_at"`
-	UpdatedAt    time.Time `gorm:"column:updated_at"`
+	ID             int64     `gorm:"column:id;primaryKey;autoIncrement"`
+	Username       string    `gorm:"column:username"`
+	Nickname       string    `gorm:"column:nickname"`
+	Email          string    `gorm:"column:email"`
+	AvatarFile     string    `gorm:"column:avatar_file"`
+	PasswordHash   string    `gorm:"column:password_hash"`
+	Role           string    `gorm:"column:role"`
+	Status         string    `gorm:"column:status"`
+	SessionVersion int64     `gorm:"column:session_version;default:1"`
+	CreatedAt      time.Time `gorm:"column:created_at"`
+	UpdatedAt      time.Time `gorm:"column:updated_at"`
 }
 
 func (User) TableName() string { return "users" }

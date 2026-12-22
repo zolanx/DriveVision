@@ -28,6 +28,7 @@ type Session struct {
 	Username string `json:"u"`
 	CSRF     string `json:"c"`
 	Expires  int64  `json:"e"`
+	Version  int64  `json:"v"`
 }
 
 type Manager struct {
@@ -41,16 +42,24 @@ func NewManager(secret string, ttl time.Duration) *Manager {
 	return &Manager{key: sum[:], ttl: ttl, clock: time.Now}
 }
 
-func (m *Manager) Issue(userID int64, username string) (Session, string, error) {
+func (m *Manager) Issue(userID int64, username string, version int64) (Session, string, error) {
 	csrf, err := randomToken(16)
 	if err != nil {
 		return Session{}, "", err
+	}
+	return m.IssueWithCSRF(userID, username, csrf, version)
+}
+
+func (m *Manager) IssueWithCSRF(userID int64, username, csrf string, version int64) (Session, string, error) {
+	if version <= 0 {
+		version = 1
 	}
 	session := Session{
 		UserID:   userID,
 		Username: username,
 		CSRF:     csrf,
 		Expires:  m.clock().Add(m.ttl).Unix(),
+		Version:  version,
 	}
 	payload, err := json.Marshal(session)
 	if err != nil {
@@ -78,7 +87,13 @@ func (m *Manager) Parse(token string) (Session, error) {
 	if err := json.Unmarshal(payload, &session); err != nil {
 		return Session{}, ErrInvalidToken
 	}
+	if session.Version == 0 {
+		session.Version = 1
+	}
 	if session.UserID <= 0 || session.Username == "" || session.CSRF == "" {
+		return Session{}, ErrInvalidToken
+	}
+	if session.Version < 1 {
 		return Session{}, ErrInvalidToken
 	}
 	if m.clock().Unix() >= session.Expires {

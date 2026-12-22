@@ -7,6 +7,7 @@ import {
   Compass,
   Database,
   FolderCog,
+  Info,
   LayoutGrid,
   ListChecks,
   LogOut,
@@ -18,8 +19,15 @@ import {
   UserRound,
   X
 } from "lucide-react";
-import { logout, setCSRF, type Session } from "@/api";
+import { getHealth, logout, setCSRF, type Health, type Session } from "@/api";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -77,6 +85,10 @@ export function AppShell({
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [healthError, setHealthError] = useState("");
   const [keyword, setKeyword] = useState("");
   const [signingOut, setSigningOut] = useState(false);
 
@@ -93,8 +105,19 @@ export function AppShell({
   }, [location.pathname, location.search]);
 
   const active = (href: string) => location.pathname === href || location.pathname.startsWith(`${href}/`);
-  const displayName = session.username?.trim() || "管理员";
+  const displayName = session.displayName?.trim() || session.username?.trim() || "管理员";
   const avatarLabel = Array.from(displayName)[0]?.toUpperCase() ?? "管";
+
+  const openAbout = () => {
+    setAboutOpen(true);
+    setHealth(null);
+    setHealthError("");
+    setHealthLoading(true);
+    getHealth()
+      .then(setHealth)
+      .catch(() => setHealthError("无法读取服务信息。"))
+      .finally(() => setHealthLoading(false));
+  };
 
   const signOut = async () => {
     setSigningOut(true);
@@ -235,17 +258,20 @@ export function AppShell({
                 <Button
                   variant="ghost"
                   size="icon-sm"
-                  className="ml-1 rounded-full bg-surface-raised text-xs font-semibold"
+                  className="ml-1 overflow-hidden rounded-full bg-surface-raised text-xs font-semibold"
                   aria-label="打开账户菜单"
                   title={displayName}
                 >
-                  {avatarLabel}
+                  {session.avatarUrl ? (
+                    <img src={session.avatarUrl} alt="" className="size-full object-cover" />
+                  ) : (
+                    avatarLabel
+                  )}
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuLabel>
                   <span className="block text-[13px] font-medium text-ink">{displayName}</span>
-                  <span className="block font-normal text-ink-muted">管理员</span>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
@@ -259,6 +285,10 @@ export function AppShell({
                     <Settings />
                     系统设置
                   </Link>
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={openAbout}>
+                  <Info />
+                  关于
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -278,6 +308,38 @@ export function AppShell({
         </main>
       </div>
       <ThemePanel open={themeOpen} onOpenChange={setThemeOpen} />
+      <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
+        <DialogContent className="w-[min(420px,calc(100vw-32px))]">
+          <DialogHeader>
+            <DialogTitle>关于盘影</DialogTitle>
+            <DialogDescription>服务版本和数据库信息。</DialogDescription>
+          </DialogHeader>
+          {healthLoading ? (
+            <p className="m-0 text-sm text-ink-muted">正在读取服务信息…</p>
+          ) : healthError ? (
+            <p className="m-0 text-sm text-danger">{healthError}</p>
+          ) : health ? (
+            <dl className="m-0 grid grid-cols-[100px_1fr] gap-x-4 gap-y-3 rounded-panel border border-line bg-surface-inset p-4 text-[13px]">
+              <dt className="text-ink-muted">服务版本</dt>
+              <dd className="m-0 font-mono tabular-nums">{health.version || "-"}</dd>
+              <dt className="text-ink-muted">数据库类型</dt>
+              <dd className="m-0">{databaseType(health.dialect)}</dd>
+            </dl>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   );
+}
+
+function databaseType(dialect: string) {
+  switch (dialect.toLowerCase()) {
+    case "sqlite":
+      return "SQLite";
+    case "postgres":
+    case "postgresql":
+      return "PostgreSQL";
+    default:
+      return dialect || "-";
+  }
 }
