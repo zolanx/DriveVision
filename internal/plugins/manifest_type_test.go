@@ -1,8 +1,11 @@
 package plugins
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/zolanx/drivevision/internal/domain"
 )
 
 func validTypedManifest() Manifest {
@@ -108,8 +111,13 @@ func TestValidateCronConfig(t *testing.T) {
 	if err := validateCronConfig(manifest, map[string]any{"cron": "*/30 * * * *"}); err != nil {
 		t.Fatalf("valid cron rejected: %v", err)
 	}
-	if err := validateCronConfig(manifest, map[string]any{"cron": "not a cron"}); err == nil {
+	invalidErr := validateCronConfig(manifest, map[string]any{"cron": "not a cron"})
+	if invalidErr == nil {
 		t.Fatal("invalid cron accepted")
+	}
+	var appErr *domain.AppError
+	if !errors.As(invalidErr, &appErr) || appErr.Status != 400 {
+		t.Fatalf("invalid cron error = %#v, want status 400", invalidErr)
 	}
 	if err := validateCronConfig(manifest, map[string]any{"cron": "@daily"}); err == nil {
 		t.Fatal("descriptor cron accepted")
