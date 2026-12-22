@@ -358,8 +358,11 @@ func TestPluginDataExportImportRoundTrip(t *testing.T) {
 		t.Fatalf("purge plugin status: %d", response.StatusCode)
 	}
 	_, _, empty := exportData()
-	if len(empty.KV) != 0 || len(empty.Secrets) != 0 {
-		t.Fatalf("purge did not clear data: %+v", empty)
+	if len(empty.KV) != 0 {
+		t.Fatalf("purge did not clear plugin data: %+v", empty)
+	}
+	if empty.Secrets["token"] != "secret-"+"value" {
+		t.Fatalf("purge should keep plugin secrets: %+v", empty)
 	}
 
 	request, _ = http.NewRequest(http.MethodPost,

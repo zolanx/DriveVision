@@ -24,6 +24,9 @@ type builtinPlugin struct {
 	activation  string
 	network     []string
 	config      []ConfigField
+	dataView    bool
+	purge       bool
+	reset       bool
 }
 
 type ScheduledTask struct {
@@ -32,9 +35,9 @@ type ScheduledTask struct {
 }
 
 var builtinPlugins = []builtinPlugin{
-	{id: "tmdb", name: "TMDB", description: "The Movie Database 元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "required", network: []string{"https://api.themoviedb.org", "https://api.tmdb.org", "https://image.tmdb.org"}},
+	{id: "tmdb", name: "TMDB", description: "The Movie Database 元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "required", network: []string{"https://api.themoviedb.org", "https://api.tmdb.org", "https://image.tmdb.org"}, reset: true},
 	{id: "douban", name: "豆瓣", description: "豆瓣元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "always-on", network: []string{"https://m.douban.com"}},
-	{id: "douban-wish", name: "豆瓣想看", description: "同步豆瓣想看列表。", version: "1.0.0", capability: "task", activation: "toggle", network: []string{"https://www.douban.com"},
+	{id: "douban-wish", name: "豆瓣想看", description: "同步豆瓣想看列表。", version: "1.0.0", capability: "task", activation: "toggle", network: []string{"https://www.douban.com"}, dataView: true, purge: true, reset: true,
 		config: []ConfigField{
 			{Key: "scheduleEnabled", Label: "启用定时同步", Type: "boolean", DefaultValue: true},
 			{Key: "cron", Label: "执行周期", Type: "text", Required: true, DefaultValue: "*/30 * * * *", Help: "5 位 cron 表达式。"},
@@ -42,16 +45,16 @@ var builtinPlugins = []builtinPlugin{
 			{Key: "users", Label: "豆瓣用户", Type: "textarea", Help: "每行一个豆瓣 ID 或主页链接。"},
 			{Key: "notify", Label: "完成后发送通知", Type: "boolean", DefaultValue: false},
 		}},
-	{id: "wecom_robot", name: "企业微信机器人", description: "企业微信机器人通知渠道。", version: "1.0.0", capability: "notification-channel", activation: "toggle", network: []string{"https://qyapi.weixin.qq.com"},
+	{id: "wecom_robot", name: "企业微信机器人", description: "企业微信机器人通知渠道。", version: "1.0.0", capability: "notification-channel", activation: "toggle", network: []string{"https://qyapi.weixin.qq.com"}, reset: true,
 		config: []ConfigField{
 			{Key: "notificationRetentionDays", Label: "通知数据保留天数", Type: "number", Required: true, DefaultValue: 30, Help: "范围 1–365。"},
 		}},
-	{id: "pan115", name: "115", description: "115 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://115.com", "https://webapi.115.com", "https://qrcodeapi.115.com"}},
-	{id: "quark", name: "夸克", description: "夸克网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://drive.quark.cn", "https://pan.quark.cn", "https://uop.quark.cn"}},
-	{id: "uc", name: "UC", description: "UC 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://pc-api.uc.cn", "https://drive.uc.cn", "https://api.open.uc.cn"}},
-	{id: "guangya", name: "光鸭", description: "光鸭网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://api.guangyapan.com", "https://account.guangyapan.com"}},
-	{id: "tianyi", name: "天翼", description: "天翼云盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://cloud.189.cn", "https://api.cloud.189.cn", "https://open.e.189.cn"}},
-	{id: "pan123", name: "123 云盘", description: "123 云盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://yun.123pan.com", "https://login.123pan.com"}},
+	{id: "pan115", name: "115", description: "115 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://115.com", "https://webapi.115.com", "https://qrcodeapi.115.com"}, dataView: true},
+	{id: "quark", name: "夸克", description: "夸克网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://drive.quark.cn", "https://pan.quark.cn", "https://uop.quark.cn"}, dataView: true},
+	{id: "uc", name: "UC", description: "UC 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://pc-api.uc.cn", "https://drive.uc.cn", "https://api.open.uc.cn"}, dataView: true},
+	{id: "guangya", name: "光鸭", description: "光鸭网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://api.guangyapan.com", "https://account.guangyapan.com"}, dataView: true},
+	{id: "tianyi", name: "天翼", description: "天翼云盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://cloud.189.cn", "https://api.cloud.189.cn", "https://open.e.189.cn"}, dataView: true},
+	{id: "pan123", name: "123 云盘", description: "123 云盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://yun.123pan.com", "https://login.123pan.com"}, dataView: true},
 }
 
 func builtinManifest(item builtinPlugin) Manifest {
@@ -87,6 +90,9 @@ func builtinManifest(item builtinPlugin) Manifest {
 		Capabilities: []string{item.capability}, Permissions: permissions, ConfigFields: configFields,
 		UI:                UIConfig{Entry: "ui/index.html", Pages: []UIPage{{Key: "data", Title: "插件数据"}}},
 		DataRetentionDays: 30,
+		DataView:          item.dataView,
+		Purge:             item.purge,
+		Reset:             item.reset,
 	}
 }
 

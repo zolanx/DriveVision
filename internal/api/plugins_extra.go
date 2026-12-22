@@ -439,6 +439,18 @@ func (s *Server) handlePurgePlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": id, "purged": true})
 }
 
+func (s *Server) handleResetPlugin(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticateMutation(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	if err := s.plugins.ResetConfig(r.Context(), id); err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "reset": true})
+}
+
 func (s *Server) handlePluginRPC(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticateMutation(w, r) {
 		return
@@ -889,6 +901,12 @@ func (s *Server) handlePluginRouter(w http.ResponseWriter, r *http.Request) {
 		s.handleImportPluginData(w, r)
 	case "purge":
 		s.handlePurgePlugin(w, r)
+	case "reset":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.handleResetPlugin(w, r)
 	case "readme":
 		s.handlePluginReadme(w, r)
 	case "icon":

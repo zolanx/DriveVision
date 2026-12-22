@@ -1,16 +1,31 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { Blocks, EllipsisVertical, LoaderCircle, Plus, RefreshCw, Settings2, Trash2 } from "lucide-react";
+import {
+  Blocks,
+  ChevronDown,
+  Copy,
+  EllipsisVertical,
+  ExternalLink,
+  LoaderCircle,
+  Plus,
+  RefreshCw,
+  Settings2,
+  Trash2
+} from "lucide-react";
 import {
   addRepository,
   deleteRepository,
+  getPlugin,
   installRepositoryPlugin,
   listPlugins,
   listRepositories,
   pluginInstallProgress,
+  pluginReadme,
+  pluginRpc,
   purgePlugin,
   refreshRepository,
+  resetPluginConfig,
   runPlugin,
+  savePluginConfig,
   setPluginEnabled,
   uninstallPlugin,
   type PluginInstallProgress,
@@ -33,7 +48,9 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
-import { Input, Label } from "@/components/ui/input";
+import { Input, Label, Textarea } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
@@ -63,9 +80,29 @@ interface MarketPlugin extends RepositoryPluginEntry {
   official: boolean;
 }
 
-function PluginIcon({ pluginId, className }: { pluginId: string; className?: string }) {
+function PluginIcon({
+  pluginId,
+  className,
+  fallback
+}: {
+  pluginId: string;
+  className?: string;
+  fallback?: string;
+}) {
   const [visible, setVisible] = useState(true);
-  if (!visible) return null;
+  if (!visible) {
+    if (!fallback) return null;
+    return (
+      <span
+        className={cn(
+          "grid place-items-center bg-surface-raised font-semibold text-ink-muted",
+          className
+        )}
+      >
+        {fallback.slice(0, 1).toUpperCase()}
+      </span>
+    );
+  }
   return (
     <img
       src={`/api/plugins/${pluginId}/icon`}
@@ -235,126 +272,752 @@ function MarketPluginCard({ plugin, onInstalled }: { plugin: MarketPlugin; onIns
   );
 }
 
-function PluginCard({ plugin, onChanged }: { plugin: PluginRow; onChanged: () => Promise<void> }) {
-  const toast = useToast();
+const OFFICIAL_REPOSITORY_URL = "https://github.com/zolanx/DriveVision-Plugins";
+
+function normalizeRepositoryURL(value: string) {
+  return value.trim().replace(/\/+$/, "").replace(/\.git$/i, "").toLowerCase();
+}
+
+function isOfficialSource(source: string) {
+  return normalizeRepositoryURL(source) === normalizeRepositoryURL(OFFICIAL_REPOSITORY_URL);
+}
+
+function repositoryLabel(source: string) {
+  try {
+    const url = new URL(source);
+    const segments = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+    if (segments.length >= 2) {
+      return `${segments[0]}/${segments[1].replace(/\.git$/i, "")}`;
+    }
+  } catch {
+    // fall through to raw source
+  }
+  return source;
+}
+
+function pluginDataSource(plugin: PluginRow) {
+  const entry = (plugin.manifest.ui?.entry ?? "ui/index.html").replace(/^ui\//, "");
+  return `/api/plugins/${encodeURIComponent(plugin.id)}/ui/${entry}`;
+}
+
+function PluginAboutDialog({
+  plugin,
+  open,
+  onOpenChange
+}: {
+  plugin: PluginRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const source = plugin.source === "builtin" ? "内置" : plugin.source === "upload" ? "上传安装" : "仓库";
   return (
-    <Card className="flex h-[150px] min-w-0 max-w-[350px] flex-col overflow-hidden transition-colors hover:border-line-strong">
-      <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className={cn("size-2 shrink-0 rounded-full", statusDotClass(plugin))}
-              title={statusLabel(plugin)}
-            />
-            <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold">
-              {plugin.manifest.name}
-            </h2>
-            <span className="shrink-0 rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
-              v{plugin.version}
-            </span>
-          </div>
-          <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
-            <p className="mb-0 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
-              {plugin.manifest.description || "没有描述。"}
-            </p>
-            <PluginIcon pluginId={plugin.id} className="size-10 shrink-0 rounded-[10px] object-cover" />
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="w-[min(420px,calc(100vw-32px))]">
+        <DialogHeader className="sr-only">
+          <DialogTitle>{plugin.manifest.name} 关于</DialogTitle>
+        </DialogHeader>
+        <div className="flex flex-col items-center pt-2 text-center">
+          <PluginIcon
+            pluginId={plugin.id}
+            fallback={plugin.manifest.name}
+            className="size-16 shrink-0 rounded-full object-cover text-xl"
+          />
+          <h2 className="mb-0 mt-3 text-lg font-semibold">{plugin.manifest.name}</h2>
+          <p className="mb-0 mt-1 text-[13px] leading-relaxed text-ink-muted">
+            {plugin.manifest.description || "没有描述。"}
+          </p>
+          <dl className="m-0 mt-4 grid grid-cols-[56px_1fr] gap-x-3 gap-y-2 text-left text-[13px]">
+            <dt className="text-ink-muted">版本</dt>
+            <dd className="m-0 font-mono tabular-nums">v{plugin.version}</dd>
+            <dt className="text-ink-muted">作者</dt>
+            <dd className="m-0">{plugin.manifest.author || "未知作者"}</dd>
+          </dl>
+          <div className="mt-5 w-full rounded-panel border border-line bg-surface-inset p-3 text-left">
+            <div className="text-[13px] font-semibold">来源</div>
+            {plugin.source === "builtin" || plugin.source === "upload" ? (
+              <p className="mb-0 mt-1 text-[13px] text-ink-muted">{source}</p>
+            ) : (
+              <>
+                <p className="mb-0 mt-1 text-xs text-ink-muted">插件只会从已绑定仓库更新。</p>
+                <div className="mt-2 flex items-center gap-2">
+                  <span className="shrink-0 text-xs text-ink-muted">仓库</span>
+                  {isOfficialSource(plugin.source) ? (
+                    <span className="shrink-0 rounded-[4px] border border-accent/35 bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium leading-4 text-accent">
+                      官方
+                    </span>
+                  ) : null}
+                  <span className="min-w-0 flex-1 truncate text-[13px]">
+                    {repositoryLabel(plugin.source)}
+                  </span>
+                  <a
+                    className="shrink-0 text-ink-muted hover:text-ink"
+                    href={plugin.source}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="打开插件仓库"
+                  >
+                    <ExternalLink className="size-4" />
+                  </a>
+                </div>
+              </>
+            )}
           </div>
         </div>
-      </div>
-      <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line bg-surface-inset/50 px-3">
-        {plugin.source === "builtin" ? (
-          <img src="/favicon.svg" alt="" className="size-5 shrink-0 rounded-full object-cover" />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PluginDataDialog({
+  plugin,
+  open,
+  onOpenChange
+}: {
+  plugin: PluginRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const loadedRef = useRef(false);
+  const [frameError, setFrameError] = useState("");
+
+  useEffect(() => {
+    if (!open || !plugin.enabled) return;
+    loadedRef.current = false;
+    setFrameError("");
+    const timer = window.setTimeout(() => {
+      if (!loadedRef.current) setFrameError("插件界面加载超时。");
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [open, plugin.enabled, plugin.id]);
+
+  useEffect(() => {
+    if (!open || !plugin.enabled) return;
+    const handler = async (event: MessageEvent) => {
+      const frame = frameRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      const payload = event.data as
+        | { source?: string; id?: string; method?: string; params?: unknown }
+        | null;
+      if (!payload || payload.source !== "drivevision-plugin" || !payload.id || !payload.method) {
+        return;
+      }
+      try {
+        const result = await pluginRpc(plugin.id, payload.method, payload.params ?? {});
+        frame.contentWindow?.postMessage(
+          { source: "drivevision-host", id: payload.id, ok: true, result },
+          "*"
+        );
+      } catch (caught) {
+        frame.contentWindow?.postMessage(
+          {
+            source: "drivevision-host",
+            id: payload.id,
+            ok: false,
+            error: caught instanceof Error ? caught.message : "插件调用失败"
+          },
+          "*"
+        );
+      }
+    };
+    window.addEventListener("message", handler);
+    return () => window.removeEventListener("message", handler);
+  }, [open, plugin.enabled, plugin.id]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="w-[min(920px,calc(100vw-32px))]">
+        <DialogHeader>
+          <DialogTitle>{plugin.manifest.name}</DialogTitle>
+          <DialogDescription>查看数据</DialogDescription>
+        </DialogHeader>
+        {!plugin.enabled ? (
+          <p className="m-0 py-10 text-center text-[13px] text-ink-muted">启用插件后才能查看数据。</p>
         ) : (
-          <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
-            {(plugin.manifest.author || plugin.id).slice(0, 1).toUpperCase()}
-          </span>
+          <>
+            <ErrorBox message={frameError} />
+            <iframe
+              ref={frameRef}
+              className="h-[min(70vh,640px)] w-full rounded-panel border border-line bg-white"
+              title={`${plugin.manifest.name} 数据`}
+              src={pluginDataSource(plugin)}
+              sandbox="allow-scripts"
+              onLoad={() => {
+                loadedRef.current = true;
+                setFrameError("");
+              }}
+            />
+          </>
         )}
-        <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
-          {plugin.manifest.author || plugin.id}
-        </span>
-        <span className="shrink-0 text-xs text-ink-muted">{pluginTypeLabel(plugin)}</span>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="size-7 shrink-0 border-transparent bg-transparent"
-              aria-label={`${plugin.manifest.name} 操作`}
-            >
-              <EllipsisVertical />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-44">
-            {plugin.manifest.activation === "toggle" ? (
-              <DropdownMenuItem
-                onSelect={async () => {
-                  try {
-                    await setPluginEnabled(plugin.id, !plugin.enabled);
-                    await onChanged();
-                  } catch (caught) {
-                    toast.error(caught instanceof Error ? caught.message : "切换失败");
-                  }
-                }}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PluginSettingsDialog({
+  plugin,
+  open,
+  onOpenChange,
+  onSaved
+}: {
+  plugin: PluginRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSaved: () => Promise<void>;
+}) {
+  const toast = useToast();
+  const [values, setValues] = useState<Record<string, unknown>>({});
+  const [secrets, setSecrets] = useState<Record<string, string>>({});
+  const [secretConfigured, setSecretConfigured] = useState<Record<string, boolean>>({});
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    setSecrets({});
+    getPlugin(plugin.id)
+      .then((row) => {
+        if (cancelled) return;
+        setValues(row.config?.values ?? {});
+        setSecretConfigured(row.config?.secretConfigured ?? {});
+      })
+      .catch((caught) => {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : "加载失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, plugin.id]);
+
+  const fields = plugin.manifest.configFields ?? [];
+
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await savePluginConfig(plugin.id, { ...values, ...secrets });
+      setSecrets({});
+      toast.success("配置已保存");
+      const row = await getPlugin(plugin.id);
+      setValues(row.config?.values ?? {});
+      setSecretConfigured(row.config?.secretConfigured ?? {});
+      await onSaved();
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "保存失败";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
+      <DialogContent className="max-h-[85vh] w-[min(640px,calc(100vw-32px))] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{plugin.manifest.name} 设置</DialogTitle>
+          <DialogDescription>只保存当前插件自身参数。</DialogDescription>
+        </DialogHeader>
+        {loading ? (
+          <Loading />
+        ) : (
+          <>
+            <ErrorBox message={error} />
+            <div className="grid gap-3 md:grid-cols-2">
+              {fields.map((field) => (
+                <label
+                  className={`flex flex-col gap-1.5 ${field.type === "textarea" ? "md:col-span-2" : ""}`}
+                  key={field.key}
+                >
+                  <span className="text-xs font-medium text-ink-secondary">
+                    {field.label}
+                    {field.required ? <span className="text-danger"> *</span> : null}
+                  </span>
+                  {field.type === "boolean" ? (
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        checked={Boolean(values[field.key] ?? field.defaultValue)}
+                        onCheckedChange={(checked) =>
+                          setValues((current) => ({ ...current, [field.key]: checked }))
+                        }
+                      />
+                      <span className="text-xs text-ink-muted">
+                        {Boolean(values[field.key] ?? field.defaultValue) ? "已启用" : "已停用"}
+                      </span>
+                    </div>
+                  ) : field.type === "select" && (field.options?.length ?? 0) > 0 ? (
+                    <div className="relative">
+                      <Input
+                        className="pr-9"
+                        value={
+                          field.secret
+                            ? secrets[field.key] ?? ""
+                            : String(values[field.key] ?? field.defaultValue ?? "")
+                        }
+                        placeholder={field.help || field.label}
+                        onChange={(event) =>
+                          field.secret
+                            ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
+                            : setValues((current) => ({ ...current, [field.key]: event.target.value }))
+                        }
+                      />
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className="absolute inset-y-0 right-0 grid w-9 place-items-center text-ink-muted hover:text-ink"
+                            aria-label={`选择${field.label}`}
+                          >
+                            <ChevronDown className="size-4" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-56">
+                          {(field.options ?? []).map((option) => (
+                            <DropdownMenuItem
+                              key={option}
+                              onSelect={() =>
+                                field.secret
+                                  ? setSecrets((current) => ({ ...current, [field.key]: option }))
+                                  : setValues((current) => ({ ...current, [field.key]: option }))
+                              }
+                            >
+                              {option}
+                            </DropdownMenuItem>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  ) : field.type === "textarea" ? (
+                    <Textarea
+                      value={
+                        field.secret
+                          ? secrets[field.key] ?? ""
+                          : String(values[field.key] ?? field.defaultValue ?? "")
+                      }
+                      placeholder={
+                        field.secret && secretConfigured[field.key]
+                          ? "已配置，留空不修改"
+                          : field.help
+                      }
+                      onChange={(event) =>
+                        field.secret
+                          ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
+                          : setValues((current) => ({ ...current, [field.key]: event.target.value }))
+                      }
+                    />
+                  ) : (
+                    <Input
+                      type={field.secret ? "password" : field.type === "number" ? "number" : "text"}
+                      value={
+                        field.secret
+                          ? secrets[field.key] ?? ""
+                          : String(values[field.key] ?? field.defaultValue ?? "")
+                      }
+                      placeholder={
+                        field.secret && secretConfigured[field.key]
+                          ? "已配置，留空不修改"
+                          : field.help
+                      }
+                      onChange={(event) =>
+                        field.secret
+                          ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
+                          : setValues((current) => ({ ...current, [field.key]: event.target.value }))
+                      }
+                    />
+                  )}
+                </label>
+              ))}
+            </div>
+            <div className="mt-5 flex justify-end">
+              <Button variant="primary" size="sm" disabled={saving} onClick={() => void save()}>
+                {saving ? <LoaderCircle className="animate-spin" /> : null}
+                {saving ? "保存中…" : "保存配置"}
+              </Button>
+            </div>
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PluginReadmeDialog({
+  plugin,
+  open,
+  onOpenChange
+}: {
+  plugin: PluginRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const [markdown, setMarkdown] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setLoading(true);
+    setError("");
+    pluginReadme(plugin.id)
+      .then((value) => {
+        if (!cancelled) setMarkdown(value.markdown ?? "");
+      })
+      .catch((caught) => {
+        if (!cancelled) setError(caught instanceof Error ? caught.message : "加载失败");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, plugin.id]);
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85vh] w-[min(760px,calc(100vw-32px))] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{plugin.manifest.name} 使用说明</DialogTitle>
+        </DialogHeader>
+        {loading ? (
+          <Loading />
+        ) : error ? (
+          <ErrorBox message={error} />
+        ) : markdown ? (
+          <pre className="m-0 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-ink-secondary">
+            {markdown}
+          </pre>
+        ) : (
+          <p className="m-0 text-[13px] text-ink-muted">未提供使用说明。</p>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PluginHomepageDialog({
+  plugin,
+  open,
+  onOpenChange
+}: {
+  plugin: PluginRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const toast = useToast();
+  const url = plugin.homepage ?? "";
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.success("地址已复制");
+    } catch {
+      toast.error("复制失败");
+    }
+  };
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="w-[min(520px,calc(100vw-32px))]">
+        <DialogHeader>
+          <DialogTitle>{plugin.manifest.name} 项目主页</DialogTitle>
+        </DialogHeader>
+        <p className="mb-2 mt-0 break-all rounded-control border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-ink-secondary">
+          {url}
+        </p>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button size="sm" onClick={() => void copy()}>
+            <Copy />
+            复制地址
+          </Button>
+          <Button size="sm" variant="primary" onClick={() => window.open(url, "_blank", "noopener,noreferrer")}>
+            <ExternalLink />
+            打开主页
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PluginCard({ plugin, onChanged }: { plugin: PluginRow; onChanged: () => Promise<void> }) {
+  const toast = useToast();
+  const [dialog, setDialog] = useState<"about" | "data" | "settings" | "readme" | "homepage" | null>(
+    null
+  );
+  const [confirmAction, setConfirmAction] = useState<"purge" | "reset" | "uninstall" | null>(null);
+  const [purgeOnUninstall, setPurgeOnUninstall] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [running, setRunning] = useState(false);
+
+  const manifest = plugin.manifest;
+  const canToggle = plugin.source === "builtin" ? manifest.activation === "toggle" : true;
+  const canData = manifest.dataView === true;
+  const canSettings = (manifest.configFields?.length ?? 0) > 0;
+  const canRun = manifest.capabilities?.includes("task") ?? false;
+  const canReadme = plugin.hasReadme === true;
+  const canHomepage = Boolean(plugin.homepage);
+  const canPurge = manifest.purge === true;
+  const canReset = manifest.reset === true;
+  const canUninstall = plugin.source !== "builtin";
+  const hasActions = canRun || canToggle;
+  const hasUsage = canReadme || canHomepage;
+  const hasDanger = canPurge || canReset || canUninstall;
+  const clickable = canData || canSettings;
+
+  const openCard = () => {
+    if (canData) setDialog("data");
+    else if (canSettings) setDialog("settings");
+  };
+
+  const toggle = async () => {
+    try {
+      await setPluginEnabled(plugin.id, !plugin.enabled);
+      toast.success(plugin.enabled ? "插件已禁用" : "插件已启用");
+      await onChanged();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "切换失败");
+    }
+  };
+
+  const run = async () => {
+    if (running) return;
+    setRunning(true);
+    toast.success("开始运行");
+    try {
+      const result = await runPlugin(plugin.id);
+      toast.success(result.result ? `插件返回：${result.result}` : "运行完成");
+      await onChanged();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "运行失败");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const confirm = async () => {
+    if (!confirmAction) return;
+    setPending(true);
+    setActionError("");
+    try {
+      if (confirmAction === "purge") {
+        await purgePlugin(plugin.id);
+        toast.success("插件数据已清理");
+      } else if (confirmAction === "reset") {
+        await resetPluginConfig(plugin.id);
+        toast.success("插件设置已重置");
+      } else {
+        await uninstallPlugin(plugin.id, !purgeOnUninstall);
+        toast.success("插件已卸载");
+      }
+      setConfirmAction(null);
+      setPurgeOnUninstall(false);
+      await onChanged();
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : "操作失败");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <>
+      <Card
+        className={cn(
+          "flex h-[150px] min-w-0 max-w-[350px] flex-col overflow-hidden transition-colors hover:border-line-strong",
+          clickable && "cursor-pointer"
+        )}
+        onClick={openCard}
+      >
+        <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className={cn("size-2 shrink-0 rounded-full", statusDotClass(plugin))}
+                title={statusLabel(plugin)}
+              />
+              <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold">
+                {manifest.name}
+              </h2>
+              <span className="shrink-0 rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
+                v{plugin.version}
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+              <p className="mb-0 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
+                {manifest.description || "没有描述。"}
+              </p>
+              <PluginIcon
+                pluginId={plugin.id}
+                fallback={manifest.name}
+                className="size-10 shrink-0 rounded-[10px] object-cover text-sm"
+              />
+            </div>
+          </div>
+        </div>
+        <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line bg-surface-inset/50 px-3">
+          {plugin.source === "builtin" ? (
+            <img src="/favicon.svg" alt="" className="size-5 shrink-0 rounded-full object-cover" />
+          ) : (
+            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
+              {(manifest.author || plugin.id).slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
+            {manifest.author || plugin.id}
+          </span>
+          <span className="shrink-0 text-xs text-ink-muted">{pluginTypeLabel(plugin)}</span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-7 shrink-0 border-transparent bg-transparent"
+                aria-label={`${manifest.name} 操作`}
+                onClick={(event) => event.stopPropagation()}
               >
-                {plugin.enabled ? "禁用" : "启用"}
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem
-              onSelect={async () => {
-                try {
-                  const result = await runPlugin(plugin.id);
-                  toast.success(`插件返回：${result.result}`);
-                  await onChanged();
-                } catch (caught) {
-                  toast.error(caught instanceof Error ? caught.message : "运行失败");
-                }
-              }}
+                <EllipsisVertical />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-44"
+              onClick={(event) => event.stopPropagation()}
             >
-              运行
-            </DropdownMenuItem>
-            <DropdownMenuItem asChild>
-              <Link to={`/plugins/${plugin.id}`}>管理</Link>
-            </DropdownMenuItem>
-            {plugin.manifest.ui?.entry ? (
-              <DropdownMenuItem asChild>
-                <Link to={`/plugins/${plugin.id}/view`}>打开界面</Link>
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onSelect={async () => {
-                if (!confirm("清理插件数据？")) return;
-                try {
-                  await purgePlugin(plugin.id);
-                  toast.success("插件数据已清理");
-                } catch (caught) {
-                  toast.error(caught instanceof Error ? caught.message : "清理失败");
-                }
-              }}
-            >
-              清理数据
-            </DropdownMenuItem>
-            {plugin.source !== "builtin" ? (
-              <DropdownMenuItem
-                className="text-danger focus:text-danger"
-                onSelect={async () => {
-                  const retain = confirm("卸载时保留数据？点击“确定”保留，点击“取消”同时清除数据。");
-                  try {
-                    await uninstallPlugin(plugin.id, retain);
-                    toast.success("插件已卸载");
-                    await onChanged();
-                  } catch (caught) {
-                    toast.error(caught instanceof Error ? caught.message : "卸载失败");
-                  }
-                }}
-              >
-                卸载
-              </DropdownMenuItem>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </Card>
+              <DropdownMenuItem onSelect={() => setDialog("about")}>关于</DropdownMenuItem>
+              {canData ? (
+                <DropdownMenuItem onSelect={() => setDialog("data")}>查看数据</DropdownMenuItem>
+              ) : null}
+              {canSettings ? (
+                <DropdownMenuItem onSelect={() => setDialog("settings")}>设置</DropdownMenuItem>
+              ) : null}
+              {hasActions ? (
+                <>
+                  <DropdownMenuSeparator />
+                  {canRun ? (
+                    <DropdownMenuItem disabled={running} onSelect={() => void run()}>
+                      {running ? "运行中…" : "运行一次"}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canToggle ? (
+                    <DropdownMenuItem onSelect={() => void toggle()}>
+                      {plugin.enabled ? "禁用" : "启用"}
+                    </DropdownMenuItem>
+                  ) : null}
+                </>
+              ) : null}
+              {hasUsage ? (
+                <>
+                  <DropdownMenuSeparator />
+                  {canReadme ? (
+                    <DropdownMenuItem onSelect={() => setDialog("readme")}>使用说明</DropdownMenuItem>
+                  ) : null}
+                  {canHomepage ? (
+                    <DropdownMenuItem onSelect={() => setDialog("homepage")}>项目主页</DropdownMenuItem>
+                  ) : null}
+                </>
+              ) : null}
+              {hasDanger ? (
+                <>
+                  <DropdownMenuSeparator />
+                  {canPurge ? (
+                    <DropdownMenuItem onSelect={() => setConfirmAction("purge")}>清理数据</DropdownMenuItem>
+                  ) : null}
+                  {canReset ? (
+                    <DropdownMenuItem onSelect={() => setConfirmAction("reset")}>重置</DropdownMenuItem>
+                  ) : null}
+                  {canUninstall ? (
+                    <DropdownMenuItem
+                      className="text-danger focus:text-danger"
+                      onSelect={() => {
+                        setPurgeOnUninstall(false);
+                        setConfirmAction("uninstall");
+                      }}
+                    >
+                      卸载
+                    </DropdownMenuItem>
+                  ) : null}
+                </>
+              ) : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </Card>
+      <PluginAboutDialog
+        plugin={plugin}
+        open={dialog === "about"}
+        onOpenChange={(open) => setDialog(open ? "about" : null)}
+      />
+      <PluginDataDialog
+        plugin={plugin}
+        open={dialog === "data"}
+        onOpenChange={(open) => setDialog(open ? "data" : null)}
+      />
+      <PluginSettingsDialog
+        plugin={plugin}
+        open={dialog === "settings"}
+        onOpenChange={(open) => setDialog(open ? "settings" : null)}
+        onSaved={onChanged}
+      />
+      <PluginReadmeDialog
+        plugin={plugin}
+        open={dialog === "readme"}
+        onOpenChange={(open) => setDialog(open ? "readme" : null)}
+      />
+      <PluginHomepageDialog
+        plugin={plugin}
+        open={dialog === "homepage"}
+        onOpenChange={(open) => setDialog(open ? "homepage" : null)}
+      />
+      <ConfirmDialog
+        open={confirmAction !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setConfirmAction(null);
+            setActionError("");
+          }
+        }}
+        title={
+          confirmAction === "purge"
+            ? "清理数据"
+            : confirmAction === "reset"
+              ? "重置设置"
+              : "卸载插件"
+        }
+        description={
+          confirmAction === "purge"
+            ? `将清除 ${manifest.name} 产生的全部插件数据，设置和密钥保留。`
+            : confirmAction === "reset"
+              ? `将把 ${manifest.name} 的设置恢复为默认值并清除已保存的密钥，插件数据保留。`
+              : `确定卸载 ${manifest.name}？`
+        }
+        confirmLabel={
+          confirmAction === "purge" ? "清理数据" : confirmAction === "reset" ? "重置" : "卸载"
+        }
+        destructive
+        pending={pending}
+        error={actionError}
+        onConfirm={() => void confirm()}
+      >
+        {confirmAction === "uninstall" ? (
+          <label className="flex items-center gap-2 text-[13px] text-ink-secondary">
+            <input
+              type="checkbox"
+              checked={purgeOnUninstall}
+              onChange={(event) => setPurgeOnUninstall(event.target.checked)}
+            />
+            同时清除插件数据和设置
+          </label>
+        ) : null}
+      </ConfirmDialog>
+    </>
   );
 }
 

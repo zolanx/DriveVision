@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/zolanx/drivevision/internal/plugins"
@@ -114,6 +115,10 @@ func (s *Server) handleRunPlugin(w http.ResponseWriter, r *http.Request) {
 func pluginView(row store.PluginInstallation) map[string]any {
 	var manifest plugins.Manifest
 	_ = json.Unmarshal([]byte(row.Manifest), &manifest)
+	homepage := manifest.Homepage
+	if homepage == "" && strings.HasPrefix(row.Source, "https://") {
+		homepage = row.Source
+	}
 	view := map[string]any{
 		"id":             row.PluginID,
 		"enabled":        row.Enabled,
@@ -122,6 +127,8 @@ func pluginView(row store.PluginInstallation) map[string]any {
 		"source":         row.Source,
 		"installedAt":    row.InstalledAt,
 		"manifest":       manifest,
+		"homepage":       homepage,
+		"hasReadme":      plugins.HasReadme(row),
 		"lastRunAt":      row.LastRunAt,
 		"lastRunStatus":  row.LastRunStatus,
 		"lastRunMessage": row.LastRunMessage,

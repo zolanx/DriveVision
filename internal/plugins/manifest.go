@@ -71,6 +71,10 @@ type Manifest struct {
 	ConfigFields      []ConfigField `json:"configFields"`
 	UI                UIConfig      `json:"ui"`
 	DataRetentionDays int           `json:"dataRetentionDays"`
+	DataView          bool          `json:"dataView"`
+	Purge             bool          `json:"purge"`
+	Reset             bool          `json:"reset"`
+	Homepage          string        `json:"homepage"`
 }
 
 func (m Manifest) Validate() error {
@@ -114,6 +118,12 @@ func (m Manifest) Validate() error {
 	}
 	if m.DataRetentionDays < 0 {
 		return errors.New("manifest.dataRetentionDays must not be negative")
+	}
+	if m.Homepage != "" {
+		parsed, err := url.Parse(m.Homepage)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			return fmt.Errorf("manifest.homepage must be an https URL: %q", m.Homepage)
+		}
 	}
 	return nil
 }

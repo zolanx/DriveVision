@@ -16,9 +16,7 @@ import LogsPage from "./pages/logs";
 import MediaOrganizePage from "./pages/media-organize";
 import MediaPage from "./pages/media";
 import NotificationsPage from "./pages/notifications";
-import PluginDetailPage from "./pages/plugin-detail";
 import PluginsPage from "./pages/plugins";
-import PluginViewPage from "./pages/plugin-view";
 import ProfilePage from "./pages/profile";
 import SearchPage from "./pages/search";
 import SettingsPage from "./pages/settings";
@@ -95,8 +93,6 @@ export default function App() {
                   <Route path="/logs" element={<LogsPage />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/plugins" element={<PluginsPage />} />
-                  <Route path="/plugins/:id" element={<PluginDetailPage />} />
-                  <Route path="/plugins/:id/view" element={<PluginViewPage />} />
                   <Route path="/settings" element={<SettingsPage />} />
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>

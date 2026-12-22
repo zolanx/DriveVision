@@ -175,6 +175,14 @@ func (s *Store) ClearPluginData(ctx context.Context, pluginID string) error {
 	return s.DB.WithContext(ctx).Where("plugin_id = ?", pluginID).Delete(&PluginSecret{}).Error
 }
 
+func (s *Store) ClearPluginKV(ctx context.Context, pluginID string) error {
+	return s.DB.WithContext(ctx).Where("plugin_id = ?", pluginID).Delete(&PluginKV{}).Error
+}
+
+func (s *Store) ClearPluginSecrets(ctx context.Context, pluginID string) error {
+	return s.DB.WithContext(ctx).Where("plugin_id = ?", pluginID).Delete(&PluginSecret{}).Error
+}
+
 func (s *Store) PluginKVUsage(ctx context.Context, pluginID string) (int64, int64, error) {
 	type usage struct {
 		Count int64

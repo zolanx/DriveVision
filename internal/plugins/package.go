@@ -268,7 +268,7 @@ func (m *Manager) SetEnabled(ctx context.Context, pluginID string, enabled bool)
 	if err := json.Unmarshal([]byte(row.Manifest), &manifest); err != nil {
 		return fmt.Errorf("parse stored manifest: %w", err)
 	}
-	if manifest.Activation != "toggle" {
+	if row.Source == "builtin" && manifest.Activation != "toggle" {
 		return errors.New("plugin is always enabled")
 	}
 	if err := m.store.SetPluginEnabled(ctx, pluginID, enabled); err != nil {
@@ -528,11 +528,45 @@ func (m *Manager) PurgeData(ctx context.Context, pluginID string) error {
 	if _, err := m.store.GetPluginInstallation(ctx, pluginID); err != nil {
 		return domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
 	}
-	if err := m.store.ClearPluginData(ctx, pluginID); err != nil {
+	if err := m.store.ClearPluginKV(ctx, pluginID); err != nil {
 		return err
 	}
 	_ = m.store.InsertPluginAudit(ctx, pluginID, "purge", "")
 	return nil
+}
+
+func (m *Manager) ResetConfig(ctx context.Context, pluginID string) error {
+	row, err := m.store.GetPluginInstallation(ctx, pluginID)
+	if err != nil {
+		return domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
+	}
+	manifest, err := m.Manifest(*row)
+	if err != nil {
+		return err
+	}
+	if !manifest.Reset {
+		return domain.NewError("PLUGIN_RESET_UNSUPPORTED", "该插件不支持重置设置。")
+	}
+	if err := m.store.ReplacePluginConfig(ctx, pluginID, "{}"); err != nil {
+		return err
+	}
+	if err := m.store.ClearPluginSecrets(ctx, pluginID); err != nil {
+		return err
+	}
+	_ = m.store.InsertPluginAudit(ctx, pluginID, "reset", "")
+	return nil
+}
+
+func HasReadme(row store.PluginInstallation) bool {
+	if row.PackagePath == nil || *row.PackagePath == "" {
+		return false
+	}
+	for _, name := range []string{"README.md", "readme.md", "README.txt"} {
+		if info, err := os.Stat(filepath.Join(*row.PackagePath, name)); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) ReadAsset(row store.PluginInstallation, relative string) ([]byte, error) {

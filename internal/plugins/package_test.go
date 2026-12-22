@@ -60,9 +60,13 @@ func testPackageFiles() map[string]string {
 
 func buildPackage(t *testing.T) []byte {
 	t.Helper()
+	return buildZipPackage(t, testPackageFiles())
+}
+
+func buildZipPackage(t *testing.T, files map[string]string) []byte {
+	t.Helper()
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
-	files := testPackageFiles()
 	for name, body := range files {
 		entry, err := writer.Create(name)
 		if err != nil {
@@ -76,6 +80,73 @@ func buildPackage(t *testing.T) []byte {
 		t.Fatalf("close zip: %v", err)
 	}
 	return buffer.Bytes()
+}
+
+func TestThirdPartyMenuCapabilitiesResetAndPurge(t *testing.T) {
+	manager, db, _ := testManager(t)
+	ctx := context.Background()
+	files := testPackageFiles()
+	files["manifest.json"] = strings.Replace(files["manifest.json"], `"activation": "toggle",`,
+		`"activation": "required", "dataView": true, "purge": true, "reset": true, "homepage": "https://example.com/plugin",`, 1)
+	files["README.md"] = "# Test Plugin\n"
+	body := buildZipPackage(t, files)
+	row, err := manager.Install(ctx, bytes.NewReader(body), int64(len(body)), "https://github.com/acme/plugins")
+	if err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	manifest, err := manager.Manifest(*row)
+	if err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	if !manifest.DataView || !manifest.Purge || !manifest.Reset || manifest.Homepage != "https://example.com/plugin" {
+		t.Fatalf("manifest capabilities missing: %+v", manifest)
+	}
+	if !HasReadme(*row) {
+		t.Fatal("expected package readme to be detected")
+	}
+	if err := manager.SetEnabled(ctx, row.PluginID, false); err != nil {
+		t.Fatalf("third-party plugin should be disableable regardless of activation: %v", err)
+	}
+	if err := manager.SetEnabled(ctx, row.PluginID, true); err != nil {
+		t.Fatalf("enable third-party plugin: %v", err)
+	}
+	if _, err := manager.UpdateConfig(ctx, row.PluginID, map[string]any{"api": "value"}); err != nil {
+		t.Fatalf("update config: %v", err)
+	}
+	if err := db.PutPluginSecret(ctx, row.PluginID, "token", "encrypted"); err != nil {
+		t.Fatalf("put secret: %v", err)
+	}
+	if err := db.PutPluginKV(ctx, row.PluginID, "records", "key", "value"); err != nil {
+		t.Fatalf("put kv: %v", err)
+	}
+	if err := manager.PurgeData(ctx, row.PluginID); err != nil {
+		t.Fatalf("purge data: %v", err)
+	}
+	if _, err := db.GetPluginKV(ctx, row.PluginID, "records", "key"); err == nil {
+		t.Fatal("expected plugin kv to be purged")
+	}
+	if _, err := db.GetPluginSecret(ctx, row.PluginID, "token"); err != nil {
+		t.Fatalf("purge should keep plugin secrets: %v", err)
+	}
+	if err := db.PutPluginKV(ctx, row.PluginID, "records", "key", "value"); err != nil {
+		t.Fatalf("put kv: %v", err)
+	}
+	if err := manager.ResetConfig(ctx, row.PluginID); err != nil {
+		t.Fatalf("reset config: %v", err)
+	}
+	resetRow, err := manager.Get(ctx, row.PluginID)
+	if err != nil {
+		t.Fatalf("get after reset: %v", err)
+	}
+	if strings.TrimSpace(resetRow.Config) != "{}" {
+		t.Fatalf("expected config cleared, got %s", resetRow.Config)
+	}
+	if _, err := db.GetPluginSecret(ctx, row.PluginID, "token"); err == nil {
+		t.Fatal("expected plugin secrets to be cleared on reset")
+	}
+	if _, err := db.GetPluginKV(ctx, row.PluginID, "records", "key"); err != nil {
+		t.Fatalf("reset should keep plugin data: %v", err)
+	}
 }
 
 func buildTarPackage(t *testing.T, files map[string]string) []byte {

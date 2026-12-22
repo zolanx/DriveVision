@@ -393,6 +393,10 @@ export interface PluginManifest {
   permissions?: Record<string, unknown>;
   ui?: { entry?: string; pages?: Array<{ key: string; title: string }> };
   dataRetentionDays?: number;
+  dataView?: boolean;
+  purge?: boolean;
+  reset?: boolean;
+  homepage?: string;
 }
 
 export interface PluginRow {
@@ -403,6 +407,8 @@ export interface PluginRow {
   source: string;
   installedAt: string;
   manifest: PluginManifest;
+  homepage?: string;
+  hasReadme?: boolean;
   lastRunAt: string | null;
   lastRunStatus: string | null;
   lastRunMessage: string | null;
@@ -911,6 +917,8 @@ export const uninstallPlugin = (id: string, retainData = false) =>
 export const runPlugin = (id: string) =>
   post<{ result: string }>(`/api/plugins/${encodeURIComponent(id)}/run`);
 export const purgePlugin = (id: string) => post(`/api/plugins/${encodeURIComponent(id)}/purge`);
+export const resetPluginConfig = (id: string) =>
+  post<{ id: string; reset: boolean }>(`/api/plugins/${encodeURIComponent(id)}/reset`);
 export const pluginRpc = (id: string, method: string, params: unknown) =>
   post<unknown>(`/api/plugins/${encodeURIComponent(id)}/rpc`, { method, params });
 export const pluginReadme = (id: string) =>
