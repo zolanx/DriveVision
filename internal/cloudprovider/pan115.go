@@ -153,6 +153,87 @@ func (p *pan115Provider) listFiles(ctx context.Context, credential, parentID str
 	return output, nil
 }
 
+func (p *pan115Provider) ListFiles(ctx context.Context, credential, parentID string) ([]File, error) {
+	parentID = normalizeRootID(parentID, "0")
+	files, err := p.listFiles(ctx, credential, parentID)
+	if err != nil {
+		return nil, err
+	}
+	return withParentID(files, parentID), nil
+}
+
+func (p *pan115Provider) MoveFiles(ctx context.Context, credential string, fileIDs []string, targetPath string) error {
+	targetFolder, err := p.ensureFolder(ctx, credential, targetPath)
+	if err != nil {
+		return err
+	}
+	form := url.Values{"pid": {targetFolder}}
+	count := 0
+	for _, fileID := range fileIDs {
+		fileID = strings.TrimSpace(fileID)
+		if fileID == "" {
+			continue
+		}
+		form.Set(fmt.Sprintf("fid[%d]", count), fileID)
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	_, err = p.request(ctx, credential, http.MethodPost, pan115WebBase+"/files/move", nil, form, "https://115.com/")
+	return err
+}
+
+func (p *pan115Provider) CopyFiles(ctx context.Context, credential string, files []File, targetPath string) error {
+	targetFolder, err := p.ensureFolder(ctx, credential, targetPath)
+	if err != nil {
+		return err
+	}
+	form := url.Values{"pid": {targetFolder}}
+	count := 0
+	for _, file := range files {
+		fileID := strings.TrimSpace(file.FID)
+		if fileID == "" {
+			continue
+		}
+		form.Set(fmt.Sprintf("fid[%d]", count), fileID)
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	_, err = p.request(ctx, credential, http.MethodPost, pan115WebBase+"/files/copy", nil, form, "https://115.com/")
+	return err
+}
+
+func (p *pan115Provider) DeleteFiles(ctx context.Context, credential string, files []File) error {
+	form := url.Values{}
+	count := 0
+	for _, file := range files {
+		fileID := strings.TrimSpace(file.FID)
+		if fileID == "" {
+			continue
+		}
+		form.Set(fmt.Sprintf("fid[%d]", count), fileID)
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	_, err := p.request(ctx, credential, http.MethodPost, pan115WebBase+"/rb/delete", nil, form, "https://115.com/")
+	return err
+}
+
+func (p *pan115Provider) RenameFile(ctx context.Context, credential, fileID, newName string) error {
+	if strings.TrimSpace(fileID) == "" || strings.TrimSpace(newName) == "" {
+		return fail("VALIDATION_ERROR", "重命名参数不合法。")
+	}
+	form := url.Values{}
+	form.Set("files_new_name["+fileID+"]", newName)
+	_, err := p.request(ctx, credential, http.MethodPost, pan115WebBase+"/files/batch_rename", nil, form, "https://115.com/")
+	return err
+}
+
 func normalizePan115File(item map[string]any) File {
 	fid := stringValue(item["fid"])
 	isDir := fid == ""

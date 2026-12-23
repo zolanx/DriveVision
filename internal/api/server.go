@@ -16,7 +16,7 @@ import (
 	"github.com/zolanx/drivevision/internal/store"
 )
 
-var Version = "1.7.0"
+var Version = "1.9.0"
 
 type Server struct {
 	cfg      *config.Config
@@ -119,6 +119,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/library/{mediaType}/{externalId}/dedupe", s.handleLibraryStep)
 	mux.HandleFunc("POST /api/library/{mediaType}/{externalId}/rename", s.handleLibraryStep)
 	mux.HandleFunc("POST /api/library/{mediaType}/{externalId}/work-organize", s.handleWorkOrganize)
+	mux.HandleFunc("GET /api/library/imports/folders", s.handleListLibraryImportFolders)
+	mux.HandleFunc("POST /api/library/imports", s.handleCreateLibraryImport)
+	mux.HandleFunc("GET /api/library/imports/{id}", s.handleGetLibraryImport)
+	mux.HandleFunc("POST /api/library/imports/{id}/retry", s.handleRetryLibraryImport)
+	mux.HandleFunc("POST /api/library/imports/{id}/items/{itemId}/match", s.handleMatchLibraryImportItem)
+	mux.HandleFunc("POST /api/library/imports/{id}/items/{itemId}/ignore", s.handleIgnoreLibraryImportItem)
 
 	mux.HandleFunc("GET /api/media-links/options", s.handleMediaLinkOptions)
 	mux.HandleFunc("GET /api/media-links/status", s.handleMediaLinkStatus)

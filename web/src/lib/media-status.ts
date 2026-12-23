@@ -119,8 +119,7 @@ export function mapCanonicalEpisodesForSource(
 function episodeStateRank(state: EpisodeState["state"]) {
   const ranks: Record<EpisodeState["state"], number> = {
     covered: 4,
-    ahead: 3,
-    missing: 2,
+    missing: 3,
     unaired: 1,
     ignored: 0
   };

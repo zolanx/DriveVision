@@ -5,8 +5,7 @@ export const EPISODE_STATE_LABELS: Record<EpisodeState["state"], string> = {
   covered: "已入库",
   missing: "已播未入库",
   unaired: "未播出",
-  ignored: "已忽略",
-  ahead: "超前入库"
+  ignored: "已忽略"
 };
 
 export function EpisodeLegend({ includeIgnored = true }: { includeIgnored?: boolean }) {
@@ -18,7 +17,6 @@ export function EpisodeLegend({ includeIgnored = true }: { includeIgnored?: bool
       {includeIgnored ? (
         <LegendItem label="已忽略" className="border border-ink-muted bg-transparent" />
       ) : null}
-      <LegendItem label="超前入库" className="bg-warning" />
     </div>
   );
 }
@@ -63,9 +61,7 @@ export function EpisodeGrid({
         const summary = seasonSummaries.find(
           (season) => season.seasonNumber === seasonNumber
         );
-        const covered = seasonEpisodes.filter(
-          (episode) => episode.state === "covered" || episode.state === "ahead"
-        ).length;
+        const covered = seasonEpisodes.filter((episode) => episode.state === "covered").length;
         const ignored = seasonEpisodes.filter(
           (episode) => episode.state === "ignored"
         ).length;
@@ -96,8 +92,6 @@ export function EpisodeGrid({
                         "border-success-line bg-success-soft text-success",
                       episode.state === "missing" &&
                         "border-danger-line bg-danger-soft text-danger",
-                      episode.state === "ahead" &&
-                        "border-warning-line bg-warning-soft text-warning",
                       episode.state === "ignored" &&
                         "border-dashed border-line-strong bg-transparent text-ink-muted line-through",
                       episode.state === "unaired" &&

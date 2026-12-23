@@ -133,6 +133,138 @@ func (p *tianyiProvider) listFiles(ctx context.Context, credential *tianyiCreden
 	return output, nil
 }
 
+func (p *tianyiProvider) ListFiles(ctx context.Context, rawCredential, parentID string) ([]File, error) {
+	credential, _, err := p.prepare(ctx, rawCredential)
+	if err != nil {
+		return nil, err
+	}
+	parentID = strings.TrimSpace(parentID)
+	if parentID == "" || parentID == "0" || parentID == "root" {
+		parentID = tianyiRootFolderID
+	}
+	files, err := p.listFiles(ctx, credential, parentID)
+	if err != nil {
+		return nil, err
+	}
+	return withParentID(files, parentID), nil
+}
+
+func (p *tianyiProvider) MoveFiles(ctx context.Context, rawCredential string, fileIDs []string, targetPath string) error {
+	credential, _, err := p.prepare(ctx, rawCredential)
+	if err != nil {
+		return err
+	}
+	targetFolder, err := p.ensureFolder(ctx, credential, targetPath)
+	if err != nil {
+		return err
+	}
+	taskInfos := make([]map[string]any, 0, len(fileIDs))
+	for _, fileID := range fileIDs {
+		if strings.TrimSpace(fileID) == "" {
+			continue
+		}
+		taskInfos = append(taskInfos, map[string]any{
+			"fileId": fileID, "fileName": "", "isFolder": 0, "destParentId": targetFolder,
+		})
+	}
+	if len(taskInfos) == 0 {
+		return nil
+	}
+	encoded, _ := json.Marshal(taskInfos)
+	created, err := p.webCall(ctx, credential, http.MethodPost, "/api/open/batch/createBatchTask.action", nil, url.Values{
+		"type": {"MOVE"}, "taskInfos": {string(encoded)},
+	})
+	if err != nil {
+		return err
+	}
+	taskID := stringValue(tianyiData(created)["taskId"])
+	if taskID == "" {
+		return fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼移动任务未返回 taskId。")
+	}
+	return p.pollTask(ctx, credential, taskID, "MOVE", targetFolder)
+}
+
+func (p *tianyiProvider) CopyFiles(ctx context.Context, rawCredential string, files []File, targetPath string) error {
+	credential, _, err := p.prepare(ctx, rawCredential)
+	if err != nil {
+		return err
+	}
+	targetFolder, err := p.ensureFolder(ctx, credential, targetPath)
+	if err != nil {
+		return err
+	}
+	taskInfos := make([]map[string]any, 0, len(files))
+	for _, file := range files {
+		if strings.TrimSpace(file.FID) == "" {
+			continue
+		}
+		taskInfos = append(taskInfos, map[string]any{
+			"fileId": file.FID, "fileName": file.Name, "isFolder": 0,
+			"destParentId": targetFolder,
+		})
+	}
+	if len(taskInfos) == 0 {
+		return nil
+	}
+	encoded, _ := json.Marshal(taskInfos)
+	created, err := p.webCall(ctx, credential, http.MethodPost, "/api/open/batch/createBatchTask.action", nil, url.Values{
+		"type": {"COPY"}, "targetFolderId": {targetFolder}, "taskInfos": {string(encoded)},
+	})
+	if err != nil {
+		return err
+	}
+	taskID := stringValue(tianyiData(created)["taskId"])
+	if taskID == "" {
+		return fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼复制任务未返回 taskId。")
+	}
+	return p.pollTask(ctx, credential, taskID, "COPY", targetFolder)
+}
+
+func (p *tianyiProvider) DeleteFiles(ctx context.Context, rawCredential string, files []File) error {
+	credential, _, err := p.prepare(ctx, rawCredential)
+	if err != nil {
+		return err
+	}
+	taskInfos := make([]map[string]any, 0, len(files))
+	for _, file := range files {
+		if strings.TrimSpace(file.FID) == "" {
+			continue
+		}
+		taskInfos = append(taskInfos, map[string]any{
+			"fileId": file.FID, "fileName": file.Name, "isFolder": 0,
+		})
+	}
+	if len(taskInfos) == 0 {
+		return nil
+	}
+	encoded, _ := json.Marshal(taskInfos)
+	created, err := p.webCall(ctx, credential, http.MethodPost, "/api/open/batch/createBatchTask.action", nil, url.Values{
+		"type": {"DELETE"}, "targetFolderId": {""}, "taskInfos": {string(encoded)},
+	})
+	if err != nil {
+		return err
+	}
+	taskID := stringValue(tianyiData(created)["taskId"])
+	if taskID == "" {
+		return fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼删除任务未返回 taskId。")
+	}
+	return p.pollTask(ctx, credential, taskID, "DELETE", "")
+}
+
+func (p *tianyiProvider) RenameFile(ctx context.Context, rawCredential, fileID, newName string) error {
+	if strings.TrimSpace(fileID) == "" || strings.TrimSpace(newName) == "" {
+		return fail("VALIDATION_ERROR", "重命名参数不合法。")
+	}
+	credential, _, err := p.prepare(ctx, rawCredential)
+	if err != nil {
+		return err
+	}
+	_, err = p.webCall(ctx, credential, http.MethodPost, "/api/open/file/renameFile.action", nil, url.Values{
+		"fileId": {fileID}, "destFileName": {newName},
+	})
+	return err
+}
+
 func normalizeTianyiFile(item map[string]any, isDir bool) File {
 	if item == nil {
 		return File{}

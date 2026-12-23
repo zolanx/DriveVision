@@ -167,6 +167,19 @@ func (p *guangyaProvider) listFiles(ctx context.Context, credential *guangyaCred
 	return output, nil
 }
 
+func (p *guangyaProvider) ListFiles(ctx context.Context, rawCredential, parentID string) ([]File, error) {
+	credential := parseGuangyaCredential(rawCredential)
+	if credential == nil {
+		return nil, fail("CLOUD_CLIENT_AUTH_EXPIRED", "光鸭登录已失效，请重新登录。")
+	}
+	parentID = normalizeRootID(parentID, "")
+	files, err := p.listFiles(ctx, credential, parentID)
+	if err != nil {
+		return nil, err
+	}
+	return withParentID(files, parentID), nil
+}
+
 func (p *guangyaProvider) ensureFolder(ctx context.Context, credential *guangyaCredential, path string) (string, error) {
 	parent := ""
 	for _, segment := range strings.Split(strings.Trim(path, "/"), "/") {

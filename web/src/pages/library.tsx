@@ -4,11 +4,12 @@ import {
   useSearchParams,
   type SetURLSearchParams
 } from "react-router-dom";
-import { LibraryBig, Search } from "lucide-react";
+import { FolderInput, LibraryBig, Search } from "lucide-react";
 import { catalog, imageUrl, type CatalogEntry } from "../api";
 import { ErrorBox, Loading } from "../ui";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
+import { LibraryImportDialog } from "@/components/library-import-dialog";
 import { LibraryEntries } from "@/components/library-entries";
 import {
   libraryDetailHref,
@@ -52,6 +53,7 @@ function LibraryList({
   const [entries, setEntries] = useState<CatalogEntry[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [importOpen, setImportOpen] = useState(false);
 
   async function load(value: string) {
     setLoading(true);
@@ -89,29 +91,35 @@ function LibraryList({
 
   return (
     <>
-      <form
-        className="mb-4 flex flex-wrap items-center gap-2"
-        onSubmit={submit}
-      >
-        <div className="flex h-9 min-w-[220px] max-w-[440px] flex-1 items-center gap-2 rounded-control border border-line bg-surface-inset px-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
-          <Search className="size-4 shrink-0 text-ink-muted" />
-          <input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="按片名快速过滤"
-            aria-label="过滤媒体库"
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted/70"
-          />
-          <Button type="submit" size="sm" className="h-7 px-2.5">
-            过滤
-          </Button>
-        </div>
-        {query ? (
-          <Button type="button" variant="ghost" size="sm" onClick={clear}>
-            清除过滤
-          </Button>
-        ) : null}
-      </form>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <form
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-2"
+          onSubmit={submit}
+        >
+          <div className="flex h-9 min-w-[220px] max-w-[440px] flex-1 items-center gap-2 rounded-control border border-line bg-surface-inset px-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20">
+            <Search className="size-4 shrink-0 text-ink-muted" />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="按片名快速过滤"
+              aria-label="过滤媒体库"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted/70"
+            />
+            <Button type="submit" size="sm" className="h-7 px-2.5">
+              过滤
+            </Button>
+          </div>
+          {query ? (
+            <Button type="button" variant="ghost" size="sm" onClick={clear}>
+              清除过滤
+            </Button>
+          ) : null}
+        </form>
+        <Button type="button" variant="primary" onClick={() => setImportOpen(true)}>
+          <FolderInput className="size-4" />
+          从现有文件导入
+        </Button>
+      </div>
       <ErrorBox message={error} />
       {loading ? (
         <Loading />
@@ -162,6 +170,7 @@ function LibraryList({
           onDeleted={() => void load(urlQuery)}
         />
       )}
+      <LibraryImportDialog open={importOpen} onOpenChange={setImportOpen} />
     </>
   );
 }

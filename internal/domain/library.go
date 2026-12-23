@@ -111,16 +111,27 @@ func (s *Service) LibraryItem(ctx context.Context, identity Identity) (*LibraryI
 }
 
 func (s *Service) mediaItemView(ctx context.Context, item store.MediaItem, withFiles bool) (*LibraryItemView, error) {
+	settings, err := s.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
 	view := &LibraryItemView{
 		MediaItemID: item.ID, MetadataSource: item.MetadataSource, ExternalID: item.ExternalID,
 		MediaType: item.MediaType, Title: item.Title, Year: item.Year, PosterPath: item.PosterPath,
 		Status: item.Status, Files: []LibraryFile{},
 	}
-	if item.CustomDirectoryPath != nil {
-		view.DirectoryPath = *item.CustomDirectoryPath
-	} else {
-		view.DirectoryPath = MediaFolderName(item.Title, item.Year)
+	directory := "未分类"
+	if item.CustomDirectoryPath != nil && strings.TrimSpace(*item.CustomDirectoryPath) != "" {
+		directory = strings.Trim(strings.TrimSpace(*item.CustomDirectoryPath), "/")
 	}
+	originalTitle := ""
+	if item.OriginalTitle != nil {
+		originalTitle = *item.OriginalTitle
+	}
+	workFolder := workFolderName(
+		settings, item.Title, originalTitle, item.Year, item.MetadataSource, item.ExternalID,
+	)
+	view.DirectoryPath = joinPath(directory, workFolder)
 	var files []store.CloudFile
 	if err := s.Store.DB.WithContext(ctx).Where("media_item_id = ?", item.ID).Order("season_number, episode_number").Find(&files).Error; err != nil {
 		return nil, err
@@ -209,6 +220,13 @@ func (s *Service) RunWorkOrganize(ctx context.Context, identity Identity, steps 
 }
 
 func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind string, steps []string) (*MediaTaskView, error) {
+	releaseItem, err := s.acquireMediaItemTask(item.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseItem()
+	taskCtx, cancelTask := context.WithCancel(ctx)
+	defer cancelTask()
 	now := time.Now().UTC()
 	row := store.MediaTask{
 		MediaItemID: item.ID, MetadataSource: item.MetadataSource, ExternalID: item.ExternalID,
@@ -219,7 +237,9 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 	if err := s.Store.DB.WithContext(ctx).Create(&row).Error; err != nil {
 		return nil, err
 	}
-	db := s.Store.DB.WithContext(ctx)
+	s.registerMediaTaskCancel(row.ID, cancelTask)
+	defer s.unregisterMediaTaskCancel(row.ID)
+	db := s.Store.DB.WithContext(context.WithoutCancel(ctx))
 	if kind == "work" {
 		children := make([]store.MediaTask, 0, len(steps))
 		for _, step := range steps {
@@ -238,18 +258,34 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 			"title="+quoteLogValue(item.Title), "steps="+strings.Join(steps, ","))
 		stepStats := map[string]any{}
 		failures := []string{}
-		succeeded := 0
+		succeededSteps := 0
+		partialSteps := 0
+		failedSteps := 0
+		cancelledSteps := 0
 		for index, step := range steps {
 			child := children[index]
+			if taskCtx.Err() != nil || s.mediaTaskStatus(ctx, row.ID) == "cancelled" {
+				cancelledSteps += len(steps) - index
+				break
+			}
 			started := time.Now().UTC()
 			_ = db.Model(&child).Updates(map[string]any{
 				"status": "running", "started_at": started, "updated_at": started,
 			}).Error
 			s.TaskLog(applog.LevelInfo, "work", row.ID, fmt.Sprintf("开始执行步骤 %s。", mediaTaskLabel(step)))
 			s.TaskLog(applog.LevelInfo, step, child.ID, fmt.Sprintf("开始执行%s。", mediaTaskLabel(step)))
-			stats, err := s.runStep(ctx, *item, step)
+			stats, err := s.runStep(taskCtx, *item, step)
 			finished := time.Now().UTC()
+			if taskCtx.Err() != nil || s.mediaTaskStatus(ctx, row.ID) == "cancelled" {
+				cancelledSteps++
+				if stats != nil {
+					stepStats[step] = stats
+				}
+				s.TaskLog(applog.LevelWarning, step, child.ID, "任务已停止。")
+				break
+			}
 			if err != nil {
+				failedSteps++
 				failures = append(failures, step+": "+err.Error())
 				childStats := map[string]any{"failed": 1, "ok": false, "error": err.Error()}
 				stepStats[step] = childStats
@@ -262,31 +298,50 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 				s.TaskLog(applog.LevelWarning, "work", row.ID, fmt.Sprintf("步骤 %s 失败，继续执行后续步骤。", mediaTaskLabel(step)), "error="+quoteLogValue(err.Error()))
 				continue
 			}
-			succeeded++
+			status := mediaStepStatus(stats)
+			switch status {
+			case "succeeded":
+				succeededSteps++
+			case "partial_failed":
+				partialSteps++
+				failures = append(failures, step+": "+summarizeMediaStep(step, stats))
+			default:
+				failedSteps++
+				failures = append(failures, step+": "+summarizeMediaStep(step, stats))
+			}
 			stepStats[step] = stats
 			summary := summarizeMediaStep(step, stats)
+			var childMessage *string
+			if status != "succeeded" {
+				message := summary
+				childMessage = &message
+			}
 			_ = db.Model(&child).Updates(map[string]any{
-				"status": "succeeded", "stats": store.JSONString(stats), "summary": summary,
-				"finished_at": finished, "updated_at": finished,
+				"status": status, "stats": store.JSONString(stats), "summary": summary,
+				"error_message": childMessage, "finished_at": finished, "updated_at": finished,
 			}).Error
-			s.TaskLog(applog.LevelInfo, step, child.ID, fmt.Sprintf("%s完成。", mediaTaskLabel(step)), "stats="+quoteLogValue(mapSummary(stats)))
-			s.TaskLog(applog.LevelInfo, "work", row.ID, fmt.Sprintf("步骤 %s 完成。", mediaTaskLabel(step)), "summary="+quoteLogValue(summary))
+			s.TaskLog(statusLogLevel(status), step, child.ID, fmt.Sprintf("%s完成。", mediaTaskLabel(step)), "stats="+quoteLogValue(mapSummary(stats)))
+			s.TaskLog(statusLogLevel(status), "work", row.ID, fmt.Sprintf("步骤 %s 完成。", mediaTaskLabel(step)), "summary="+quoteLogValue(summary))
 		}
 		finished := time.Now().UTC()
-		failedSteps := len(steps) - succeeded
 		status := "succeeded"
-		if failedSteps == len(steps) {
+		if taskCtx.Err() != nil || s.mediaTaskStatus(ctx, row.ID) == "cancelled" {
+			status = "cancelled"
+		} else if failedSteps == len(steps) {
 			status = "failed"
-		} else if failedSteps > 0 {
+		} else if failedSteps > 0 || partialSteps > 0 {
 			status = "partial_failed"
 		}
 		workStats := map[string]any{
-			"selectedSteps": len(steps), "succeededSteps": succeeded,
-			"failedSteps": failedSteps, "cancelledSteps": 0, "steps": stepStats,
+			"selectedSteps": len(steps), "succeededSteps": succeededSteps,
+			"partialSteps": partialSteps, "failedSteps": failedSteps,
+			"cancelledSteps": cancelledSteps, "steps": stepStats,
 		}
 		summary := summarizeWork(steps, stepStats)
 		row.ErrorMessage = nil
-		if status != "succeeded" {
+		if status == "cancelled" {
+			summary = "已停止。"
+		} else if status != "succeeded" {
 			message := summary
 			if len(failures) > 0 {
 				message = strings.Join(failures, "；")
@@ -298,7 +353,7 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 		row.Stats = store.JSONString(workStats)
 		row.FinishedAt = &finished
 		row.UpdatedAt = finished
-		if err := db.Save(&row).Error; err != nil {
+		if err := s.finalizeMediaTask(ctx, &row); err != nil {
 			return nil, err
 		}
 		s.TaskLog(statusLogLevel(status), "work", row.ID, "作品整理结束。",
@@ -309,33 +364,136 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 
 	s.TaskLog(applog.LevelInfo, kind, row.ID, fmt.Sprintf("开始执行%s。", mediaTaskLabel(kind)),
 		"title="+quoteLogValue(item.Title))
-	stats, err := s.runStep(ctx, *item, kind)
+	stats, err := s.runStep(taskCtx, *item, kind)
 	finished := time.Now().UTC()
 	status := "succeeded"
 	summary := ""
 	row.ErrorMessage = nil
-	if err != nil {
+	if taskCtx.Err() != nil || s.mediaTaskStatus(ctx, row.ID) == "cancelled" {
+		status = "cancelled"
+		summary = "已停止。"
+		if stats == nil {
+			stats = map[string]any{}
+		}
+		s.TaskLog(applog.LevelWarning, kind, row.ID, "任务已停止。")
+	} else if err != nil {
 		status = "failed"
 		summary = fmt.Sprintf("%s失败：%s", mediaTaskLabel(kind), err.Error())
 		row.ErrorMessage = &summary
 		stats = map[string]any{"failed": 1, "ok": false, "error": err.Error()}
 		s.TaskLog(applog.LevelError, kind, row.ID, fmt.Sprintf("%s失败。", mediaTaskLabel(kind)), "error="+quoteLogValue(err.Error()))
 	} else {
+		status = mediaStepStatus(stats)
 		summary = summarizeMediaStep(kind, stats)
-		s.TaskLog(applog.LevelInfo, kind, row.ID, fmt.Sprintf("%s完成。", mediaTaskLabel(kind)), "stats="+quoteLogValue(mapSummary(stats)))
+		if status != "succeeded" {
+			message := summary
+			row.ErrorMessage = &message
+		}
+		s.TaskLog(statusLogLevel(status), kind, row.ID, fmt.Sprintf("%s完成。", mediaTaskLabel(kind)), "stats="+quoteLogValue(mapSummary(stats)))
 	}
 	row.Status = status
 	row.Summary = summary
 	row.Stats = store.JSONString(stats)
 	row.FinishedAt = &finished
 	row.UpdatedAt = finished
-	if err := db.Save(&row).Error; err != nil {
+	if err := s.finalizeMediaTask(ctx, &row); err != nil {
 		return nil, err
 	}
 	s.TaskLog(statusLogLevel(status), kind, row.ID, fmt.Sprintf("%s任务结束。", mediaTaskLabel(kind)),
 		"status="+status, "summary="+quoteLogValue(summary))
 	view := mediaTaskView(row)
 	return &view, nil
+}
+
+func (s *Service) acquireMediaItemTask(itemID int64) (func(), error) {
+	s.mediaMu.Lock()
+	defer s.mediaMu.Unlock()
+	if s.mediaActive == nil {
+		s.mediaActive = map[int64]bool{}
+	}
+	if s.mediaActive[itemID] {
+		return nil, NewError("MEDIA_TASK_BUSY", "该作品已有整理任务在运行。")
+	}
+	s.mediaActive[itemID] = true
+	return func() {
+		s.mediaMu.Lock()
+		delete(s.mediaActive, itemID)
+		s.mediaMu.Unlock()
+	}, nil
+}
+
+func (s *Service) registerMediaTaskCancel(taskID int64, cancel context.CancelFunc) {
+	s.mediaMu.Lock()
+	defer s.mediaMu.Unlock()
+	if s.mediaCancels == nil {
+		s.mediaCancels = map[int64]context.CancelFunc{}
+	}
+	s.mediaCancels[taskID] = cancel
+}
+
+func (s *Service) unregisterMediaTaskCancel(taskID int64) {
+	s.mediaMu.Lock()
+	defer s.mediaMu.Unlock()
+	delete(s.mediaCancels, taskID)
+}
+
+func (s *Service) cancelMediaTask(taskID int64) bool {
+	s.mediaMu.Lock()
+	cancel := s.mediaCancels[taskID]
+	s.mediaMu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
+}
+
+func (s *Service) mediaTaskStatus(ctx context.Context, taskID int64) string {
+	var row store.MediaTask
+	if err := s.Store.DB.WithContext(context.WithoutCancel(ctx)).
+		Select("status").First(&row, taskID).Error; err != nil {
+		return ""
+	}
+	return row.Status
+}
+
+func (s *Service) finalizeMediaTask(ctx context.Context, row *store.MediaTask) error {
+	db := s.Store.DB.WithContext(context.WithoutCancel(ctx))
+	var current store.MediaTask
+	if err := db.Select("status").First(&current, row.ID).Error; err == nil && current.Status == "cancelled" {
+		row.Status = "cancelled"
+		row.Summary = "已停止。"
+		row.ErrorMessage = nil
+		return db.Model(&store.MediaTask{}).Where("id = ?", row.ID).Updates(map[string]any{
+			"status": "cancelled", "stats": row.Stats, "summary": row.Summary,
+			"error_message": nil, "finished_at": row.FinishedAt, "updated_at": row.UpdatedAt,
+		}).Error
+	}
+	return db.Save(row).Error
+}
+
+func mediaStepStatus(stats map[string]any) string {
+	failed := mapIntValue(stats["failed"])
+	if failed <= 0 {
+		return "succeeded"
+	}
+	if mapIntValue(stats["succeededScopes"]) > 0 {
+		return "partial_failed"
+	}
+	return "failed"
+}
+
+func mapIntValue(value any) int {
+	switch typed := value.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	default:
+		return 0
+	}
 }
 
 func (s *Service) runStep(ctx context.Context, item store.MediaItem, step string) (map[string]any, error) {
@@ -351,169 +509,6 @@ func (s *Service) runStep(ctx context.Context, item store.MediaItem, step string
 	default:
 		return nil, NewError("VALIDATION_ERROR", "未知整理步骤："+step)
 	}
-}
-
-func (s *Service) scanItem(ctx context.Context, item store.MediaItem) (map[string]any, error) {
-	var files []store.CloudFile
-	if err := s.Store.DB.WithContext(ctx).Where("media_item_id = ?", item.ID).Find(&files).Error; err != nil {
-		return nil, err
-	}
-	accounts := map[int64]bool{}
-	folders := map[string]bool{}
-	updated := 0
-	now := time.Now().UTC()
-	for _, file := range files {
-		accounts[file.CloudAccountID] = true
-		if directory := pathDir(file.RemotePath); directory != "" {
-			folders[directory] = true
-		}
-		var existing store.CoverageRecord
-		err := s.Store.DB.WithContext(ctx).
-			Where("media_item_id = ? AND season_number = ? AND episode_number = ? AND cloud_account_id = ?",
-				item.ID, file.SeasonNumber, file.EpisodeNumber, file.CloudAccountID).
-			First(&existing).Error
-		if err == nil {
-			if err := s.Store.DB.WithContext(ctx).Model(&existing).Updates(map[string]any{
-				"cloud_file_id": file.ID, "state": "present", "verified_at": now, "updated_at": now,
-			}).Error; err != nil {
-				return nil, err
-			}
-			continue
-		}
-		record := store.CoverageRecord{
-			MetadataSource: item.MetadataSource, MediaType: item.MediaType, ExternalID: item.ExternalID,
-			MediaItemID: &item.ID, SeasonNumber: file.SeasonNumber, EpisodeNumber: file.EpisodeNumber,
-			CloudAccountID: file.CloudAccountID, CloudFileID: file.ID, State: "present",
-			VerifiedAt: now, CreatedAt: now, UpdatedAt: now,
-		}
-		if err := s.Store.DB.WithContext(ctx).Create(&record).Error; err != nil {
-			return nil, err
-		}
-		updated++
-	}
-	return map[string]any{
-		"accountsScanned": len(accounts), "foldersScanned": len(folders),
-		"missingFolders": 0, "filesFound": len(files), "filesAdded": 0,
-		"presentFiles": len(files), "coverageUpdated": updated, "failed": 0,
-	}, nil
-}
-
-func (s *Service) cleanupItem(ctx context.Context, item store.MediaItem) (map[string]any, error) {
-	removedFiles := s.Store.DB.WithContext(ctx).
-		Where("media_item_id = ? AND (remote_file_id = '' OR state = 'missing')", item.ID).
-		Delete(&store.CloudFile{})
-	if removedFiles.Error != nil {
-		return nil, removedFiles.Error
-	}
-	var remaining []int64
-	if err := s.Store.DB.WithContext(ctx).Model(&store.CloudFile{}).
-		Where("media_item_id = ?", item.ID).Pluck("id", &remaining).Error; err != nil {
-		return nil, err
-	}
-	query := s.Store.DB.WithContext(ctx).Where("media_item_id = ?", item.ID)
-	if len(remaining) > 0 {
-		query = query.Where("cloud_file_id NOT IN ?", remaining)
-	}
-	result := query.Delete(&store.CoverageRecord{})
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	return map[string]any{
-		"accountsScanned": 0, "foldersScanned": 0, "missingFolders": 0,
-		"removedFiles": removedFiles.RowsAffected, "coverageRemoved": result.RowsAffected, "failed": 0,
-	}, nil
-}
-
-func (s *Service) dedupeItem(ctx context.Context, item store.MediaItem) (map[string]any, error) {
-	var files []store.CloudFile
-	if err := s.Store.DB.WithContext(ctx).Where("media_item_id = ?", item.ID).
-		Order("season_number, episode_number, size desc").Find(&files).Error; err != nil {
-		return nil, err
-	}
-	seen := map[string]int64{}
-	groupCounts := map[string]int{}
-	var deleteIDs []int64
-	var freedBytes int64
-	for _, file := range files {
-		key := fmt.Sprintf("%d:%d", file.SeasonNumber, file.EpisodeNumber)
-		groupCounts[key]++
-		if _, exists := seen[key]; exists {
-			deleteIDs = append(deleteIDs, file.ID)
-			if file.Size != nil {
-				freedBytes += *file.Size
-			}
-			continue
-		}
-		seen[key] = file.ID
-	}
-	duplicateGroups := 0
-	for _, count := range groupCounts {
-		if count > 1 {
-			duplicateGroups++
-		}
-	}
-	if len(deleteIDs) > 0 {
-		if err := s.Store.DB.WithContext(ctx).Where("id IN ?", deleteIDs).Delete(&store.CloudFile{}).Error; err != nil {
-			return nil, err
-		}
-		_ = s.Store.DB.WithContext(ctx).Where("cloud_file_id IN ?", deleteIDs).Delete(&store.CoverageRecord{}).Error
-	}
-	return map[string]any{
-		"groupsScanned": len(seen), "duplicateGroups": duplicateGroups,
-		"deletedVideos": len(deleteIDs), "deletedSubtitles": 0, "freedBytes": freedBytes,
-		"registeredFiles": 0, "coverageUpdated": 0, "failed": 0, "removedDuplicates": len(deleteIDs),
-	}, nil
-}
-
-func (s *Service) renameItem(ctx context.Context, item store.MediaItem) (map[string]any, error) {
-	settings, err := s.GetSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var files []store.CloudFile
-	if err := s.Store.DB.WithContext(ctx).Where("media_item_id = ?", item.ID).Find(&files).Error; err != nil {
-		return nil, err
-	}
-	parts := settings.NamingParts
-	if item.MediaType == "movie" {
-		parts = settings.MovieNamingParts
-	}
-	renamed := 0
-	now := time.Now().UTC()
-	for _, file := range files {
-		extension := FileExtension(file.RemotePath)
-		if extension == "" {
-			extension = ".mkv"
-		}
-		seasonNumber := file.SeasonNumber
-		episodeNumber := file.EpisodeNumber
-		values := NamingValues{
-			TitleZh: item.Title, Year: item.Year, SeasonNumber: &seasonNumber,
-			EpisodeNumber: &episodeNumber, EpisodePadding: settings.EpisodePadding,
-		}
-		if item.OriginalTitle != nil {
-			values.TitleEn = *item.OriginalTitle
-		}
-		stem := BuildNamingStem(parts, values)
-		if stem == "" {
-			continue
-		}
-		directory := pathDir(file.RemotePath)
-		next := joinPath(directory, stem+extension)
-		if next == file.RemotePath {
-			continue
-		}
-		if err := s.Store.DB.WithContext(ctx).Model(&file).Updates(map[string]any{
-			"remote_path": next, "strm_state": "pending", "updated_at": now,
-		}).Error; err != nil {
-			return nil, err
-		}
-		renamed++
-	}
-	return map[string]any{
-		"accountsScanned": 0, "foldersScanned": 0, "missingFolders": 0,
-		"renamedVideos": renamed, "renamedSubtitles": 0, "failed": 0,
-	}, nil
 }
 
 func pathDir(value string) string {
@@ -588,6 +583,7 @@ func (s *Service) StopMediaTask(ctx context.Context, id int64) error {
 		}
 		s.TaskLog(applog.LevelWarning, child.Kind, child.ID, "任务已停止。")
 	}
+	s.cancelMediaTask(row.ID)
 	s.TaskLog(applog.LevelWarning, row.Kind, row.ID, "任务已停止。",
 		fmt.Sprintf("cancelledSteps=%d", len(children)))
 	return nil

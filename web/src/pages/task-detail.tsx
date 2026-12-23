@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState } from "@/components/ui/empty-state";
+import { LibraryImportDetail } from "@/components/library-import-detail";
 import { LogList } from "@/components/log-list";
 import { TaskStatusBadge } from "@/components/task-status-badge";
 import { TaskStopButton } from "@/components/task-stop-button";
@@ -207,6 +208,11 @@ export default function TaskDetailPage() {
           </SummaryGrid>
           <TaskErrors errors={errorMessages} status={detail.status} />
         </Card>
+      ) : detail.kind === "import" ? (
+        <LibraryImportDetail
+          detail={detail}
+          onReload={() => setReloadToken((value) => value + 1)}
+        />
       ) : (
         <Card className="mb-4 p-4 sm:p-5">
           <h2 className="mb-3 mt-0 text-[15px] font-semibold">

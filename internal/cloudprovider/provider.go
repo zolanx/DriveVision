@@ -25,14 +25,15 @@ func (e *Error) Error() string { return e.Message }
 
 func fail(code, message string) error { return &Error{Code: code, Message: message} }
 
-// File is a cloud file or folder returned by share parsing.
+// File is a cloud file or folder returned by listing or share parsing.
 type File struct {
-	FID   string `json:"fid"`
-	Name  string `json:"name"`
-	IsDir bool   `json:"isDirectory"`
-	Size  int64  `json:"size"`
-	ETag  string `json:"etag,omitempty"`
-	MD5   string `json:"md5,omitempty"`
+	FID      string `json:"fid"`
+	ParentID string `json:"parentId,omitempty"`
+	Name     string `json:"name"`
+	IsDir    bool   `json:"isDirectory"`
+	Size     int64  `json:"size"`
+	ETag     string `json:"etag,omitempty"`
+	MD5      string `json:"md5,omitempty"`
 }
 
 // TransferResult describes a finished share transfer.
@@ -86,6 +87,48 @@ type Provider interface {
 	Transfer(ctx context.Context, credential, shareURL, accessCode, targetPath string) (*TransferResult, error)
 	Stream(ctx context.Context, credential, fileID string) (*StreamSource, error)
 	Validate(ctx context.Context, credential string) (*Quota, error)
+}
+
+// FileBrowser lists a folder in an account. Optional capability of a cloud client.
+type FileBrowser interface {
+	ListFiles(ctx context.Context, credential, parentID string) ([]File, error)
+}
+
+// FileMover moves files to a target folder path within the same account.
+type FileMover interface {
+	MoveFiles(ctx context.Context, credential string, fileIDs []string, targetPath string) error
+}
+
+// FileCopier copies files to a target folder path within the same account.
+type FileCopier interface {
+	CopyFiles(ctx context.Context, credential string, files []File, targetPath string) error
+}
+
+// FileDeleter removes files from the account.
+type FileDeleter interface {
+	DeleteFiles(ctx context.Context, credential string, files []File) error
+}
+
+// FileRenamer renames a single file within its current folder.
+type FileRenamer interface {
+	RenameFile(ctx context.Context, credential, fileID, newName string) error
+}
+
+func normalizeRootID(parentID, rootID string) string {
+	parentID = strings.TrimSpace(parentID)
+	if parentID == "" || parentID == "root" {
+		return rootID
+	}
+	return parentID
+}
+
+func withParentID(files []File, parentID string) []File {
+	for index := range files {
+		if files[index].ParentID == "" {
+			files[index].ParentID = parentID
+		}
+	}
+	return files
 }
 
 type Registry struct {

@@ -61,6 +61,7 @@ type Settings struct {
 	MetadataProviders      []MetadataProviderView `json:"metadataProviders"`
 	SubtitleLanguages      []string               `json:"subtitleLanguages"`
 	SourcePreferences      []string               `json:"sourcePreferences"`
+	FolderNamingParts      []NamingPart           `json:"folderNamingParts"`
 	MovieNamingParts       []NamingPart           `json:"movieNamingParts"`
 	NamingParts            []NamingPart           `json:"namingParts"`
 	EpisodePadding         int                    `json:"episodePadding"`
@@ -174,24 +175,38 @@ type DiscoverGroup struct {
 }
 
 type CloudAccountView struct {
-	ID                      int64  `json:"id"`
-	CloudClientID           string `json:"cloudClientId"`
-	CloudClientName         string `json:"cloudClientName"`
-	CloudClientMark         string `json:"cloudClientMark"`
-	CloudClientAccent       string `json:"cloudClientAccent"`
-	ClientEnabled           bool   `json:"clientEnabled"`
-	ClientAvailable         bool   `json:"clientAvailable"`
-	CredentialType          string `json:"credentialType"`
-	DisplayName             string `json:"displayName"`
-	MaskedAccountID         string `json:"maskedAccountId"`
-	Status                  string `json:"status"`
-	EffectiveStatus         string `json:"effectiveStatus"`
-	QuotaTotal              *int64 `json:"quotaTotal"`
-	QuotaUsed               *int64 `json:"quotaUsed"`
-	LastCheckedAt           string `json:"lastCheckedAt"`
-	CreatedAt               string `json:"createdAt"`
-	ActiveSubscriptionCount int    `json:"activeSubscriptionCount"`
-	FileCount               int    `json:"fileCount"`
+	ID                      int64                 `json:"id"`
+	CloudClientID           string                `json:"cloudClientId"`
+	CloudClientName         string                `json:"cloudClientName"`
+	CloudClientMark         string                `json:"cloudClientMark"`
+	CloudClientAccent       string                `json:"cloudClientAccent"`
+	ClientEnabled           bool                  `json:"clientEnabled"`
+	ClientAvailable         bool                  `json:"clientAvailable"`
+	CredentialType          string                `json:"credentialType"`
+	DisplayName             string                `json:"displayName"`
+	MaskedAccountID         string                `json:"maskedAccountId"`
+	Status                  string                `json:"status"`
+	EffectiveStatus         string                `json:"effectiveStatus"`
+	QuotaTotal              *int64                `json:"quotaTotal"`
+	QuotaUsed               *int64                `json:"quotaUsed"`
+	LastCheckedAt           string                `json:"lastCheckedAt"`
+	CreatedAt               string                `json:"createdAt"`
+	ActiveSubscriptionCount int                   `json:"activeSubscriptionCount"`
+	FileCount               int                   `json:"fileCount"`
+	FileCapabilities        CloudFileCapabilities `json:"fileCapabilities"`
+}
+
+type CloudFileCapabilities struct {
+	Browse       bool   `json:"browse"`
+	Move         bool   `json:"move"`
+	Copy         bool   `json:"copy"`
+	Delete       bool   `json:"delete"`
+	Rename       bool   `json:"rename"`
+	BrowseReason string `json:"browseReason,omitempty"`
+	MoveReason   string `json:"moveReason,omitempty"`
+	CopyReason   string `json:"copyReason,omitempty"`
+	DeleteReason string `json:"deleteReason,omitempty"`
+	RenameReason string `json:"renameReason,omitempty"`
 }
 
 type CloudClientView struct {

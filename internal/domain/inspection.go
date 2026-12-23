@@ -811,7 +811,7 @@ func (s *Service) transferInspectionCandidate(ctx context.Context, task store.In
 		outcome.Message = "候选集数范围与待补集不匹配。"
 		return outcome, nil
 	}
-	targetPath := s.mediaTargetPath(subscription, account.ID)
+	targetPath := s.mediaTargetPath(ctx, subscription, account.ID)
 	result, err := s.CloudTransfer(ctx, account.ID, candidate.Raw.ShareURL, deref(candidate.Raw.AccessCode), targetPath)
 	if err != nil {
 		return outcome, err
@@ -1038,17 +1038,32 @@ func (s *Service) failInspectionTask(ctx context.Context, task store.InspectionT
 		fmt.Sprintf("/tasks/inspection/%d", task.RunID), fmt.Sprintf("inspection:%d", task.ID), nil)
 }
 
-func (s *Service) mediaTargetPath(subscription store.Subscription, accountID int64) string {
-	settings, err := s.GetSettings(context.Background())
-	root := "/DriveVision"
-	if err == nil && settings.LibraryRoot != "" {
-		root = settings.LibraryRoot
+func (s *Service) mediaTargetPath(ctx context.Context, subscription store.Subscription, accountID int64) string {
+	settings, err := s.GetSettings(ctx)
+	if err == nil {
+		var item store.MediaItem
+		if findErr := s.Store.DB.WithContext(ctx).
+			Where(
+				"metadata_source = ? AND media_type = ? AND external_id = ?",
+				subscription.MetadataSource, subscription.MediaType, subscription.ExternalID,
+			).
+			First(&item).Error; findErr == nil {
+			season := 0
+			if subscription.MediaType == "tv" {
+				season = subscription.SeasonNumber
+			}
+			return workDirectoryForItem(settings, item, season)
+		}
 	}
-	name := MediaFolderName(subscription.Title, subscription.Year)
+	item := store.MediaItem{
+		Title: subscription.Title, Year: subscription.Year, MediaType: subscription.MediaType,
+		MetadataSource: subscription.MetadataSource, ExternalID: subscription.ExternalID,
+	}
+	season := 0
 	if subscription.MediaType == "tv" {
-		return fmt.Sprintf("%s/%s/Season %02d", root, name, subscription.SeasonNumber)
+		season = subscription.SeasonNumber
 	}
-	return fmt.Sprintf("%s/%s", root, name)
+	return workDirectoryForItem(settings, item, season)
 }
 
 func BuildMediaSearchQueries(title string, aliases []string, mediaType string, seasonNumber, numberOfSeasons int, year *int, missingEpisodes []int) []string {

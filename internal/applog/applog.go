@@ -36,6 +36,7 @@ var taskKinds = map[string]bool{
 	"dedupe":     true,
 	"rename":     true,
 	"work":       true,
+	"import":     true,
 }
 
 func ValidTaskKind(kind string) bool {

@@ -19,6 +19,7 @@ import (
 	"github.com/zolanx/drivevision/internal/api"
 	"github.com/zolanx/drivevision/internal/applog"
 	"github.com/zolanx/drivevision/internal/auth"
+	"github.com/zolanx/drivevision/internal/cloudprovider"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/instance"
@@ -167,7 +168,80 @@ func serve() error {
 		_ = json.Unmarshal(result, &output)
 		return output, nil
 	}
+	service.CloudList = func(callCtx context.Context, accountID int64, parentID string) ([]domain.CloudEntry, error) {
+		account, _, err := service.CloudAccountCredential(callCtx, accountID)
+		if err != nil {
+			return nil, err
+		}
+		result, err := manager.Invoke(callCtx, account.CloudClientID, "cloud.list", map[string]any{
+			"accountId": accountID, "parentId": parentID,
+		})
+		if err != nil {
+			return nil, err
+		}
+		var files []cloudprovider.File
+		if err := json.Unmarshal(result, &files); err != nil {
+			return nil, err
+		}
+		entries := make([]domain.CloudEntry, 0, len(files))
+		for _, file := range files {
+			entries = append(entries, domain.CloudEntry{
+				ID: file.FID, ParentID: file.ParentID, Name: file.Name, IsDir: file.IsDir, Size: file.Size,
+			})
+		}
+		return entries, nil
+	}
+	service.CloudMove = func(callCtx context.Context, accountID int64, fileIDs []string, targetPath string) error {
+		account, _, err := service.CloudAccountCredential(callCtx, accountID)
+		if err != nil {
+			return err
+		}
+		_, err = manager.Invoke(callCtx, account.CloudClientID, "cloud.move", map[string]any{
+			"accountId": accountID, "fileIds": fileIDs, "targetPath": targetPath,
+		})
+		return err
+	}
+	service.CloudCopy = func(callCtx context.Context, accountID int64, files []domain.CloudEntry, targetPath string) error {
+		account, _, err := service.CloudAccountCredential(callCtx, accountID)
+		if err != nil {
+			return err
+		}
+		cloudFiles := make([]cloudprovider.File, 0, len(files))
+		for _, file := range files {
+			cloudFiles = append(cloudFiles, cloudprovider.File{FID: file.ID, Name: file.Name, Size: file.Size})
+		}
+		_, err = manager.Invoke(callCtx, account.CloudClientID, "cloud.copy", map[string]any{
+			"accountId": accountID, "files": cloudFiles, "targetPath": targetPath,
+		})
+		return err
+	}
+	service.CloudDelete = func(callCtx context.Context, accountID int64, files []domain.CloudEntry) error {
+		account, _, err := service.CloudAccountCredential(callCtx, accountID)
+		if err != nil {
+			return err
+		}
+		cloudFiles := make([]cloudprovider.File, 0, len(files))
+		for _, file := range files {
+			cloudFiles = append(cloudFiles, cloudprovider.File{FID: file.ID, Name: file.Name, Size: file.Size})
+		}
+		_, err = manager.Invoke(callCtx, account.CloudClientID, "cloud.delete", map[string]any{
+			"accountId": accountID, "files": cloudFiles,
+		})
+		return err
+	}
+	service.CloudRename = func(callCtx context.Context, accountID int64, fileID, newName string) error {
+		account, _, err := service.CloudAccountCredential(callCtx, accountID)
+		if err != nil {
+			return err
+		}
+		_, err = manager.Invoke(callCtx, account.CloudClientID, "cloud.rename", map[string]any{
+			"accountId": accountID, "fileId": fileID, "newName": newName,
+		})
+		return err
+	}
+	service.CloudCapabilities = manager.CloudFileCapabilities
 	service.PluginNotification = manager.DeliverNotification
+	service.RecoverInterruptedLibraryImports(ctx)
 	server := api.New(cfg, db, service, manager, logger)
 	appCtx, appCancel := context.WithCancel(context.Background())
 	defer appCancel()

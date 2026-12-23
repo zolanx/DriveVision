@@ -144,6 +144,53 @@ func (p *pan123Provider) listFiles(ctx context.Context, client *httpRequest, par
 	return output, nil
 }
 
+func (p *pan123Provider) ListFiles(ctx context.Context, credential, parentID string) ([]File, error) {
+	parentID = normalizeRootID(parentID, "0")
+	files, err := p.listFiles(ctx, p.client(credential), parentID)
+	if err != nil {
+		return nil, err
+	}
+	return withParentID(files, parentID), nil
+}
+
+func (p *pan123Provider) MoveFiles(ctx context.Context, credential string, fileIDs []string, targetPath string) error {
+	client := p.client(credential)
+	targetFolder, err := p.ensureFolder(ctx, client, targetPath)
+	if err != nil {
+		return err
+	}
+	parentID, err := strconv.ParseInt(targetFolder, 10, 64)
+	if err != nil {
+		return fail("VALIDATION_ERROR", "123 目标目录 ID 不合法。")
+	}
+	ids := make([]int64, 0, len(fileIDs))
+	for _, fileID := range fileIDs {
+		parsed, parseErr := strconv.ParseInt(strings.TrimSpace(fileID), 10, 64)
+		if parseErr != nil {
+			return fail("VALIDATION_ERROR", "123 文件 ID 不合法。")
+		}
+		ids = append(ids, parsed)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err = p.call(ctx, client, http.MethodPost, "/file/move", nil, map[string]any{
+		"driveId": 0, "fileIds": ids, "parentFileId": parentID,
+	}, false)
+	return err
+}
+
+func (p *pan123Provider) RenameFile(ctx context.Context, credential, fileID, newName string) error {
+	parsed, err := strconv.ParseInt(strings.TrimSpace(fileID), 10, 64)
+	if err != nil || strings.TrimSpace(newName) == "" {
+		return fail("VALIDATION_ERROR", "重命名参数不合法。")
+	}
+	_, err = p.call(ctx, p.client(credential), http.MethodPost, "/file/rename", nil, map[string]any{
+		"driveId": 0, "fileId": parsed, "fileName": newName,
+	}, false)
+	return err
+}
+
 func (p *pan123Provider) ensureFolder(ctx context.Context, client *httpRequest, path string) (string, error) {
 	parent := "0"
 	for _, segment := range strings.Split(strings.Trim(path, "/"), "/") {

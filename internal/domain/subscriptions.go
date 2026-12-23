@@ -183,6 +183,12 @@ func (s *Service) CreateSubscriptions(ctx context.Context, identity Identity, se
 	if err != nil {
 		return nil, err
 	}
+	return s.createSubscriptionsWithDetail(ctx, identity, detail, item, seasonNumbers, targetAccountID, subscriberSource, subscriberName, actor, func(season int) ([]MetadataEpisode, error) {
+		return s.MetadataSeason(ctx, identity.MetadataSource, identity.ExternalID, season)
+	})
+}
+
+func (s *Service) createSubscriptionsWithDetail(ctx context.Context, identity Identity, detail *MetadataDetail, item *store.MediaItem, seasonNumbers []int, targetAccountID *int64, subscriberSource, subscriberName, actor string, loadEpisodes func(season int) ([]MetadataEpisode, error)) (*CreateSubscriptionsResult, error) {
 	result := &CreateSubscriptionsResult{Title: detail.Title}
 	now := time.Now().UTC()
 	for _, season := range seasonNumbers {
@@ -196,6 +202,19 @@ func (s *Service) CreateSubscriptions(ctx context.Context, identity Identity, se
 		if count > 0 {
 			return nil, NewError("DUPLICATE_SUBSCRIPTION", "该作品季已存在订阅，请修改现有订阅。")
 		}
+	}
+	var loadedEpisodes [][]MetadataEpisode
+	if identity.MediaType == "tv" && loadEpisodes != nil {
+		loadedEpisodes = make([][]MetadataEpisode, 0, len(seasonNumbers))
+		for _, season := range seasonNumbers {
+			episodes, err := loadEpisodes(season)
+			if err != nil {
+				return nil, err
+			}
+			loadedEpisodes = append(loadedEpisodes, episodes)
+		}
+	}
+	for _, season := range seasonNumbers {
 		row := store.Subscription{
 			MetadataSource: identity.MetadataSource, ExternalID: identity.ExternalID,
 			MediaType: identity.MediaType, SeasonNumber: season, Title: detail.Title,
@@ -223,11 +242,7 @@ func (s *Service) CreateSubscriptions(ctx context.Context, identity Identity, se
 		result.Subscriptions = append(result.Subscriptions, CreatedSubscription{ID: row.ID, SeasonNumber: season, Title: row.Title, Status: row.Status})
 	}
 	if identity.MediaType == "tv" {
-		for _, season := range seasonNumbers {
-			episodes, err := s.MetadataSeason(ctx, identity.MetadataSource, identity.ExternalID, season)
-			if err != nil {
-				return nil, err
-			}
+		for _, episodes := range loadedEpisodes {
 			if err := s.saveEpisodes(ctx, item, episodes); err != nil {
 				return nil, err
 			}
@@ -1094,9 +1109,6 @@ func (s *Service) EpisodeStates(ctx context.Context, identity Identity) ([]Episo
 		var accountName *string
 		if record, ok := coverageMap[fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber)]; ok {
 			state = "covered"
-			if record.State == "ahead" {
-				state = "ahead"
-			}
 			if name, ok := names[record.CloudAccountID]; ok {
 				accountName = &name
 			}

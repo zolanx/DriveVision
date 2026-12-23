@@ -8,7 +8,8 @@ export const TASK_KINDS = [
   { value: "cleanup", label: "媒体清理" },
   { value: "dedupe", label: "文件去重" },
   { value: "rename", label: "重命名" },
-  { value: "work", label: "作品整理" }
+  { value: "work", label: "作品整理" },
+  { value: "import", label: "现有文件导入" }
 ] as const;
 
 export function taskKindLabel(kind: string): string {
@@ -22,6 +23,7 @@ export function taskStatusLabel(status: string): string {
   if (status === "partial_failed" || status === "partial") return "部分失败";
   if (status === "failed") return "失败";
   if (status === "cancelled") return "已停止";
+  if (status === "interrupted") return "已中断";
   return status;
 }
 
@@ -30,7 +32,12 @@ export function taskStatusVariant(
 ): "success" | "danger" | "warning" | "info" | "default" {
   if (status === "succeeded") return "success";
   if (status === "failed") return "danger";
-  if (status === "partial_failed" || status === "partial" || status === "cancelled") {
+  if (
+    status === "partial_failed" ||
+    status === "partial" ||
+    status === "cancelled" ||
+    status === "interrupted"
+  ) {
     return "warning";
   }
   if (status === "running" || status === "queued") return "info";
@@ -49,6 +56,7 @@ export function taskDisplayTitle(task: TaskItem): string {
   }
   if (task.kind === "organize") return `整理 ·《${task.title}》`;
   if (task.kind === "reconcile") return `核对 ·《${task.title}》`;
+  if (task.kind === "import") return `现有文件导入 · ${task.title}`;
   return `${taskKindLabel(task.kind)} ·《${task.title}》`;
 }
 
@@ -87,6 +95,22 @@ export function taskResultText(task: TaskItem): string {
     if (task.removedFiles > 0) details.push(`删除 ${task.removedFiles} 条失效记录`);
     if (task.coverageRemoved > 0) details.push(`移除 ${task.coverageRemoved} 条失效覆盖`);
     if (task.failedCount > 0) details.push(`${task.failedCount} 个账号失败`);
+    return details.join(" · ");
+  }
+  if (task.kind === "import") {
+    if (task.status === "queued" || task.status === "running") return "处理中";
+    if (task.status === "cancelled") return "已停止";
+    if (task.status === "interrupted") return task.errorMessage || "已中断";
+    if (task.status === "failed") return task.summary || task.errorMessage || "导入失败";
+    if (task.summary) return task.summary;
+    const details = [`视频 ${task.importVideos ?? 0} 个`];
+    if ((task.importDone ?? 0) > 0) details.push(`完成 ${task.importDone}`);
+    if ((task.importPending ?? 0) > 0) {
+      details.push(`待处理 ${task.importPending}`);
+    } else if ((task.importUnmatched ?? 0) > 0) {
+      details.push(`待处理 ${task.importUnmatched}`);
+    }
+    if (task.failedCount > 0) details.push(`失败 ${task.failedCount}`);
     return details.join(" · ");
   }
   if (
@@ -130,6 +154,7 @@ export function logScopeLabel(scope: string): string {
     dedupe: "文件去重",
     rename: "重命名",
     work: "作品整理",
+    import: "现有文件导入",
     library: "媒体库",
     search: "搜索",
     scheduler: "调度",

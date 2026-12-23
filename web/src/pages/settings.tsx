@@ -313,6 +313,7 @@ export default function SettingsPage() {
         return { searchMetadataSources: form.searchMetadataSources };
       case "naming":
         return {
+          folderNamingParts: form.folderNamingParts,
           movieNamingParts: form.movieNamingParts,
           namingParts: form.namingParts,
           episodePadding: form.episodePadding,
@@ -336,7 +337,7 @@ export default function SettingsPage() {
       case "strm": return ["strmEnabled", "strmRoot", "strmPlaybackMode"];
       case "model": return ["modelConfigs", "activeModelId"];
       case "metadata": return ["searchMetadataSources", "metadataProviders"];
-      case "naming": return ["movieNamingParts", "namingParts", "episodePadding", "episodePaddingFields"];
+      case "naming": return ["folderNamingParts", "movieNamingParts", "namingParts", "episodePadding", "episodePaddingFields"];
     }
   }
 
@@ -903,8 +904,25 @@ export default function SettingsPage() {
 
           <Card className="p-4">
             <h2 className="m-0 text-[15px] font-semibold">整理命名</h2>
-            <p className="mb-4 mt-1 text-xs text-ink-muted">分别决定电影和剧集的入库文件命名；剧集支持集数格式。</p>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">文件夹命名决定所有作品目录；电影命名和剧集命名决定入库文件名。</p>
             <div className="grid gap-5">
+              <div className="flex flex-col gap-2">
+                <Label>文件夹命名</Label>
+                <NamingPartsBuilder
+                  values={form.folderNamingParts}
+                  episodePadding={form.episodePadding}
+                  episodePaddingFields={form.episodePaddingFields}
+                  fields={["titleZh", "titleEn", "year", "externalId"]}
+                  showEpisodePadding={false}
+                  folder
+                  onChange={(parts: NamingPart[]) => update("folderNamingParts", parts)}
+                  onEpisodePaddingChange={(value) => update("episodePadding", value)}
+                  onEpisodePaddingFieldsChange={(fields) => update("episodePaddingFields", fields)}
+                />
+                <span className="text-[11px] text-ink-muted">
+                  默认格式：中文名称.年份.来源-外部 ID；缺失字段自动省略，全部缺失时回退“未命名”。
+                </span>
+              </div>
               <div className="flex flex-col gap-2">
                 <Label>电影命名</Label>
                 <NamingPartsBuilder

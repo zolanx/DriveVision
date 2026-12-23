@@ -80,6 +80,7 @@ export interface Settings {
   metadataProviders: MetadataProvider[];
   subtitleLanguages: string[];
   sourcePreferences: string[];
+  folderNamingParts: NamingPart[];
   movieNamingParts: NamingPart[];
   namingParts: NamingPart[];
   episodePadding: number;
@@ -217,7 +218,7 @@ export interface EpisodeState {
   title: string;
   airDate: string | null;
   runtime: number | null;
-  state: "covered" | "missing" | "unaired" | "ignored" | "ahead";
+  state: "covered" | "missing" | "unaired" | "ignored";
   accountName: string | null;
 }
 
@@ -375,6 +376,18 @@ export interface CloudAccount {
   createdAt: string;
   activeSubscriptionCount: number;
   fileCount: number;
+  fileCapabilities: {
+    browse: boolean;
+    move: boolean;
+    copy: boolean;
+    delete: boolean;
+    rename: boolean;
+    browseReason?: string;
+    moveReason?: string;
+    copyReason?: string;
+    deleteReason?: string;
+    renameReason?: string;
+  };
 }
 
 export interface PluginManifest {
@@ -456,6 +469,104 @@ export interface LibraryItem {
   files: LibraryFile[];
 }
 
+export interface LibraryImportFolderCrumb {
+  id: string;
+  name: string;
+}
+
+export interface CloudEntry {
+  id: string;
+  parentId?: string;
+  name: string;
+  isDirectory: boolean;
+  size: number;
+}
+
+export interface LibraryImportFoldersView {
+  accountId: number;
+  parentId: string;
+  folderName: string;
+  folderPath: string;
+  breadcrumbs: LibraryImportFolderCrumb[];
+  folders: CloudEntry[];
+}
+
+export interface ImportMatchCandidate {
+  metadataSource: string;
+  externalId: string;
+  mediaType: "movie" | "tv";
+  title: string;
+  originalTitle: string;
+  year: number | null;
+  overview?: string;
+}
+
+export interface LibraryImportItemView {
+  id: number;
+  importId: number;
+  fileId: string;
+  parentId: string;
+  fileName: string;
+  workKey?: string;
+  sourcePath: string;
+  currentPath: string;
+  targetPath: string;
+  size: number;
+  isSubtitle: boolean;
+  videoItemId?: number;
+  mediaType: string;
+  seasonNumber: number;
+  episodeNumber: number;
+  matchMode: string;
+  matchStatus: string;
+  metadataSource: string;
+  externalId: string;
+  title: string;
+  originalTitle: string;
+  year: number | null;
+  candidates: ImportMatchCandidate[];
+  matchReason: string;
+  state: string;
+  migrated: boolean;
+  renamed: boolean;
+  sourceDeleted: boolean;
+  registered: boolean;
+  subscribed: boolean;
+  errorMessage: string | null;
+  updatedAt: string;
+}
+
+export interface LibraryImportView {
+  id: number;
+  cloudAccountId: number;
+  cloudAccountName: string;
+  cloudClientId: string;
+  folderId: string;
+  folderPath: string;
+  folderName: string;
+  migrateFiles: boolean;
+  renameFiles: boolean;
+  addSubscriptions: boolean;
+  status: string;
+  stats: Record<string, number>;
+  summary: string;
+  errorCode: string | null;
+  errorMessage: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: LibraryImportItemView[];
+}
+
+export interface CreateLibraryImportInput {
+  cloudAccountId: number;
+  folderId: string;
+  migrateFiles: boolean;
+  renameFiles: boolean;
+  addSubscriptions: boolean;
+}
+
 export type NotificationSeverity = "info" | "warning" | "error";
 
 export interface NotificationRow {
@@ -524,6 +635,11 @@ export interface TaskItem {
   removedFiles: number;
   coverageUpdated: number;
   coverageRemoved: number;
+  importVideos?: number;
+  importMatched?: number;
+  importUnmatched?: number;
+  importPending?: number;
+  importDone?: number;
   summary?: string;
   errorMessage?: string | null;
 }
@@ -540,6 +656,7 @@ export interface TaskDetail extends TaskItem {
   steps: string[];
   errors: string[];
   children?: TaskItem[];
+  import?: LibraryImportView;
 }
 
 export interface MediaFile {
@@ -882,6 +999,34 @@ export const workOrganize = (
   );
 export const deleteLibraryItem = (source: string, mediaType: string, externalId: string) =>
   del(`/api/library/${mediaType}/${encodeURIComponent(externalId)}?source=${encodeURIComponent(source)}`);
+
+export const browseLibraryImportFolders = (
+  accountId: number,
+  parentId = "",
+  name = ""
+) => {
+  const params = new URLSearchParams({ accountId: String(accountId) });
+  if (parentId) params.set("parentId", parentId);
+  if (name) params.set("name", name);
+  return get<LibraryImportFoldersView>(`/api/library/imports/folders?${params}`);
+};
+export const createLibraryImport = (input: CreateLibraryImportInput) =>
+  post<LibraryImportView>("/api/library/imports", input);
+export const libraryImport = (id: number) =>
+  get<LibraryImportView>(`/api/library/imports/${id}`);
+export const retryLibraryImport = (id: number) =>
+  post<LibraryImportView>(`/api/library/imports/${id}/retry`);
+export const manualMatchLibraryImportItem = (
+  importId: number,
+  itemId: number,
+  input: { metadataSource: string; mediaType: "movie" | "tv"; externalId: string }
+) =>
+  post<LibraryImportView>(
+    `/api/library/imports/${importId}/items/${itemId}/match`,
+    input
+  );
+export const ignoreLibraryImportItem = (importId: number, itemId: number) =>
+  post<LibraryImportView>(`/api/library/imports/${importId}/items/${itemId}/ignore`);
 
 export const listMediaOrganize = (query = "", page = 1) =>
   get<{

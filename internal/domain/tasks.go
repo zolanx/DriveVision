@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zolanx/drivevision/internal/applog"
@@ -37,6 +38,11 @@ type TaskListItem struct {
 	RemovedFiles     int        `json:"removedFiles"`
 	CoverageUpdated  int        `json:"coverageUpdated"`
 	CoverageRemoved  int        `json:"coverageRemoved"`
+	ImportVideos     int        `json:"importVideos,omitempty"`
+	ImportMatched    int        `json:"importMatched,omitempty"`
+	ImportUnmatched  int        `json:"importUnmatched,omitempty"`
+	ImportPending    int        `json:"importPending,omitempty"`
+	ImportDone       int        `json:"importDone,omitempty"`
 	Summary          string     `json:"summary,omitempty"`
 	ErrorMessage     *string    `json:"errorMessage,omitempty"`
 }
@@ -50,12 +56,13 @@ type TaskListResult struct {
 
 type TaskDetail struct {
 	TaskListItem
-	Stats      map[string]any `json:"stats"`
-	Steps      []string       `json:"steps"`
-	Errors     []string       `json:"errors"`
-	StartedAt  *time.Time     `json:"startedAt"`
-	FinishedAt *time.Time     `json:"finishedAt"`
-	Children   []TaskListItem `json:"children,omitempty"`
+	Stats      map[string]any     `json:"stats"`
+	Steps      []string           `json:"steps"`
+	Errors     []string           `json:"errors"`
+	StartedAt  *time.Time         `json:"startedAt"`
+	FinishedAt *time.Time         `json:"finishedAt"`
+	Children   []TaskListItem     `json:"children,omitempty"`
+	Import     *LibraryImportView `json:"import,omitempty"`
 }
 
 func (s *Service) ListTasks(ctx context.Context, kind, status string, page, pageSize int) (*TaskListResult, error) {
@@ -114,6 +121,16 @@ func (s *Service) ListTasks(ctx context.Context, kind, status string, page, page
 		}
 		for _, row := range rows {
 			items = append(items, mediaTaskItem(row))
+		}
+	}
+	if kind == "" || kind == "import" {
+		query := applyTaskStatus(db.Order("created_at desc"), status)
+		var rows []store.LibraryImport
+		if err := query.Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			items = append(items, libraryImportTaskItem(row))
 		}
 	}
 
@@ -270,6 +287,22 @@ func (s *Service) GetTask(ctx context.Context, kind string, id int64) (*TaskDeta
 			detail.Children = append(detail.Children, childItem)
 		}
 		return detail, nil
+	case "import":
+		var row store.LibraryImport
+		if err := s.Store.DB.WithContext(ctx).First(&row, id).Error; err != nil {
+			return nil, NewError("IMPORT_NOT_FOUND", "任务不存在。")
+		}
+		view, err := s.libraryImportView(ctx, row, true)
+		if err != nil {
+			return nil, err
+		}
+		detail := &TaskDetail{
+			TaskListItem: libraryImportTaskItem(row),
+			StartedAt:    row.StartedAt, FinishedAt: row.FinishedAt,
+			Stats: view.Stats, Steps: []string{}, Errors: []string{}, Import: view,
+		}
+		appendTaskError(&detail.Errors, row.ErrorCode, row.ErrorMessage)
+		return detail, nil
 	default:
 		return nil, NewError("VALIDATION_ERROR", "任务类型不合法。")
 	}
@@ -338,6 +371,11 @@ func (s *Service) CancelTask(ctx context.Context, kind string, id int64) (map[st
 			return nil, err
 		}
 		return map[string]any{"kind": kind, "id": id, "cancelled": true}, nil
+	case "import":
+		if err := s.StopLibraryImport(ctx, id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"kind": kind, "id": id, "cancelled": true}, nil
 	default:
 		return nil, NewError("VALIDATION_ERROR", "任务类型不合法。")
 	}
@@ -403,6 +441,24 @@ func mediaTaskItem(row store.MediaTask) TaskListItem {
 		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt,
 		Title: row.Title, Trigger: &trigger, Summary: row.Summary,
 		FailedCount:  boolToInt(row.ErrorMessage != nil && row.Status != "cancelled"),
+		ErrorMessage: row.ErrorMessage,
+	}
+}
+
+func libraryImportTaskItem(row store.LibraryImport) TaskListItem {
+	trigger := "manual"
+	stats := decodeImportStats(row.Stats)
+	title := strings.TrimSpace(row.FolderName)
+	if title == "" {
+		title = "现有文件"
+	}
+	return TaskListItem{
+		Kind: "import", ID: row.ID, Status: row.Status, CreatedAt: row.CreatedAt,
+		StartedAt: row.StartedAt, FinishedAt: row.FinishedAt,
+		Title: title, Trigger: &trigger, Summary: row.Summary,
+		FailedCount:  stats.Failed,
+		ImportVideos: stats.Videos, ImportMatched: stats.Matched,
+		ImportUnmatched: stats.Unmatched, ImportPending: stats.Pending, ImportDone: stats.Done,
 		ErrorMessage: row.ErrorMessage,
 	}
 }

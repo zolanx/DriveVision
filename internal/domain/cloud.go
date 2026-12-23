@@ -14,23 +14,25 @@ import (
 )
 
 type CloudClientDefinition struct {
-	ID              string
-	Name            string
-	Description     string
-	Accent          string
-	Mark            string
-	ShareHosts      []string
-	LoginMethods    []string
-	CredentialTypes []string
-	Capabilities    map[string]bool
-	CredentialHint  string
-	QRClients       []CloudQRClientView
-	CredentialHints map[string]CloudCredentialHintView
+	ID                    string
+	Name                  string
+	Description           string
+	Accent                string
+	Mark                  string
+	ShareHosts            []string
+	LoginMethods          []string
+	CredentialTypes       []string
+	Capabilities          map[string]bool
+	FileCapabilities      map[string]bool
+	FileCapabilityReasons map[string]string
+	CredentialHint        string
+	QRClients             []CloudQRClientView
+	CredentialHints       map[string]CloudCredentialHintView
 }
 
 func CloudClientDefinitions() []CloudClientDefinition {
 	return []CloudClientDefinition{
-		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": true, "ed2k": true, "subtitleOffline": true, "strm": true}, CredentialHint: "粘贴 115 的完整 Cookie",
+		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": true, "ed2k": true, "subtitleOffline": true, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 115 的完整 Cookie",
 			QRClients: []CloudQRClientView{
 				{ID: "alipaymini", Label: "支付宝小程序（推荐）"},
 				{ID: "wechatmini", Label: "微信小程序"},
@@ -44,11 +46,11 @@ func CloudClientDefinitions() []CloudClientDefinition {
 			CredentialHints: map[string]CloudCredentialHintView{
 				"cookie": {Label: "115 Cookie", Placeholder: "粘贴包含 UID、CID、SEID 的完整 Cookie", Help: "扫码登录后会自动保存；手动粘贴时需包含 UID、CID、SEID。"},
 			}},
-		{ID: "quark", Name: "夸克", Description: "夸克网盘客户端。", Accent: "#5b8cff", Mark: "夸", ShareHosts: []string{"quark.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 pan.quark.cn 的完整 Cookie"},
-		{ID: "uc", Name: "UC", Description: "UC 网盘客户端。", Accent: "#f59e0b", Mark: "UC", ShareHosts: []string{"uc.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 drive.uc.cn 的完整 Cookie"},
-		{ID: "guangya", Name: "光鸭", Description: "光鸭网盘客户端。", Accent: "#8b5cf6", Mark: "光", ShareHosts: []string{"guangyapan.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴光鸭网盘的完整 Cookie"},
-		{ID: "tianyi", Name: "天翼", Description: "天翼云盘客户端。", Accent: "#0ea5e9", Mark: "天", ShareHosts: []string{"cloud.189.cn"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴天翼云盘的完整 Cookie"},
-		{ID: "pan123", Name: "123 云盘", Description: "123 云盘客户端。", Accent: "#10b981", Mark: "123", ShareHosts: []string{"123pan.com", "123684.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, CredentialHint: "粘贴 123 云盘的完整 Cookie"},
+		{ID: "quark", Name: "夸克", Description: "夸克网盘客户端。", Accent: "#5b8cff", Mark: "夸", ShareHosts: []string{"quark.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 pan.quark.cn 的完整 Cookie"},
+		{ID: "uc", Name: "UC", Description: "UC 网盘客户端。", Accent: "#f59e0b", Mark: "UC", ShareHosts: []string{"uc.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 drive.uc.cn 的完整 Cookie"},
+		{ID: "guangya", Name: "光鸭", Description: "光鸭网盘客户端。", Accent: "#8b5cf6", Mark: "光", ShareHosts: []string{"guangyapan.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": false, "copy": false, "delete": false, "rename": false}, FileCapabilityReasons: map[string]string{"move": "光鸭客户端暂不支持文件移动。", "copy": "光鸭客户端暂不支持文件复制。", "delete": "光鸭客户端暂不支持删除文件。", "rename": "光鸭客户端暂不支持文件重命名。"}, CredentialHint: "粘贴光鸭网盘的完整 Cookie"},
+		{ID: "tianyi", Name: "天翼", Description: "天翼云盘客户端。", Accent: "#0ea5e9", Mark: "天", ShareHosts: []string{"cloud.189.cn"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴天翼云盘的完整 Cookie"},
+		{ID: "pan123", Name: "123 云盘", Description: "123 云盘客户端。", Accent: "#10b981", Mark: "123", ShareHosts: []string{"123pan.com", "123684.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": false, "delete": false, "rename": true}, FileCapabilityReasons: map[string]string{"copy": "123 云盘客户端暂不支持文件复制，无法使用迁移。", "delete": "123 云盘客户端暂不支持删除文件。"}, CredentialHint: "粘贴 123 云盘的完整 Cookie"},
 	}
 }
 
@@ -144,6 +146,16 @@ func (s *Service) cloudAccountView(ctx context.Context, row store.CloudAccount, 
 		view.MaskedAccountID = maskAccountID(*row.ExternalAccountID)
 	}
 	view.EffectiveStatus = effectiveStatus(row, view.ClientAvailable && clientEnabled)
+	view.FileCapabilities = s.CloudFileCapabilities(ctx, row.CloudClientID)
+	if !clientEnabled {
+		view.FileCapabilities = CloudFileCapabilities{
+			BrowseReason: "网盘客户端已禁用。",
+			MoveReason:   "网盘客户端已禁用。",
+			CopyReason:   "网盘客户端已禁用。",
+			DeleteReason: "网盘客户端已禁用。",
+			RenameReason: "网盘客户端已禁用。",
+		}
+	}
 	var fileCount int64
 	_ = s.Store.DB.WithContext(ctx).Model(&store.CloudFile{}).
 		Where("cloud_account_id = ? AND state = ?", row.ID, "present").Count(&fileCount).Error

@@ -168,9 +168,7 @@ func (s *Service) MediaStatus(ctx context.Context, identity Identity) (MediaStat
 
 	covered := map[string]bool{}
 	for _, row := range coverage {
-		if row.State == "present" || row.State == "ingested" || row.State == "ahead" {
-			covered[fmt.Sprintf("%d:%d", row.SeasonNumber, row.EpisodeNumber)] = true
-		}
+		covered[fmt.Sprintf("%d:%d", row.SeasonNumber, row.EpisodeNumber)] = true
 	}
 	metadataStatus := ""
 	if hasMediaItem {

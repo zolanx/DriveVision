@@ -30,7 +30,8 @@ const STATUS_FILTERS: Array<{ value: string | null; label: string }> = [
   { value: "succeeded", label: "成功" },
   { value: "partial_failed", label: "部分失败" },
   { value: "failed", label: "失败" },
-  { value: "cancelled", label: "已停止" }
+  { value: "cancelled", label: "已停止" },
+  { value: "interrupted", label: "已中断" }
 ];
 
 export default function TasksPage() {
@@ -112,7 +113,7 @@ export default function TasksPage() {
         <EmptyState
           icon={<ListChecks className="size-5" />}
           title="还没有任务记录"
-          description="在媒体详情执行扫描入库、媒体清理、文件去重、重命名或作品整理后，任务会出现在这里。"
+          description="在媒体库执行从现有文件导入，或在媒体详情执行扫描入库、媒体清理、文件去重、重命名或作品整理后，任务会出现在这里。"
           action={
             <Button asChild size="sm">
               <Link to="/subscriptions">查看订阅</Link>

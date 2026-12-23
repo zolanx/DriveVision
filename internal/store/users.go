@@ -59,9 +59,9 @@ func (s *Store) UpdateUserPassword(ctx context.Context, id int64, hash string) e
 	result := s.DB.WithContext(ctx).Model(&User{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
-			"password_hash": hash,
-			"session_version":            gorm.Expr("session_version + 1"),
-			"updated_at":                 time.Now().UTC(),
+			"password_hash":   hash,
+			"session_version": gorm.Expr("session_version + 1"),
+			"updated_at":      time.Now().UTC(),
 		})
 	if result.Error != nil {
 		return result.Error

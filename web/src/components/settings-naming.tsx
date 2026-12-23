@@ -15,12 +15,13 @@ const separators = [
 const fieldLabels: Record<string, string> = {
   titleZh: "中文名称", titleEn: "英文名称", year: "年份", season: "季数",
   episodeE: "E集数", episodeNumber: "数字集数", episodeZh: "中文集数",
-  resolution: "分辨率", source: "来源", videoCodec: "视频编码", audioCodec: "音频编码"
+  resolution: "分辨率", source: "来源", videoCodec: "视频编码", audioCodec: "音频编码",
+  externalId: "外部 ID"
 };
 const fieldSamples: Record<string, string> = {
   titleZh: "示例剧集", titleEn: "Sample Show", year: "2026", season: "S01",
   episodeE: "E01", episodeNumber: "01", episodeZh: "第 01 集", resolution: "1080p",
-  source: "WEB-DL", videoCodec: "H264", audioCodec: "AAC"
+  source: "WEB-DL", videoCodec: "H264", audioCodec: "AAC", externalId: "tmdb-12345"
 };
 const paddingFields = ["episodeE", "episodeNumber", "episodeZh"] as const;
 
@@ -33,7 +34,8 @@ export function NamingPartsBuilder({
   onEpisodePaddingFieldsChange,
   fields = allFields,
   showEpisodePadding = true,
-  movie = false
+  movie = false,
+  folder = false
 }: {
   values: NamingPart[];
   episodePadding: number;
@@ -44,6 +46,7 @@ export function NamingPartsBuilder({
   fields?: readonly string[];
   showEpisodePadding?: boolean;
   movie?: boolean;
+  folder?: boolean;
 }) {
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -54,7 +57,7 @@ export function NamingPartsBuilder({
     if (field === "episodeZh") return `第 ${episodePaddingFields.includes(field) ? "0".repeat(episodePadding - 1) + "1" : "1"} 集`;
     return fieldSamples[field] ?? "";
   };
-  const preview = buildPreview(values, episodePadding, episodePaddingFields, movie);
+  const preview = buildPreview(values, episodePadding, episodePaddingFields, movie, folder);
 
   function move(from: number, to: number) {
     if (from === to) return;
@@ -68,9 +71,11 @@ export function NamingPartsBuilder({
   return (
     <div className="space-y-3">
       <div className="rounded-control border border-line bg-surface-inset px-3 py-2">
-        <code className="text-xs text-ink">{preview ? `${preview}.mkv` : "至少添加一个有值的元数据后显示"}</code>
+        <code className="text-xs text-ink">
+          {folder ? (preview || "未命名") : (preview ? `${preview}.mkv` : "至少添加一个有值的元数据后显示")}
+        </code>
       </div>
-      <div className="flex flex-wrap gap-1.5" role="list" aria-label="文件名片段顺序">
+      <div className="flex flex-wrap gap-1.5" role="list" aria-label={folder ? "文件夹片段顺序" : "文件名片段顺序"}>
         {values.map((part, index) => {
           const label = part.type === "separator"
             ? separators.find((item) => item.value === part.value)?.label ?? part.value
@@ -207,15 +212,19 @@ export function NamingPartsBuilder({
   );
 }
 
-function buildPreview(parts: NamingPart[], padding: number, paddingFields: string[], movie: boolean) {
+function buildPreview(parts: NamingPart[], padding: number, paddingFields: string[], movie: boolean, folder: boolean) {
   const values: Record<string, string> = {
     titleZh: "示例电影", titleEn: "Sample Movie", year: "2026", season: "S01",
     episodeE: "E01", episodeNumber: "01", episodeZh: "第 01 集", resolution: "1080p",
-    source: "WEB-DL", videoCodec: "H264", audioCodec: "AAC"
+    source: "WEB-DL", videoCodec: "H264", audioCodec: "AAC", externalId: "tmdb-12345"
   };
   if (movie) {
     values.titleZh = "示例电影";
     values.titleEn = "Sample Movie";
+  }
+  if (folder) {
+    values.titleZh = "示例剧集";
+    values.titleEn = "Sample Show";
   }
   const pad = (value: string) => value.padStart(padding, "0");
   if (paddingFields.includes("episodeE")) values.episodeE = `E${pad("1")}`;

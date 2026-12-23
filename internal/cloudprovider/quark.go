@@ -292,6 +292,130 @@ func (p *quarkProvider) listFiles(ctx context.Context, client *httpRequest, pare
 	return output, nil
 }
 
+func (p *quarkProvider) ListFiles(ctx context.Context, credential, parentID string) ([]File, error) {
+	parentID = normalizeRootID(parentID, "0")
+	files, err := p.listFiles(ctx, p.clientFor(credential), parentID)
+	if err != nil {
+		return nil, err
+	}
+	return withParentID(files, parentID), nil
+}
+
+func (p *quarkProvider) MoveFiles(ctx context.Context, credential string, fileIDs []string, targetPath string) error {
+	client := p.clientFor(credential)
+	targetFolder, err := p.ensureFolder(ctx, client, targetPath)
+	if err != nil {
+		return err
+	}
+	common := url.Values{"pr": {"ucpro"}, "fr": {"pc"}, "sys": {"win32"}, "uc_param_str": {""}}
+	if p.config.id == "uc" {
+		common.Set("pr", "UCBrowser")
+	}
+	ids := make([]string, 0, len(fileIDs))
+	for _, fileID := range fileIDs {
+		if strings.TrimSpace(fileID) != "" {
+			ids = append(ids, fileID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	data, err := p.call(ctx, client, http.MethodPost, "/file/move", common, map[string]any{
+		"action_type": 1, "to_pdir_fid": targetFolder, "filelist": ids, "exclude_fids": []string{},
+	})
+	if err != nil {
+		return err
+	}
+	var task struct {
+		TaskID string `json:"task_id"`
+	}
+	_ = json.Unmarshal(data, &task)
+	if task.TaskID != "" {
+		return p.waitTask(ctx, client, task.TaskID)
+	}
+	return nil
+}
+
+func (p *quarkProvider) CopyFiles(ctx context.Context, credential string, files []File, targetPath string) error {
+	client := p.clientFor(credential)
+	targetFolder, err := p.ensureFolder(ctx, client, targetPath)
+	if err != nil {
+		return err
+	}
+	common := url.Values{"pr": {"ucpro"}, "fr": {"pc"}, "sys": {"win32"}, "uc_param_str": {""}}
+	if p.config.id == "uc" {
+		common.Set("pr", "UCBrowser")
+	}
+	ids := make([]string, 0, len(files))
+	for _, file := range files {
+		if strings.TrimSpace(file.FID) != "" {
+			ids = append(ids, file.FID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	data, err := p.call(ctx, client, http.MethodPost, "/file/copy", common, map[string]any{
+		"action_type": 2, "to_pdir_fid": targetFolder, "filelist": ids, "copy_source": 1,
+	})
+	if err != nil {
+		return err
+	}
+	var task struct {
+		TaskID string `json:"task_id"`
+	}
+	_ = json.Unmarshal(data, &task)
+	if task.TaskID != "" {
+		return p.waitTask(ctx, client, task.TaskID)
+	}
+	return nil
+}
+
+func (p *quarkProvider) DeleteFiles(ctx context.Context, credential string, files []File) error {
+	client := p.clientFor(credential)
+	common := url.Values{"pr": {"ucpro"}, "fr": {"pc"}, "sys": {"win32"}, "uc_param_str": {""}}
+	if p.config.id == "uc" {
+		common.Set("pr", "UCBrowser")
+	}
+	ids := make([]string, 0, len(files))
+	for _, file := range files {
+		if strings.TrimSpace(file.FID) != "" {
+			ids = append(ids, file.FID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	data, err := p.call(ctx, client, http.MethodPost, "/file/delete", common, map[string]any{
+		"action_type": 2, "filelist": ids, "exclude_fids": []string{},
+	})
+	if err != nil {
+		return err
+	}
+	var task struct {
+		TaskID string `json:"task_id"`
+	}
+	_ = json.Unmarshal(data, &task)
+	if task.TaskID != "" {
+		return p.waitTask(ctx, client, task.TaskID)
+	}
+	return nil
+}
+
+func (p *quarkProvider) RenameFile(ctx context.Context, credential, fileID, newName string) error {
+	if strings.TrimSpace(fileID) == "" || strings.TrimSpace(newName) == "" {
+		return fail("VALIDATION_ERROR", "重命名参数不合法。")
+	}
+	common := url.Values{"pr": {"ucpro"}, "fr": {"pc"}, "sys": {"win32"}, "uc_param_str": {""}}
+	if p.config.id == "uc" {
+		common.Set("pr", "UCBrowser")
+	}
+	_, err := p.call(ctx, p.clientFor(credential), http.MethodPost, "/file/rename", common, map[string]any{
+		"fid": fileID, "file_name": newName,
+	})
+	return err
+}
+
 func (p *quarkProvider) ensureFolder(ctx context.Context, client *httpRequest, path string) (string, error) {
 	parent := "0"
 	for _, segment := range strings.Split(strings.Trim(path, "/"), "/") {

@@ -76,6 +76,9 @@ function stopDescription(kind: string): string {
   if (kind === "work") {
     return "当前步骤会被停止，剩余步骤取消；已完成步骤的结果保留。正在进行的网盘操作会先结束。";
   }
+  if (kind === "import") {
+    return "停止后等待当前网盘操作结束再退出；已完成的迁移、重命名和入库结果会保留，可稍后重试。";
+  }
   if (kind === "scan" || kind === "cleanup" || kind === "rename") {
     return "状态会立即标记为已停止。已完成的扫描、清理或改名结果会保留，正在进行的网盘操作会先结束。";
   }

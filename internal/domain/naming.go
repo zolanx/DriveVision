@@ -17,6 +17,8 @@ type NamingValues struct {
 	Source         string
 	VideoCodec     string
 	AudioCodec     string
+	MetadataSource string
+	ExternalID     string
 }
 
 func BuildNamingStem(parts []NamingPart, values NamingValues) string {
@@ -82,12 +84,63 @@ func namingFieldValue(field string, values NamingValues) string {
 		return cleanNamingText(values.VideoCodec)
 	case "audioCodec":
 		return cleanNamingText(values.AudioCodec)
+	case "externalId":
+		externalID := cleanNamingText(values.ExternalID)
+		if externalID == "" {
+			return ""
+		}
+		source := cleanNamingText(values.MetadataSource)
+		if source == "" {
+			source = "tmdb"
+		}
+		return source + "-" + externalID
 	}
 	return ""
 }
 
 func cleanNamingText(value string) string {
 	return strings.TrimSpace(strings.ReplaceAll(value, "/", " "))
+}
+
+func WorkFolderName(settings *Settings, title string, year *int, metadataSource, externalID string) string {
+	return workFolderName(settings, title, "", year, metadataSource, externalID)
+}
+
+func workFolderName(settings *Settings, title, originalTitle string, year *int, metadataSource, externalID string) string {
+	parts := []NamingPart(nil)
+	if settings != nil {
+		parts = settings.FolderNamingParts
+	}
+	if len(parts) == 0 {
+		parts = defaultFolderNamingParts()
+	}
+	name := BuildNamingStem(parts, NamingValues{
+		TitleZh: title, TitleEn: originalTitle, Year: year,
+		MetadataSource: metadataSource, ExternalID: externalID,
+	})
+	name = sanitizeFolderSegment(name)
+	if name == "" {
+		return "未命名"
+	}
+	return name
+}
+
+func sanitizeFolderSegment(value string) string {
+	replacer := strings.NewReplacer(
+		"/", " ", "\\", " ", ":", "：", "*", " ", "?", " ", "\"", " ",
+		"<", " ", ">", " ", "|", " ",
+	)
+	name := strings.Map(func(r rune) rune {
+		if r < 0x20 {
+			return -1
+		}
+		return r
+	}, replacer.Replace(value))
+	name = strings.Trim(strings.TrimSpace(name), ". ")
+	if name == "." || name == ".." {
+		return ""
+	}
+	return name
 }
 
 type VideoMetadata struct {

@@ -296,6 +296,37 @@ func (m *Manager) provider(pluginID string) cloudprovider.Provider {
 	return m.providers.Get(pluginID)
 }
 
+// CloudFileCapabilities reports the file-management capabilities of a cloud client.
+func (m *Manager) CloudFileCapabilities(ctx context.Context, pluginID string) domain.CloudFileCapabilities {
+	if provider := m.provider(pluginID); provider != nil {
+		_, browse := provider.(cloudprovider.FileBrowser)
+		_, move := provider.(cloudprovider.FileMover)
+		_, copyFiles := provider.(cloudprovider.FileCopier)
+		_, deleteFiles := provider.(cloudprovider.FileDeleter)
+		_, rename := provider.(cloudprovider.FileRenamer)
+		capabilities := domain.CloudFileCapabilities{
+			Browse: browse, Move: move, Copy: copyFiles, Delete: deleteFiles, Rename: rename,
+		}
+		if !browse {
+			capabilities.BrowseReason = "当前网盘客户端不支持浏览目录。"
+		}
+		if !move {
+			capabilities.MoveReason = "当前网盘客户端不支持文件移动。"
+		}
+		if !copyFiles {
+			capabilities.CopyReason = "当前网盘客户端不支持文件复制。"
+		}
+		if !deleteFiles {
+			capabilities.DeleteReason = "当前网盘客户端不支持删除文件。"
+		}
+		if !rename {
+			capabilities.RenameReason = "当前网盘客户端不支持文件重命名。"
+		}
+		return capabilities
+	}
+	return domain.StaticCloudFileCapabilities(ctx, m.store, pluginID)
+}
+
 func (m *Manager) invokeBuiltin(ctx context.Context, pluginID, method string, params json.RawMessage) (json.RawMessage, bool, error) {
 	provider := m.provider(pluginID)
 	if provider == nil {
@@ -391,6 +422,85 @@ func (m *Manager) invokeBuiltin(ctx context.Context, pluginID, method string, pa
 			}
 		}
 		encoded, _ := json.Marshal(result)
+		return encoded, true, nil
+	case "cloud.list":
+		browser, ok := provider.(cloudprovider.FileBrowser)
+		if !ok {
+			return nil, true, failBuiltin("CLOUD_CLIENT_NOT_SUPPORTED", "当前网盘客户端不支持浏览目录。")
+		}
+		accountID := builtinInt64(values, "accountId")
+		_, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		files, err := browser.ListFiles(ctx, credential, builtinString(values, "parentId"))
+		if err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(files)
+		return encoded, true, nil
+	case "cloud.move":
+		mover, ok := provider.(cloudprovider.FileMover)
+		if !ok {
+			return nil, true, failBuiltin("CLOUD_CLIENT_NOT_SUPPORTED", "当前网盘客户端不支持移动文件。")
+		}
+		accountID := builtinInt64(values, "accountId")
+		_, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		fileIDs := builtinStrings(values, "fileIds")
+		if err := mover.MoveFiles(ctx, credential, fileIDs, builtinString(values, "targetPath")); err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(map[string]any{"moved": len(fileIDs)})
+		return encoded, true, nil
+	case "cloud.copy":
+		copier, ok := provider.(cloudprovider.FileCopier)
+		if !ok {
+			return nil, true, failBuiltin("CLOUD_CLIENT_NOT_SUPPORTED", "当前网盘客户端不支持复制文件。")
+		}
+		accountID := builtinInt64(values, "accountId")
+		_, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		files := builtinCloudFiles(values, "files")
+		if err := copier.CopyFiles(ctx, credential, files, builtinString(values, "targetPath")); err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(map[string]any{"copied": len(files)})
+		return encoded, true, nil
+	case "cloud.delete":
+		deleter, ok := provider.(cloudprovider.FileDeleter)
+		if !ok {
+			return nil, true, failBuiltin("CLOUD_CLIENT_NOT_SUPPORTED", "当前网盘客户端不支持删除文件。")
+		}
+		accountID := builtinInt64(values, "accountId")
+		_, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		files := builtinCloudFiles(values, "files")
+		if err := deleter.DeleteFiles(ctx, credential, files); err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(map[string]any{"deleted": len(files)})
+		return encoded, true, nil
+	case "cloud.rename":
+		renamer, ok := provider.(cloudprovider.FileRenamer)
+		if !ok {
+			return nil, true, failBuiltin("CLOUD_CLIENT_NOT_SUPPORTED", "当前网盘客户端不支持重命名文件。")
+		}
+		accountID := builtinInt64(values, "accountId")
+		_, credential, err := m.service.CloudAccountCredential(ctx, accountID)
+		if err != nil {
+			return nil, true, failBuiltin("CLOUD_CLIENT_ACCOUNT_NOT_RECONNECTABLE", "网盘账号不存在。")
+		}
+		if err := renamer.RenameFile(ctx, credential, builtinString(values, "fileId"), builtinString(values, "newName")); err != nil {
+			return nil, true, err
+		}
+		encoded, _ := json.Marshal(map[string]any{"renamed": true})
 		return encoded, true, nil
 	case "cloud.strm":
 		accountID := builtinInt64(values, "accountId")
@@ -548,6 +658,46 @@ func (m *Manager) DataView(ctx context.Context, pluginID string) (map[string]any
 func builtinString(values map[string]any, key string) string {
 	value, _ := values[key].(string)
 	return strings.TrimSpace(value)
+}
+
+func builtinStrings(values map[string]any, key string) []string {
+	raw, ok := values[key].([]any)
+	if !ok {
+		return nil
+	}
+	output := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if text, ok := item.(string); ok && strings.TrimSpace(text) != "" {
+			output = append(output, strings.TrimSpace(text))
+		}
+	}
+	return output
+}
+
+func builtinCloudFiles(values map[string]any, key string) []cloudprovider.File {
+	raw, ok := values[key]
+	if !ok {
+		return nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var files []cloudprovider.File
+	if json.Unmarshal(encoded, &files) == nil && len(files) > 0 {
+		return files
+	}
+	var fileIDs []string
+	if json.Unmarshal(encoded, &fileIDs) != nil {
+		return nil
+	}
+	files = make([]cloudprovider.File, 0, len(fileIDs))
+	for _, fileID := range fileIDs {
+		if strings.TrimSpace(fileID) != "" {
+			files = append(files, cloudprovider.File{FID: strings.TrimSpace(fileID)})
+		}
+	}
+	return files
 }
 
 func builtinInt64(values map[string]any, key string) int64 {

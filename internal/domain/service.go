@@ -18,29 +18,80 @@ import (
 )
 
 type Service struct {
-	Store              *store.Store
-	Config             *config.Config
-	Logger             *slog.Logger
-	CloudTransfer      CloudTransferFunc
-	CloudValidate      CloudValidateFunc
-	PluginNotification PluginNotificationFunc
-	ResourceSearch     ResourceSearchFunc
-	HTTPClient         *http.Client
-	Logs               *applog.Writer
+	Store                *store.Store
+	Config               *config.Config
+	Logger               *slog.Logger
+	CloudTransfer        CloudTransferFunc
+	CloudValidate        CloudValidateFunc
+	CloudList            CloudListFunc
+	CloudMove            CloudMoveFunc
+	CloudCopy            CloudCopyFunc
+	CloudDelete          CloudDeleteFunc
+	CloudRename          CloudRenameFunc
+	CloudCapabilities    CloudCapabilitiesFunc
+	ImportSearchMetadata func(ctx context.Context, query string) ([]MetadataSummary, error)
+	ImportMetadataDetail func(ctx context.Context, mediaType, externalID string) (*MetadataDetail, error)
+	ImportMetadataSeason func(ctx context.Context, externalID string, seasonNumber int) ([]MetadataEpisode, error)
+	PluginNotification   PluginNotificationFunc
+	ResourceSearch       ResourceSearchFunc
+	HTTPClient           *http.Client
+	Logs                 *applog.Writer
+	ImportVerifyRetries  int
+	ImportVerifyInterval time.Duration
 
 	runMu      sync.Mutex
 	runCancels map[int64]context.CancelFunc
+
+	importMu          sync.Mutex
+	importStops       map[int64]bool
+	folderTrails      map[int64]map[string][]LibraryImportFolderCrumb
+	importVerifySleep func(context.Context, time.Duration) error
+
+	mediaMu      sync.Mutex
+	mediaActive  map[int64]bool
+	mediaCancels map[int64]context.CancelFunc
+
+	accountLocksMu sync.Mutex
+	accountLocks   map[int64]chan struct{}
 }
 
 type PluginNotificationFunc func(ctx context.Context, pluginID string, config map[string]any, title, body string) error
 
 type CloudValidateFunc func(ctx context.Context, accountID int64) (map[string]any, error)
 
+type CloudEntry struct {
+	ID       string `json:"id"`
+	ParentID string `json:"parentId,omitempty"`
+	Name     string `json:"name"`
+	IsDir    bool   `json:"isDirectory"`
+	Size     int64  `json:"size"`
+}
+
+type CloudListFunc func(ctx context.Context, accountID int64, parentID string) ([]CloudEntry, error)
+
+type CloudMoveFunc func(ctx context.Context, accountID int64, fileIDs []string, targetPath string) error
+
+type CloudCopyFunc func(ctx context.Context, accountID int64, files []CloudEntry, targetPath string) error
+
+type CloudDeleteFunc func(ctx context.Context, accountID int64, files []CloudEntry) error
+
+type CloudRenameFunc func(ctx context.Context, accountID int64, fileID, newName string) error
+
+type CloudCapabilitiesFunc func(ctx context.Context, pluginID string) CloudFileCapabilities
+
 func NewService(db *store.Store, cfg *config.Config, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{Store: db, Config: cfg, Logger: logger, runCancels: map[int64]context.CancelFunc{}}
+	return &Service{
+		Store: db, Config: cfg, Logger: logger,
+		runCancels:   map[int64]context.CancelFunc{},
+		importStops:  map[int64]bool{},
+		folderTrails: map[int64]map[string][]LibraryImportFolderCrumb{},
+		mediaActive:  map[int64]bool{},
+		mediaCancels: map[int64]context.CancelFunc{},
+		accountLocks: map[int64]chan struct{}{},
+	}
 }
 
 func (s *Service) registerRunCancel(runID int64, cancel context.CancelFunc) {
@@ -100,6 +151,7 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 		"searchMetadataSources":   []string{"tmdb", "douban"},
 		"subtitleLanguages":       []string{"zh-CN", "zh-TW"},
 		"sourcePreferences":       []string{},
+		"folderNamingParts":       defaultFolderNamingParts(),
 		"movieNamingParts":        defaultMovieNamingParts(),
 		"namingParts":             defaultNamingParts(),
 		"episodePadding":          2,
@@ -158,6 +210,16 @@ func defaultMovieNamingParts() []NamingPart {
 	}
 }
 
+func defaultFolderNamingParts() []NamingPart {
+	return []NamingPart{
+		{Type: "field", Value: "titleZh"},
+		{Type: "separator", Value: "."},
+		{Type: "field", Value: "year"},
+		{Type: "separator", Value: "."},
+		{Type: "field", Value: "externalId"},
+	}
+}
+
 func defaultModelConfigs() []ModelConfig {
 	return []ModelConfig{
 		{ID: "kilo-nvidia-nemotron-3-5-lightning-free", Name: "NVIDIA Nemotron 3.5 Lightning", BaseURL: "https://api.kilo.ai/api/gateway", ModelID: "nvidia/nemotron-3.5-lightning:free", BuiltIn: true, Free: true},
@@ -202,6 +264,7 @@ func (s *Service) GetSettings(ctx context.Context) (*Settings, error) {
 	}
 	settings.NamingParts = decodeNamingParts(get("namingParts"), defaultNamingParts())
 	settings.MovieNamingParts = decodeNamingParts(get("movieNamingParts"), defaultMovieNamingParts())
+	settings.FolderNamingParts = decodeNamingParts(get("folderNamingParts"), defaultFolderNamingParts())
 	settings.ModelConfigs = decodeModelConfigs(get("modelConfigs"))
 	settings.ActiveModelID = jsonString(get("activeModelId"), settings.ModelConfigs[0].ID)
 	settings.ProxyPasswordSet = settings.ProxyPassword != ""
@@ -405,6 +468,15 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 			parts, ok := decodeParts(value)
 			if !ok || len(parts) == 0 {
 				return nil, fmt.Errorf("命名规则不合法")
+			}
+			value = parts
+		case "folderNamingParts":
+			parts, ok := decodeParts(value)
+			if !ok || len(parts) == 0 {
+				return nil, fmt.Errorf("文件夹命名规则不合法")
+			}
+			if err := validateFolderNamingParts(parts); err != nil {
+				return nil, err
 			}
 			value = parts
 		case "strmEnabled":
@@ -693,6 +765,24 @@ func decodeParts(value any) ([]NamingPart, bool) {
 		}
 	}
 	return parts, true
+}
+
+func validateFolderNamingParts(parts []NamingPart) error {
+	fields := map[string]bool{"titleZh": true, "titleEn": true, "year": true, "externalId": true}
+	separators := map[string]bool{".": true, "-": true, " ": true}
+	for _, part := range parts {
+		switch part.Type {
+		case "field":
+			if !fields[part.Value] {
+				return fmt.Errorf("文件夹命名不支持字段：%s", part.Value)
+			}
+		case "separator":
+			if !separators[part.Value] {
+				return fmt.Errorf("文件夹命名不支持分隔符：%s", part.Value)
+			}
+		}
+	}
+	return nil
 }
 
 func jsonString(raw json.RawMessage, fallback string) string {

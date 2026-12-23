@@ -166,7 +166,7 @@ func (s *Service) GenerateStrmForFiles(ctx context.Context, ids []int64) (map[st
 			skipped++
 			continue
 		}
-		segments := s.strmSegments(item, file)
+		segments := s.strmSegments(settings, item, file)
 		target := filepath.Join(append([]string{root}, segments...)...)
 		if !pathInside(root, target) {
 			failed++
@@ -184,6 +184,9 @@ func (s *Service) GenerateStrmForFiles(ctx context.Context, ids []int64) (map[st
 			failures = append(failures, err.Error())
 			continue
 		}
+		if file.StrmPath != nil && *file.StrmPath != "" && *file.StrmPath != target {
+			_ = os.Remove(*file.StrmPath)
+		}
 		now := time.Now().UTC()
 		_ = s.Store.DB.WithContext(ctx).Model(&file).Updates(map[string]any{
 			"strm_state": "generated", "strm_path": target, "strm_generated_at": now,
@@ -200,7 +203,7 @@ func (s *Service) GenerateStrmForFiles(ctx context.Context, ids []int64) (map[st
 	return summary, nil
 }
 
-func (s *Service) strmSegments(item store.MediaItem, file store.CloudFile) []string {
+func (s *Service) strmSegments(settings *Settings, item store.MediaItem, file store.CloudFile) []string {
 	directory := "未分类"
 	if item.CustomDirectoryPath != nil && strings.TrimSpace(*item.CustomDirectoryPath) != "" {
 		directory = strings.TrimSpace(*item.CustomDirectoryPath)
@@ -211,7 +214,13 @@ func (s *Service) strmSegments(item store.MediaItem, file store.CloudFile) []str
 			segments = append(segments, part)
 		}
 	}
-	segments = append(segments, MediaFolderName(item.Title, item.Year))
+	originalTitle := ""
+	if item.OriginalTitle != nil {
+		originalTitle = *item.OriginalTitle
+	}
+	segments = append(segments, workFolderName(
+		settings, item.Title, originalTitle, item.Year, item.MetadataSource, item.ExternalID,
+	))
 	if item.MediaType == "tv" {
 		season := file.SeasonNumber
 		if season <= 0 {

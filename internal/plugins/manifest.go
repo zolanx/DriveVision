@@ -27,6 +27,7 @@ type Permissions struct {
 	MetadataSources     []string `json:"metadataSources"`
 	Subscriptions       bool     `json:"subscriptions"`
 	CloudClient         bool     `json:"cloudClient"`
+	CloudFiles          bool     `json:"cloudFiles"`
 	ResourceSource      bool     `json:"resourceSource"`
 	MetadataProvider    bool     `json:"metadataProvider"`
 	NotificationChannel bool     `json:"notificationChannel"`

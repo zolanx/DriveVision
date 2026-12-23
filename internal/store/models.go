@@ -517,3 +517,67 @@ type PluginRepository struct {
 }
 
 func (PluginRepository) TableName() string { return "plugin_repository" }
+
+type LibraryImport struct {
+	ID               int64      `gorm:"column:id;primaryKey;autoIncrement"`
+	CloudAccountID   int64      `gorm:"column:cloud_account_id"`
+	CloudClientID    string     `gorm:"column:cloud_client_id"`
+	FolderID         string     `gorm:"column:folder_id"`
+	FolderPath       string     `gorm:"column:folder_path"`
+	FolderName       string     `gorm:"column:folder_name"`
+	MigrateFiles     bool       `gorm:"column:migrate_files"`
+	RenameFiles      bool       `gorm:"column:rename_files"`
+	AddSubscriptions bool       `gorm:"column:add_subscriptions"`
+	Status           string     `gorm:"column:status"`
+	Stats            string     `gorm:"column:stats"`
+	Summary          string     `gorm:"column:summary"`
+	ErrorCode        *string    `gorm:"column:error_code"`
+	ErrorMessage     *string    `gorm:"column:error_message"`
+	StartedAt        *time.Time `gorm:"column:started_at"`
+	FinishedAt       *time.Time `gorm:"column:finished_at"`
+	CreatedAt        time.Time  `gorm:"column:created_at"`
+	UpdatedAt        time.Time  `gorm:"column:updated_at"`
+}
+
+func (LibraryImport) TableName() string { return "library_import" }
+
+type LibraryImportItem struct {
+	ID             int64     `gorm:"column:id;primaryKey;autoIncrement"`
+	ImportID       int64     `gorm:"column:import_id"`
+	CloudAccountID int64     `gorm:"column:cloud_account_id"`
+	FileID         string    `gorm:"column:file_id"`
+	ParentID       string    `gorm:"column:parent_id"`
+	FileName       string    `gorm:"column:file_name"`
+	WorkKey        string    `gorm:"column:work_key"`
+	SourcePath     string    `gorm:"column:source_path"`
+	CurrentPath    string    `gorm:"column:current_path"`
+	TargetPath     string    `gorm:"column:target_path"`
+	Size           int64     `gorm:"column:size"`
+	IsSubtitle     bool      `gorm:"column:is_subtitle"`
+	VideoItemID    *int64    `gorm:"column:video_item_id"`
+	MediaType      string    `gorm:"column:media_type"`
+	SeasonNumber   int       `gorm:"column:season_number"`
+	EpisodeNumber  int       `gorm:"column:episode_number"`
+	MatchMode      string    `gorm:"column:match_mode"`
+	MatchStatus    string    `gorm:"column:match_status"`
+	MetadataSource string    `gorm:"column:metadata_source"`
+	ExternalID     string    `gorm:"column:external_id"`
+	Title          string    `gorm:"column:title"`
+	OriginalTitle  string    `gorm:"column:original_title"`
+	Year           *int      `gorm:"column:year"`
+	Candidates     string    `gorm:"column:candidates"`
+	MatchReason    string    `gorm:"column:match_reason"`
+	State          string    `gorm:"column:state"`
+	TargetFileID   string    `gorm:"column:target_file_id"`
+	CopyStarted    bool      `gorm:"column:copy_started"`
+	Migrated       bool      `gorm:"column:migrated"`
+	Renamed        bool      `gorm:"column:renamed"`
+	SourceDeleted  bool      `gorm:"column:source_deleted"`
+	Registered     bool      `gorm:"column:registered"`
+	Subscribed     bool      `gorm:"column:subscribed"`
+	ErrorMessage   *string   `gorm:"column:error_message"`
+	CreatedAt      time.Time `gorm:"column:created_at"`
+	UpdatedAt      time.Time `gorm:"column:updated_at"`
+}
+
+func (LibraryImportItem) TableName() string { return "library_import_item" }

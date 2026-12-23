@@ -71,6 +71,12 @@ var apiRouteContracts = []routeContract{
 	{http.MethodPost, "/api/library/tv/1/dedupe", http.StatusUnauthorized},
 	{http.MethodPost, "/api/library/tv/1/rename", http.StatusUnauthorized},
 	{http.MethodPost, "/api/library/tv/1/work-organize", http.StatusUnauthorized},
+	{http.MethodGet, "/api/library/imports/folders", http.StatusUnauthorized},
+	{http.MethodPost, "/api/library/imports", http.StatusUnauthorized},
+	{http.MethodGet, "/api/library/imports/1", http.StatusUnauthorized},
+	{http.MethodPost, "/api/library/imports/1/retry", http.StatusUnauthorized},
+	{http.MethodPost, "/api/library/imports/1/items/1/match", http.StatusUnauthorized},
+	{http.MethodPost, "/api/library/imports/1/items/1/ignore", http.StatusUnauthorized},
 	{http.MethodGet, "/api/media-links/options", http.StatusUnauthorized},
 	{http.MethodGet, "/api/media-links/status", http.StatusUnauthorized},
 	{http.MethodGet, "/api/media-status", http.StatusUnauthorized},
@@ -114,8 +120,8 @@ var apiRouteContracts = []routeContract{
 func TestAPIRouteContracts(t *testing.T) {
 	server, _ := testServer(t)
 	client := server.Client()
-	if len(apiRouteContracts) != 97 {
-		t.Fatalf("route contract count = %d, want 97", len(apiRouteContracts))
+	if len(apiRouteContracts) != 103 {
+		t.Fatalf("route contract count = %d, want 103", len(apiRouteContracts))
 	}
 	for _, route := range apiRouteContracts {
 		request, err := http.NewRequest(route.method, server.URL+route.path, nil)

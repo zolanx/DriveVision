@@ -115,12 +115,13 @@ type chatToolDefinition struct {
 }
 
 type chatCompletionRequest struct {
-	Model       string               `json:"model"`
-	Messages    []chatMessage        `json:"messages"`
-	Tools       []chatToolDefinition `json:"tools"`
-	ToolChoice  string               `json:"tool_choice,omitempty"`
-	Temperature float64              `json:"temperature"`
-	MaxTokens   int                  `json:"max_tokens"`
+	Model              string               `json:"model"`
+	Messages           []chatMessage        `json:"messages"`
+	Tools              []chatToolDefinition `json:"tools,omitempty"`
+	ToolChoice         string               `json:"tool_choice,omitempty"`
+	Temperature        float64              `json:"temperature"`
+	MaxTokens          int                  `json:"max_tokens"`
+	ChatTemplateKwargs map[string]any       `json:"chat_template_kwargs,omitempty"`
 }
 
 type chatCompletionResponse struct {
