@@ -1,6 +1,6 @@
 # 盘影 DriveVision
 
-DriveVision（盘影）是基于 AI Agent 的自托管网盘影音自动化工具。1.0 起后端由 Go 重写，前端编译为静态文件并内嵌到单个二进制中，默认使用 SQLite，可选 PostgreSQL。
+盘影（DriveVision）是一款使用 AI Agent 辅助决策的自托管网盘影视自动化工具。
 
 ## 功能
 
@@ -10,164 +10,193 @@ DriveVision（盘影）是基于 AI Agent 的自托管网盘影音自动化工�
 - 巡检：模型候选决策、多候选重试、缺集核对、转存入库。
 - STRM：STRM 生成与播放代理。
 - 通知：系统通知、企业微信机器人、自定义渠道。
-- 插件：内置 Go 适配层与第三方 WASM 双轨，插件 UI 由宿主沙箱托管。
-- 模型：内置 Kilo 免费模型；可自定义 OpenAI 兼容模型。
 
 ## 网盘
 
 - 115、夸克、UC、123、天翼、光鸭。
 
-## 技术栈
-
-- Go 1.27 + `net/http`，单二进制部署。
-- React + Vite，构建产物嵌入 Go 二进制。
-- SQLite（默认）或 PostgreSQL，GORM 双库适配。
-- REST API；插件运行在 wazero WASM 沙箱，插件界面通过 iframe 加载。
-- 参考镜像约 43 MB，空闲 RSS 约 11 MiB。
-
-## 快速开始（Docker Compose + PostgreSQL）
+## 使用 Docker 部署
 
 需要 Docker 与 Docker Compose。
 
-1. 复制 `.env.example` 为 `.env`，替换数据库密码。`ADMIN_*` 可留空，首次启动会创建 `admin` 并打印随机密码：
+### 1. 单独部署盘影，使用已有的盘搜服务
 
-```dotenv
-POSTGRES_DB=drivevision
-POSTGRES_USER=drivevision
-POSTGRES_PASSWORD=CHANGEME_DB
-DATABASE_URL=postgresql://drivevision:CHANGEME_DB@postgres:5432/drivevision
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=CHANGEME_ADMIN
-SESSION_COOKIE_SECURE=false
+启动后打开 `http://localhost:8080`，在「设置 → 资源 → 盘搜」中把地址改成盘搜的实际访问地址。
+
+```yaml
+services:
+  drivevision:
+    image: zolanx/drivevision:latest
+    container_name: drivevision
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      DATA_DIR: /data
+      ADDR: ":8080"
+      # 默认使用SQLite，可选择使用已有 postgres
+      # DATABASE_URL: "postgresql://账号:密码@IP:5432/数据库名"
+      ADMIN_USERNAME: admin  # 管理员账号
+      ADMIN_PASSWORD: CHANGEME_ADMIN # 管理员密码，首次启动前修改
+    volumes:
+      - ./drivevision_data:/data
+    ports:
+      - "8080:8080"
 ```
 
-`.env` 是可选的：也可以直接通过 shell 环境变量或 `docker compose --env-file <path>` 传入上述变量，其中 `POSTGRES_PASSWORD` 必填。
+### 2. 盘搜 + 盘影
 
-2. 启动：
+启动后打开 `http://localhost:8080`，在「设置 → 资源 → 盘搜」中把地址改成 `http://pansou:8888`。
 
-```bash
-docker compose -f docker-compose.release.yml up -d
+```yaml
+services:
+  pansou:
+    image: ghcr.io/fish2018/pansou:latest
+    container_name: pansou
+    restart: unless-stopped
+    environment:
+      PORT: "8888"
+      CACHE_ENABLED: "true"
+      CACHE_PATH: /app/data/cache
+      LOG_PATH: /app/data/logs
+      # 插件配置（镜像已包含推荐插件，如需自定义可取消注释并修改）
+      ENABLED_PLUGINS: "dyyjpro,duoduo,feikuai,gaoqing888,gying,hdmoli,haitunsou,hunhepan,ikantv,jutoushe,kkv,libvio,lingjisp,lou1,melost,meitizy,miosou,nyaa,ouge,panlian,pansearch,qqpd,quark4k,quarksoo,quarktv,sousou,thepiratebay,ting77,wanou,weibo,xb6v,xiaokupan,xiaozhang,xiaoyu,yunso,yunsou,zlxapp,zxzj,rrbt,quarkres,diduan,huban,labi,muou,shandian,zhizhen,clxiong,cyg,jsnoteclub,duanjuw,dyyj,nsgame,cldi,clmao,susu,u3c3,5266ys,dygang,leso,btbtlb,kpkuang,aipan,sopanya,hjzhencai,pan365,buerchen,erxiaopan,woniu"
+      # Telegram频道配置（镜像已包含这些默认频道，如需自定义可取消注释）
+      CHANNELS: "tgsearchers7,Aliyun_4K_Movies,yunpanx,yp123pan,yunpanxunlei,tianyifc,peccxinpd,gotopan,PanjClub,baicaoZY,MCPH02,MCPH03,bdwpzhpd,Q66Share,ucwpzy,shareAliyun,Quark_Movies,XiangxiuNBB,ucquark,xx123pan,yingshifenxiang123,zyfb123,Lsp115,taoxgzy,Channel_Shares_115,vip115hot,wp123zy,yunpan139,yunpan189,yunpanuc,yydf_hzl,leoziyuan,yoyokuakeduanju,TG654TG,QukanMovie,yeqingjie_GJG666,movielover8888_film3,Baidu_netdisk,D_wusun,FLMdongtianfudi,KaiPanshare,rjyxfx,PikPak_Share_Channel,newproductsourcing,QuarkFree,yunpanNB,kkdj001,xxzlzn,pxyunpanxunlei,jxwpzy,kuakedongman,xiangnikanj,solidsexydoll,guoman4K,zdqxm,kduanju,cilidianying,CBduanju,SharePanFilms,dzsgx,BooksRealm,douerpan,Netdisk_Movies,yunpanquark,ciliziyuanku,jzmm_123pan,wpan8,mqte5,regengguangya,regeng115,regeng123,yy80986098,pan_guangya,guangyapan_episode,guangya_hdhive,guangyapindao,quark_res,domgmingapk,dianying4k,tgbokee,ucshare,gokuapan,WFYSFX03,gimy100,gimy115iso,fcij5,xvth5,xuexiziliaobaibaoku,phzvip,jdbigdiscount,youxigs,zhoulanziyuan,seedhub_pro,jnjy_5,xxziliao,wpzyk,ruanjianfenxiang77,jpnd5,XunLeiPinDao,a123fxme,WPpindao,kuyupan,djya5,zh_vip,gdsharing,guangyaya2026,alyp_17362,baidyunpan,yunpans,rbzhwpzy,Panzi88com"
+    volumes:
+      - ./pansou_data:/app/data
+    ports:
+      - "8888:8888"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8888/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  drivevision:
+    image: zolanx/drivevision:latest
+    container_name: drivevision
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      DATA_DIR: /data
+      ADDR: ":8080"
+      # 默认使用SQLite，可选择使用已有 postgres
+      # DATABASE_URL: "postgresql://账号:密码@IP:5432/数据库名"
+      ADMIN_USERNAME: admin  # 管理员账号
+      ADMIN_PASSWORD: CHANGEME_ADMIN # 管理员密码，首次启动前修改
+    volumes:
+      - ./drivevision_data:/data
+    ports:
+      - "8080:8080"
+    depends_on:
+      pansou:
+        condition: service_healthy
+
 ```
 
-3. 打开 `http://localhost:8080`。首次启动会创建管理员；如果未设置 `ADMIN_PASSWORD`，随机密码只在启动日志打印一次。`DATA_DIR/secret.key` 会自动生成，必须和数据库一起备份。
+### 3. 盘搜 + 盘影 + PostgreSQL
 
-## 快速开始（SQLite 单容器）
+盘影使用 PostgreSQL。启动后打开 `http://localhost:8080`，在「设置 → 资源 → 盘搜」中把地址改成 `http://pansou:8888`。
 
-```bash
-docker run -d --name drivevision -p 8080:8080 \
-  -e ADMIN_PASSWORD=CHANGEME_ADMIN \
-  -e SESSION_COOKIE_SECURE=false \
-  -v drivevision_data:/data \
-  zolanx/drivevision:latest
-```
+```yaml
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: drivevision-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: drivevision
+      POSTGRES_USER: drivevision
+      POSTGRES_PASSWORD: drivevision
+    volumes:
+      - ./postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drivevision -d drivevision"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
-`ADMIN_*` 只在数据库还没有用户时生效。之后修改密码用：
+  pansou:
+    image: ghcr.io/fish2018/pansou:latest
+    container_name: pansou
+    restart: unless-stopped
+    environment:
+      PORT: "8888"
+      CACHE_ENABLED: "true"
+      CACHE_PATH: /app/data/cache
+      LOG_PATH: /app/data/logs
+      # 插件配置（镜像已包含推荐插件，如需自定义可取消注释并修改）
+      ENABLED_PLUGINS: "dyyjpro,duoduo,feikuai,gaoqing888,gying,hdmoli,haitunsou,hunhepan,ikantv,jutoushe,kkv,libvio,lingjisp,lou1,melost,meitizy,miosou,nyaa,ouge,panlian,pansearch,qqpd,quark4k,quarksoo,quarktv,sousou,thepiratebay,ting77,wanou,weibo,xb6v,xiaokupan,xiaozhang,xiaoyu,yunso,yunsou,zlxapp,zxzj,rrbt,quarkres,diduan,huban,labi,muou,shandian,zhizhen,clxiong,cyg,jsnoteclub,duanjuw,dyyj,nsgame,cldi,clmao,susu,u3c3,5266ys,dygang,leso,btbtlb,kpkuang,aipan,sopanya,hjzhencai,pan365,buerchen,erxiaopan,woniu"
+      # Telegram频道配置（镜像已包含这些默认频道，如需自定义可取消注释）
+      CHANNELS: "tgsearchers7,Aliyun_4K_Movies,yunpanx,yp123pan,yunpanxunlei,tianyifc,peccxinpd,gotopan,PanjClub,baicaoZY,MCPH02,MCPH03,bdwpzhpd,Q66Share,ucwpzy,shareAliyun,Quark_Movies,XiangxiuNBB,ucquark,xx123pan,yingshifenxiang123,zyfb123,Lsp115,taoxgzy,Channel_Shares_115,vip115hot,wp123zy,yunpan139,yunpan189,yunpanuc,yydf_hzl,leoziyuan,yoyokuakeduanju,TG654TG,QukanMovie,yeqingjie_GJG666,movielover8888_film3,Baidu_netdisk,D_wusun,FLMdongtianfudi,KaiPanshare,rjyxfx,PikPak_Share_Channel,newproductsourcing,QuarkFree,yunpanNB,kkdj001,xxzlzn,pxyunpanxunlei,jxwpzy,kuakedongman,xiangnikanj,solidsexydoll,guoman4K,zdqxm,kduanju,cilidianying,CBduanju,SharePanFilms,dzsgx,BooksRealm,douerpan,Netdisk_Movies,yunpanquark,ciliziyuanku,jzmm_123pan,wpan8,mqte5,regengguangya,regeng115,regeng123,yy80986098,pan_guangya,guangyapan_episode,guangya_hdhive,guangyapindao,quark_res,domgmingapk,dianying4k,tgbokee,ucshare,gokuapan,WFYSFX03,gimy100,gimy115iso,fcij5,xvth5,xuexiziliaobaibaoku,phzvip,jdbigdiscount,youxigs,zhoulanziyuan,seedhub_pro,jnjy_5,xxziliao,wpzyk,ruanjianfenxiang77,jpnd5,XunLeiPinDao,a123fxme,WPpindao,kuyupan,djya5,zh_vip,gdsharing,guangyaya2026,alyp_17362,baidyunpan,yunpans,rbzhwpzy,Panzi88com"
+    volumes:
+      - ./pansou_data:/app/data
+    ports:
+      - "8888:8888"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8888/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
-```bash
-docker exec -it drivevision drivevision reset-password
+  drivevision:
+    image: zolanx/drivevision:latest
+    container_name: drivevision
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      DATA_DIR: /data
+      ADDR: ":8080"
+      DATABASE_URL: "postgresql://drivevision:drivevision@postgres:5432/drivevision"
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: CHANGEME_ADMIN # 首次启动前修改
+      SESSION_COOKIE_SECURE: "false"
+    volumes:
+      - ./drivevision_data:/data
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      pansou:
+        condition: service_healthy
+
 ```
 
 ## 配置
 
-环境变量优先于 `CONFIG_PATH` 指向的 JSON 配置文件。
 
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `ADDR` | `:8080` | 监听地址 |
-| `DATA_DIR` | `./data` | SQLite、密钥、日志和插件目录 |
-| `DATABASE_URL` | 空 | PostgreSQL 连接串；为空时使用 `DATA_DIR/drivevision.db` |
-| `ADMIN_USERNAME` | `admin` | 仅首次初始化使用；数据库已有用户时忽略 |
-| `ADMIN_PASSWORD` | 随机生成 | 仅首次初始化使用；未设置时启动日志会打印一次 |
-| `SESSION_COOKIE_SECURE` | `false` | 走 HTTPS 时设为 `true` |
-| `API_TOKEN` | 自动生成 | 本地/桌面 Bearer 令牌；未设置时生成 `DATA_DIR/api-token`（0600） |
-| `TZ` | `Asia/Shanghai` | 时区 |
-| `CONFIG_PATH` | 空 | 可选 JSON 配置文件路径 |
+| 变量                      | 默认值             | 说明                                          |
+| ----------------------- | --------------- | ------------------------------------------- |
+| `ADDR`                  | `:8080`         | 监听地址                                        |
+| `DATA_DIR`              | `./data`        | SQLite、密钥、日志和插件目录                           |
+| `DATABASE_URL`          | 空               | PostgreSQL 连接串；为空时使用SQLite                  |
+| `ADMIN_USERNAME`        | `admin`         | 仅首次初始化使用；数据库已有用户时忽略                         |
+| `ADMIN_PASSWORD`        | 随机生成            | 仅首次初始化使用；未设置时启动日志会打印一次                      |
+| `SESSION_COOKIE_SECURE` | `false`         | 走 HTTPS 时设为 `true`                          |
+| `API_TOKEN`             | 自动生成            | Bearer 令牌；未设置时生成 `DATA_DIR/api-token`（0600） |
+| `TZ`                    | `Asia/Shanghai` | 时区                                          |
 
-管理员密码用 bcrypt 存数据库。`DATA_DIR/secret.key` 自动生成，用于加密网盘凭据、通知配置和插件密钥；丢失后这些数据无法解密。日志固定写入 `DATA_DIR/logs/drivevision.log`，插件固定安装到 `DATA_DIR/plugins`，代理在设置页配置。
 
-忘记密码：
 
-```bash
-drivevision reset-password --username admin
-```
+## 安全相关
 
-## 本地开发
+首次启动会用 `ADMIN_USERNAME` / `ADMIN_PASSWORD` 创建管理员，只在数据库还没有用户时生效，未设置 `ADMIN_PASSWORD` 时随机密码在启动日志打印一次。首次启动时自动生成`DATA_DIR/secret.key` 加密文件，备份时必须和数据库一起备份。`secret.key` 用于加密网盘凭据、通知配置和插件密钥；丢失后这些数据无法解密。
 
-需要 Go 1.27+ 和 Node.js 24+。
 
-Windows PowerShell 一键启动（推荐）：
 
-```powershell
-.\scripts\dev.ps1
-```
-
-脚本会在两个 PowerShell 窗口分别启动：
-
-- 后端 `http://localhost:8080`
-- 前端 `http://localhost:5173`，Vite 把 `/api` 代理到 `8080`
-
-分别启动：
-
-```powershell
-.\scripts\dev-backend.ps1
-.\scripts\dev-frontend.ps1
-```
-
-常用参数：
-
-```powershell
-.\scripts\dev.ps1 -NoBrowser
-.\scripts\dev-backend.ps1 -Port 8081
-.\scripts\dev-frontend.ps1 -Port 5174 -BackendPort 8081 -Install
-```
-
-如果执行策略拦截脚本：
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\dev.ps1
-```
-
-手动启动：
+重置管理员密码：
 
 ```bash
-cd web
-npm ci
-npm run dev
+docker exec -it drivevision drivevision reset-password --username admin
 ```
-
-```bash
-go run ./cmd/drivevision serve
-```
-
-默认访问 `http://localhost:5173`；单独打开后端 `http://localhost:8080` 时使用内嵌静态文件。数据写入 `./data`。
-
-构建与测试：
-
-```bash
-make build
-go test ./...
-go vet ./...
-```
-
-## 数据库迁移
-
-同一套表结构支持 SQLite 与 PostgreSQL。跨库导入：
-
-```bash
-drivevision import --from ./data/drivevision.db --to "postgresql://user:CHANGEME_DB@host:5432/drivevision" --dry-run
-drivevision import --from ./data/drivevision.db --to "postgresql://user:CHANGEME_DB@host:5432/drivevision" --force --report import-report.json
-```
-
-`--dry-run` 不创建目标库、不写入；`--force` 会清空目标库同名表后导入。
-
-## 桌面端
-
-桌面壳规划在 1.1，复用同一 Go 服务与静态前端；当前版本以 Docker 与单二进制为主。
 
 ## 参考项目
 
 - [MoviePilot：功能与 UI 参考](https://github.com/jxxghp/MoviePilot)
-- [magpie：插件与桌面架构参考](https://github.com/yetone/magpie)
+- [magpie：插件架构参考](https://github.com/yetone/magpie)
 - [mediary-scout：功能与 UI 参考](https://github.com/fancydirty/mediary-scout)
 - [p115client：115 API 参考](https://github.com/ChenyangGao/p115client)
 - [OpenList：STRM 参考](https://github.com/OpenListTeam/OpenList)
