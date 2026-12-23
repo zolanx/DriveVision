@@ -37,6 +37,11 @@ func TestRenderQRSVG(t *testing.T) {
 }
 
 func testServer(t *testing.T) (*httptest.Server, *config.Config) {
+	server, cfg, _ := testServerWithManager(t)
+	return server, cfg
+}
+
+func testServerWithManager(t *testing.T) (*httptest.Server, *config.Config, *plugins.Manager) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
@@ -71,7 +76,7 @@ func testServer(t *testing.T) (*httptest.Server, *config.Config) {
 	service.PluginNotification = manager.DeliverNotification
 	httpServer := httptest.NewServer(New(cfg, db, service, manager, logger).Handler())
 	t.Cleanup(httpServer.Close)
-	return httpServer, cfg
+	return httpServer, cfg, manager
 }
 
 func TestAPITokenAuthentication(t *testing.T) {

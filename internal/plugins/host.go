@@ -32,6 +32,9 @@ type pluginHost struct {
 	manager                *Manager
 	manifest               Manifest
 	capabilitiesRegistered bool
+	configOverride         map[string]any
+	secretOverride         map[string]string
+	readOnly               bool
 }
 
 const (
@@ -51,11 +54,22 @@ func (h *pluginHost) Call(ctx context.Context, pluginID, method string, raw json
 			return nil, hostError("PLUGIN_INVALID_REQUEST", "插件参数必须是 JSON 对象。")
 		}
 	}
+	if h.readOnly && hostMethodWrites(method) {
+		return nil, hostError("PLUGIN_UNAUTHORIZED", "测试连接不能修改插件数据。")
+	}
 	switch method {
 	case "config.get":
 		row, err := h.manager.store.GetPluginInstallation(ctx, pluginID)
 		if err != nil {
 			return nil, hostError("PLUGIN_NOT_INSTALLED", "插件尚未安装。")
+		}
+		if h.configOverride != nil {
+			values := map[string]any{}
+			_ = json.Unmarshal([]byte(row.Config), &values)
+			for key, value := range h.configOverride {
+				values[key] = value
+			}
+			return values, nil
 		}
 		return json.RawMessage(row.Config), nil
 	case "storage.get":
@@ -136,6 +150,9 @@ func (h *pluginHost) Call(ctx context.Context, pluginID, method string, raw json
 			return nil, hostError("PLUGIN_UNAUTHORIZED", "插件未声明密钥权限。")
 		}
 		key := stringParam(params, "key", "")
+		if value, ok := h.secretOverride[key]; ok {
+			return map[string]any{"value": value}, nil
+		}
 		encrypted, err := h.manager.store.GetPluginSecret(ctx, pluginID, key)
 		if err != nil {
 			return map[string]any{"value": ""}, nil
@@ -186,6 +203,11 @@ func (h *pluginHost) Call(ctx context.Context, pluginID, method string, raw json
 		values, err := parseCapabilities(params)
 		if err != nil {
 			return nil, err
+		}
+		for _, capability := range values {
+			if capability.Type == "resource-source" && !h.manifest.Permissions.ResourceSource {
+				return nil, hostError("PLUGIN_UNAUTHORIZED", "插件未声明资源来源权限。")
+			}
 		}
 		row, err := h.manager.store.GetPluginInstallation(ctx, pluginID)
 		if err != nil {
@@ -266,6 +288,20 @@ func (h *pluginHost) Call(ctx context.Context, pluginID, method string, raw json
 		return h.manager.service.Notify(ctx, eventCode, stringParam(params, "severity", "info"), stringParam(params, "title", ""), stringParam(params, "body", ""), stringParam(params, "linkPath", ""), stringParam(params, "dedupeKey", ""), nil)
 	default:
 		return nil, hostError("PLUGIN_INVALID_REQUEST", "不支持的宿主方法："+method)
+	}
+}
+
+func hostMethodWrites(method string) bool {
+	switch method {
+	case "storage.set", "storage.delete", "storage.clear",
+		"secrets.set", "secrets.delete",
+		"capabilities.set", "audit.record",
+		"metadataProvider.discoverAll",
+		"subscriptions.ensureMovie", "subscriptions.ensureTv", "subscriptions.ensureFromMetadata",
+		"notifications.emit":
+		return true
+	default:
+		return false
 	}
 }
 

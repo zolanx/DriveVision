@@ -91,6 +91,9 @@ func serve() error {
 	if err := db.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
+	if err := db.ClearLegacyResourceSettings(ctx); err != nil {
+		return fmt.Errorf("clear legacy resource settings: %w", err)
+	}
 	if _, err := domain.MigrateSecrets(ctx, db, cfg.CredentialEncryptionKey, cfg.LegacyCredentialEncryptionKey, logger); err != nil {
 		return fmt.Errorf("migrate secrets: %w", err)
 	}
@@ -134,6 +137,7 @@ func serve() error {
 	if err := manager.SeedBuiltins(ctx); err != nil {
 		return fmt.Errorf("seed builtin plugins: %w", err)
 	}
+	service.ResourceSearch = manager.SearchResources
 	service.CloudTransfer = func(callCtx context.Context, accountID int64, shareURL, accessCode, targetPath string) (map[string]any, error) {
 		account, credential, err := service.CloudAccountCredential(callCtx, accountID)
 		if err != nil {

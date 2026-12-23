@@ -56,11 +56,6 @@ type Settings struct {
 	InspectionConcurrency  int                    `json:"inspectionConcurrency"`
 	ModelConfigs           []ModelConfig          `json:"modelConfigs"`
 	ActiveModelID          string                 `json:"activeModelId"`
-	PanSouEnabled          bool                   `json:"panSouEnabled"`
-	PanSouBaseURL          string                 `json:"panSouBaseUrl"`
-	JyingEnabled           bool                   `json:"jyingEnabled"`
-	JyingAPIKey            string                 `json:"-"`
-	JyingAPIKeyConfigured  bool                   `json:"jyingApiKeyConfigured"`
 	DefaultMetadataSource  string                 `json:"defaultMetadataSource"`
 	SearchMetadataSources  []string               `json:"searchMetadataSources"`
 	MetadataProviders      []MetadataProviderView `json:"metadataProviders"`

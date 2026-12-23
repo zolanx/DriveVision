@@ -80,3 +80,72 @@ func TestMigrateUserProfileColumnsAreIdempotent(t *testing.T) {
 		t.Fatalf("unexpected profile defaults: %+v", reloaded)
 	}
 }
+
+func TestResourceSourceMigrationAndStartupCleanupRemoveLegacySettings(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &config.Config{DataDir: dir, SQLitePath: filepath.Join(dir, "test.db")}
+	db, err := Open(cfg)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("initial migrate: %v", err)
+	}
+	legacyKeys := []string{
+		"panSouEnabled",
+		"panSouBaseUrl",
+		"jyingEnabled",
+		"jyingApiKey",
+		"jyingApiKeyConfigured",
+		"jyingApiKeyEncrypted",
+	}
+	seedLegacy := func() {
+		t.Helper()
+		for _, key := range legacyKeys {
+			if err := db.PutSettingValue(ctx, key, "legacy"); err != nil {
+				t.Fatalf("put legacy setting %s: %v", key, err)
+			}
+		}
+		if err := db.PutSettingValue(ctx, "libraryRoot", "/DriveVision"); err != nil {
+			t.Fatalf("put kept setting: %v", err)
+		}
+	}
+	seedLegacy()
+	if err := db.DB.Exec("DELETE FROM schema_migrations WHERE version = ?", "0005_resource_source_plugins.sql").Error; err != nil {
+		t.Fatalf("reset migration marker: %v", err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("rerun resource migration: %v", err)
+	}
+	settings, err := db.AllSettings(ctx)
+	if err != nil {
+		t.Fatalf("read settings after migration: %v", err)
+	}
+	for _, key := range legacyKeys {
+		if _, exists := settings[key]; exists {
+			t.Fatalf("migration left legacy setting %s", key)
+		}
+	}
+	if _, exists := settings["libraryRoot"]; !exists {
+		t.Fatal("migration removed an unrelated setting")
+	}
+
+	seedLegacy()
+	if err := db.ClearLegacyResourceSettings(ctx); err != nil {
+		t.Fatalf("clear legacy resource settings: %v", err)
+	}
+	if err := db.ClearLegacyResourceSettings(ctx); err != nil {
+		t.Fatalf("repeat legacy cleanup: %v", err)
+	}
+	settings, err = db.AllSettings(ctx)
+	if err != nil {
+		t.Fatalf("read settings after cleanup: %v", err)
+	}
+	for _, key := range legacyKeys {
+		if _, exists := settings[key]; exists {
+			t.Fatalf("startup cleanup left legacy setting %s", key)
+		}
+	}
+}

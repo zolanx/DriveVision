@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -47,6 +48,7 @@ type Manager struct {
 	encryptionKey string
 	logger        *slog.Logger
 	providers     *cloudprovider.Registry
+	resource      *resourceSourceRuntime
 	loginMu       sync.Mutex
 	loginSessions map[string]cloudLoginSession
 }
@@ -67,6 +69,7 @@ func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *
 		dataDir: cfg.DataDir, pluginDir: pluginDir, store: db, runtime: runtime, service: service,
 		encryptionKey: cfg.CredentialEncryptionKey, logger: logger,
 		providers:     cloudprovider.NewRegistry(),
+		resource:      newResourceSourceRuntime(),
 		loginSessions: map[string]cloudLoginSession{},
 	}
 }
@@ -294,6 +297,9 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string, purgeData bool
 	if row.RunningSince != nil {
 		return errors.New("plugin is running")
 	}
+	if err := m.store.ReplacePluginCapabilities(ctx, pluginID, row.Version, nil); err != nil {
+		return fmt.Errorf("delete plugin capabilities: %w", err)
+	}
 	if row.PackagePath != nil && *row.PackagePath != "" {
 		_ = os.RemoveAll(*row.PackagePath)
 	}
@@ -423,11 +429,22 @@ func (m *Manager) Get(ctx context.Context, pluginID string) (*store.PluginInstal
 }
 
 func (m *Manager) Invoke(ctx context.Context, pluginID, method string, params any) (json.RawMessage, error) {
+	return m.invoke(ctx, pluginID, method, params, false, nil, nil)
+}
+
+func (m *Manager) invoke(
+	ctx context.Context,
+	pluginID, method string,
+	params any,
+	allowDisabled bool,
+	configOverride map[string]any,
+	secretOverride map[string]string,
+) (json.RawMessage, error) {
 	row, err := m.store.GetPluginInstallation(ctx, pluginID)
 	if err != nil {
 		return nil, domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
 	}
-	if !row.Enabled {
+	if !row.Enabled && !allowDisabled {
 		return nil, domain.NewError("PLUGIN_DISABLED", "插件已禁用。")
 	}
 	encodedParams, err := json.Marshal(params)
@@ -445,7 +462,11 @@ func (m *Manager) Invoke(ctx context.Context, pluginID, method string, params an
 		return nil, err
 	}
 	entry := filepath.Join(*row.PackagePath, filepath.FromSlash(manifest.Entry))
-	host := &pluginHost{manager: m, manifest: manifest}
+	host := &pluginHost{
+		manager: m, manifest: manifest,
+		configOverride: configOverride, secretOverride: secretOverride,
+		readOnly: method == "resource.test",
+	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	return m.runtime.Invoke(callCtx, pluginID, entry, host, method, params)
@@ -465,6 +486,10 @@ func (m *Manager) Manifest(row store.PluginInstallation) (Manifest, error) {
 }
 
 func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[string]any) (*store.PluginInstallation, error) {
+	return m.UpdateConfigWithClear(ctx, pluginID, patch, nil)
+}
+
+func (m *Manager) UpdateConfigWithClear(ctx context.Context, pluginID string, patch map[string]any, clearSecrets []string) (*store.PluginInstallation, error) {
 	row, err := m.store.GetPluginInstallation(ctx, pluginID)
 	if err != nil {
 		return nil, domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
@@ -478,33 +503,66 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[s
 		_ = json.Unmarshal([]byte(row.Config), &config)
 	}
 	secretFields := map[string]bool{}
+	fields := map[string]ConfigField{}
 	for _, field := range manifest.ConfigFields {
+		fields[field.Key] = field
 		if field.Secret {
 			secretFields[field.Key] = true
 		}
 	}
+	cleared := map[string]bool{}
+	for _, rawKey := range clearSecrets {
+		key := strings.TrimSpace(rawKey)
+		if key == "" {
+			continue
+		}
+		if !secretFields[key] {
+			return nil, domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("密钥字段 %s 不存在。", key))
+		}
+		cleared[key] = true
+	}
+	newSecrets := map[string]string{}
 	for key, value := range patch {
 		if secretFields[key] {
-			text, _ := value.(string)
-			encrypted, err := domain.EncryptSecret(text, m.encryptionKey)
-			if err != nil {
-				return nil, err
+			text, ok := value.(string)
+			if !ok && value != nil {
+				return nil, domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("%s必须是文本。", fields[key].Label))
 			}
-			if err := m.store.PutPluginSecret(ctx, pluginID, key, encrypted); err != nil {
-				return nil, err
+			text = strings.TrimSpace(text)
+			if text != "" {
+				newSecrets[key] = text
 			}
 			continue
 		}
-		if text, ok := value.(string); ok {
-			switch key {
-			case "apiServer", "imageBaseUrl":
-				value = normalizeEndpointURL(text)
-			}
+		if value == nil {
+			delete(config, key)
+			continue
+		}
+		if text, ok := value.(string); ok &&
+			(fields[key].Type == "url" || key == "apiServer" || key == "imageBaseUrl") {
+			value = normalizeEndpointURL(text)
 		}
 		config[key] = value
 	}
 	if err := validateCronConfig(manifest, config); err != nil {
 		return nil, err
+	}
+	if err := validateResourceSourceConfig(manifest, config); err != nil {
+		return nil, err
+	}
+	for key, text := range newSecrets {
+		encrypted, err := domain.EncryptSecret(text, m.encryptionKey)
+		if err != nil {
+			return nil, err
+		}
+		if err := m.store.PutPluginSecret(ctx, pluginID, key, encrypted); err != nil {
+			return nil, err
+		}
+	}
+	for key := range cleared {
+		if err := m.store.DeletePluginSecret(ctx, pluginID, key); err != nil {
+			return nil, err
+		}
 	}
 	body, err := json.Marshal(config)
 	if err != nil {
@@ -515,6 +573,50 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[s
 	}
 	_ = m.store.InsertPluginAudit(ctx, pluginID, "config", "updated")
 	return m.store.GetPluginInstallation(ctx, pluginID)
+}
+
+func validateResourceSourceConfig(manifest Manifest, config map[string]any) error {
+	if manifest.Type != "resource-source" && !manifest.HasCapability("resource-source") {
+		return nil
+	}
+	for _, field := range manifest.ConfigFields {
+		if field.Secret || !field.Required {
+			continue
+		}
+		value, exists := config[field.Key]
+		if !exists {
+			if field.DefaultValue != nil {
+				continue
+			}
+			return domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("%s不能为空。", field.Label))
+		}
+		if !configValuePresent(value) {
+			return domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("%s不能为空。", field.Label))
+		}
+		if field.Type == "url" {
+			text, _ := value.(string)
+			parsed, err := url.Parse(strings.TrimSpace(text))
+			if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+				return domain.NewError("PLUGIN_CONFIG_INVALID", fmt.Sprintf("%s不是合法的 http(s) 地址。", field.Label))
+			}
+		}
+	}
+	return nil
+}
+
+func configValuePresent(value any) bool {
+	switch typed := value.(type) {
+	case nil:
+		return false
+	case string:
+		return strings.TrimSpace(typed) != ""
+	case []any:
+		return len(typed) > 0
+	case map[string]any:
+		return len(typed) > 0
+	default:
+		return true
+	}
 }
 
 func normalizeEndpointURL(value string) string {
@@ -618,6 +720,34 @@ func (m *Manager) ConfigView(row store.PluginInstallation, manifest Manifest) ma
 		secrets[field.Key] = err == nil && encrypted != ""
 	}
 	return map[string]any{"values": values, "secretConfigured": secrets}
+}
+
+func (m *Manager) Configured(row store.PluginInstallation, manifest Manifest) bool {
+	values := map[string]any{}
+	_ = json.Unmarshal([]byte(row.Config), &values)
+	for _, field := range manifest.ConfigFields {
+		if !field.Required {
+			continue
+		}
+		if field.Secret {
+			encrypted, err := m.store.GetPluginSecret(context.Background(), row.PluginID, field.Key)
+			if err != nil || strings.TrimSpace(encrypted) == "" {
+				return false
+			}
+			continue
+		}
+		value, exists := values[field.Key]
+		if !exists {
+			if field.DefaultValue == nil || !configValuePresent(field.DefaultValue) {
+				return false
+			}
+			continue
+		}
+		if !configValuePresent(value) {
+			return false
+		}
+	}
+	return true
 }
 
 func readTarPackage(reader io.ReaderAt, size int64) (map[string][]byte, error) {

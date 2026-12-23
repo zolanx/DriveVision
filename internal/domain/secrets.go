@@ -2,7 +2,6 @@ package domain
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"time"
 
@@ -18,14 +17,13 @@ type SecretMigrationReport struct {
 	ClearedPluginSecrets  int
 	MigratedChannels      int
 	ClearedChannels       int
-	ClearedJyingKey       bool
 }
 
 func (r SecretMigrationReport) Empty() bool {
 	return r.MigratedCloudAccounts == 0 && r.ClearedCloudAccounts == 0 &&
 		r.MigratedCandidates == 0 && r.ClearedCandidates == 0 &&
 		r.MigratedPluginSecrets == 0 && r.ClearedPluginSecrets == 0 &&
-		r.MigratedChannels == 0 && r.ClearedChannels == 0 && !r.ClearedJyingKey
+		r.MigratedChannels == 0 && r.ClearedChannels == 0
 }
 
 func (r SecretMigrationReport) Log(logger *slog.Logger) {
@@ -41,7 +39,6 @@ func (r SecretMigrationReport) Log(logger *slog.Logger) {
 		"clearedPluginSecrets", r.ClearedPluginSecrets,
 		"migratedChannels", r.MigratedChannels,
 		"clearedChannels", r.ClearedChannels,
-		"clearedJyingKey", r.ClearedJyingKey,
 	)
 }
 
@@ -166,28 +163,6 @@ func MigrateSecrets(ctx context.Context, db *store.Store, currentKey, legacyKey 
 				return report, err
 			}
 			report.ClearedChannels++
-		}
-	}
-
-	raw, err := db.GetSetting(ctx, "jyingApiKeyEncrypted")
-	if err == nil {
-		var payload string
-		if json.Unmarshal([]byte(raw), &payload) == nil && payload != "" {
-			updated, action, err := migrateSecret(payload, currentKey, legacyKey)
-			if err != nil {
-				return report, err
-			}
-			switch action {
-			case "migrated":
-				if err := db.PutSettingValue(ctx, "jyingApiKeyEncrypted", updated); err != nil {
-					return report, err
-				}
-			case "cleared":
-				if err := db.PutSettingValue(ctx, "jyingApiKeyEncrypted", ""); err != nil {
-					return report, err
-				}
-				report.ClearedJyingKey = true
-			}
 		}
 	}
 

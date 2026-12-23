@@ -251,63 +251,6 @@ func (s *Server) handleClearMetadataCache(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": result.RowsAffected})
 }
 
-func (s *Server) handleTestPanSou(w http.ResponseWriter, r *http.Request) {
-	if !s.authenticateMutation(w, r) {
-		return
-	}
-	var input struct {
-		BaseURL string `json:"baseUrl"`
-	}
-	_ = decodeJSON(r, &input)
-	if strings.TrimSpace(input.BaseURL) == "" {
-		settings, err := s.service.GetSettings(r.Context())
-		if err != nil {
-			writeAppError(w, err)
-			return
-		}
-		input.BaseURL = settings.PanSouBaseURL
-	}
-	started := time.Now()
-	health, err := panSouHealth(r, input.BaseURL)
-	if err != nil {
-		writeAppError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"baseUrl": input.BaseURL, "latencyMs": time.Since(started).Milliseconds(), "health": health,
-	})
-}
-
-func (s *Server) handleTestJying(w http.ResponseWriter, r *http.Request) {
-	if !s.authenticateMutation(w, r) {
-		return
-	}
-	var input struct {
-		APIKey string `json:"apiKey"`
-	}
-	_ = decodeJSON(r, &input)
-	if strings.TrimSpace(input.APIKey) == "" {
-		settings, err := s.service.GetSettings(r.Context())
-		if err != nil {
-			writeAppError(w, err)
-			return
-		}
-		input.APIKey = settings.JyingAPIKey
-	}
-	if strings.TrimSpace(input.APIKey) == "" {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请填写聚影 API Key。")
-		return
-	}
-	started := time.Now()
-	if err := testJyingConnection(r, input.APIKey); err != nil {
-		writeAppError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"baseUrl": "https://api.jying.top", "latencyMs": time.Since(started).Milliseconds(), "ok": true,
-	})
-}
-
 func (s *Server) handleGetNotificationSettings(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticate(w, r) {
 		return

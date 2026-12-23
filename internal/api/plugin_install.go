@@ -202,5 +202,5 @@ func (s *Server) runPluginRepositoryInstall(task *pluginInstallTask, row store.P
 		task.fail(err.Error())
 		return
 	}
-	task.complete(pluginView(*installed))
+	task.complete(s.pluginView(*installed))
 }

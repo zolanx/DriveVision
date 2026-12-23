@@ -52,6 +52,18 @@ func (s *Store) DeleteSetting(ctx context.Context, key string) error {
 	return s.DB.WithContext(ctx).Where("key = ?", key).Delete(&AppSetting{}).Error
 }
 
+func (s *Store) ClearLegacyResourceSettings(ctx context.Context) error {
+	keys := []string{
+		"panSouEnabled",
+		"panSouBaseUrl",
+		"jyingEnabled",
+		"jyingApiKey",
+		"jyingApiKeyConfigured",
+		"jyingApiKeyEncrypted",
+	}
+	return s.DB.WithContext(ctx).Where("key IN ?", keys).Delete(&AppSetting{}).Error
+}
+
 func (s *Store) AllSettings(ctx context.Context) (map[string]json.RawMessage, error) {
 	var rows []AppSetting
 	if err := s.DB.WithContext(ctx).Find(&rows).Error; err != nil {

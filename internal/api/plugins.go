@@ -21,7 +21,7 @@ func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
 	}
 	views := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		views = append(views, pluginView(row))
+		views = append(views, s.pluginView(row))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"plugins": views})
 }
@@ -49,7 +49,7 @@ func (s *Server) handleInstallPlugin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "PLUGIN_INSTALL_FAILED", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, pluginView(*row))
+	writeJSON(w, http.StatusOK, s.pluginView(*row))
 }
 
 func (s *Server) handleEnablePlugin(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +112,7 @@ func (s *Server) handleRunPlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"id": pluginID, "result": result})
 }
 
-func pluginView(row store.PluginInstallation) map[string]any {
+func (s *Server) pluginView(row store.PluginInstallation) map[string]any {
 	var manifest plugins.Manifest
 	_ = json.Unmarshal([]byte(row.Manifest), &manifest)
 	homepage := manifest.Homepage
@@ -127,6 +127,7 @@ func pluginView(row store.PluginInstallation) map[string]any {
 		"source":         row.Source,
 		"installedAt":    row.InstalledAt,
 		"manifest":       manifest,
+		"configured":     s.plugins.Configured(row, manifest),
 		"homepage":       homepage,
 		"hasReadme":      plugins.HasReadme(row),
 		"lastRunAt":      row.LastRunAt,

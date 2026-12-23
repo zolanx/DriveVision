@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"regexp"
 	"sort"
@@ -430,7 +428,19 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 	}
 	queries := BuildMediaSearchQueries(subscription.Title, titles[1:], subscription.MediaType,
 		subscription.SeasonNumber, numberOfSeasons, subscription.Year, missing)
-	rawCandidates, searchErr := s.searchCandidateQueries(ctx, settings, queries, 2)
+	cloudClientIDs, clientErr := s.enabledCloudClientIDs(ctx)
+	if clientErr != nil {
+		s.TaskLog(applog.LevelError, "inspection", task.RunID, "读取已启用的网盘客户端失败。", "error="+quoteLogValue(clientErr.Error()))
+		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", clientErr.Error(), true)
+		return
+	}
+	searchRequest := ResourceSearchRequest{
+		CloudClientIDs: cloudClientIDs,
+		MediaType:      subscription.MediaType,
+		SeasonNumber:   subscription.SeasonNumber,
+		EpisodeNumbers: append([]int(nil), missing...),
+	}
+	rawCandidates, searchErr := s.searchCandidateQueries(ctx, task.RunID, searchRequest, queries, 2)
 	if searchErr != nil && len(rawCandidates) == 0 {
 		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选资源搜索失败。", "error="+quoteLogValue(searchErr.Error()))
 		s.failInspectionTask(ctx, task, "SEARCH_UPSTREAM_ERROR", searchErr.Error(), true)
@@ -508,7 +518,9 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 				return agentCandidateViews(stored)
 			},
 			SearchCandidates: func(query string) ([]AgentCandidateView, error) {
-				found, err := s.searchCandidateQueries(ctx, settings, []string{query}, 1)
+				request := searchRequest
+				request.EpisodeNumbers = append([]int(nil), missing...)
+				found, err := s.searchCandidateQueries(ctx, task.RunID, request, []string{query}, 1)
 				if err != nil {
 					return nil, err
 				}
@@ -651,7 +663,27 @@ func activeAgentModel(settings *Settings) (AgentModelConfig, bool) {
 	return AgentModelConfig{}, false
 }
 
-func (s *Service) searchCandidateQueries(ctx context.Context, settings *Settings, queries []string, limit int) ([]ShareCandidate, error) {
+func (s *Service) enabledCloudClientIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.Store.ListPluginInstallations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	enabled := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if row.Enabled && row.Status == "installed" && FindCloudClient(row.PluginID) != nil {
+			enabled[row.PluginID] = true
+		}
+	}
+	output := make([]string, 0, len(enabled))
+	for _, definition := range CloudClientDefinitions() {
+		if enabled[definition.ID] {
+			output = append(output, definition.ID)
+		}
+	}
+	return output, nil
+}
+
+func (s *Service) searchCandidateQueries(ctx context.Context, taskID int64, base ResourceSearchRequest, queries []string, limit int) ([]ShareCandidate, error) {
 	seenQuery := map[string]bool{}
 	seenCandidate := map[string]bool{}
 	output := make([]ShareCandidate, 0)
@@ -667,7 +699,9 @@ func (s *Service) searchCandidateQueries(ctx context.Context, settings *Settings
 		}
 		seenQuery[normalized] = true
 		executed++
-		found, err := s.SearchShareCandidates(ctx, settings, strings.TrimSpace(query))
+		request := base
+		request.Query = strings.TrimSpace(query)
+		found, err := s.searchShareCandidates(ctx, taskID, request)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -1254,105 +1288,127 @@ func (s *Service) inspectionCoverage(ctx context.Context, subscription store.Sub
 	return missing, len(missing) == 0, true, nil
 }
 
-func (s *Service) SearchShareCandidates(ctx context.Context, settings *Settings, title string) ([]ShareCandidate, error) {
-	if !settings.PanSouEnabled {
-		return nil, NewError("PROVIDER_NOT_SUPPORTED", "盘搜已关闭。")
+func (s *Service) SearchShareCandidates(ctx context.Context, request ResourceSearchRequest) ([]ShareCandidate, error) {
+	return s.searchShareCandidates(ctx, 0, request)
+}
+
+func (s *Service) searchShareCandidates(ctx context.Context, taskID int64, request ResourceSearchRequest) ([]ShareCandidate, error) {
+	if s.ResourceSearch == nil {
+		return []ShareCandidate{}, nil
 	}
-	baseURL := strings.TrimRight(settings.PanSouBaseURL, "/")
-	body := strings.NewReader(fmt.Sprintf(`{"kw":%q,"res":"merged_by_type","src":"all","refresh":false}`, title))
-	requestCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, baseURL+"/api/search", body)
+	response, err := s.ResourceSearch(ctx, request)
+	for _, report := range response.Reports {
+		s.logResourceSourceReport(taskID, report)
+	}
+	if response.AvailableSources == 0 {
+		s.TaskLog(applog.LevelInfo, "inspection", taskID, "没有可用的资源来源，已跳过资源搜索。", "sources="+strconv.Itoa(len(response.Reports)))
+	}
 	if err != nil {
-		return nil, NewError("SEARCH_UPSTREAM_ERROR", "盘搜地址不合法。")
+		return nil, err
 	}
-	request.Header.Set("Content-Type", "application/json")
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		if requestCtx.Err() != nil {
-			return nil, NewError("SEARCH_TIMEOUT", "PanSou 搜索超时。")
-		}
-		return nil, NewError("SEARCH_UPSTREAM_ERROR", "无法连接 PanSou。")
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, NewError("SEARCH_UPSTREAM_ERROR", fmt.Sprintf("PanSou 返回 HTTP %d。", response.StatusCode))
-	}
-	var payload struct {
-		Code    *int   `json:"code"`
-		Message string `json:"message"`
-		Data    struct {
-			MergedByType map[string][]struct {
-				URL      string   `json:"url"`
-				Password string   `json:"pwd"`
-				Note     string   `json:"note"`
-				Datetime string   `json:"datetime"`
-				Source   string   `json:"source"`
-				Images   []string `json:"images"`
-			} `json:"merged_by_type"`
-		} `json:"data"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&payload); err != nil {
-		return nil, NewError("SEARCH_INVALID_RESPONSE", "PanSou 返回结构无法解析。")
-	}
-	if payload.Code != nil && *payload.Code != 0 {
-		return nil, NewError("SEARCH_UPSTREAM_ERROR", payload.Message)
-	}
+	output := make([]ShareCandidate, 0, len(response.Candidates))
 	seen := map[string]bool{}
-	output := make([]ShareCandidate, 0)
-	for _, items := range payload.Data.MergedByType {
-		for _, item := range items {
-			candidate, ok := normalizeShareCandidate(item.URL, item.Password, item.Note, item.Datetime, item.Source)
-			if !ok || seen[candidate.ShareURLHash] {
-				continue
-			}
-			seen[candidate.ShareURLHash] = true
-			output = append(output, candidate)
+	for _, item := range response.Candidates {
+		candidate, ok := normalizeShareCandidate(item)
+		if !ok {
+			continue
 		}
+		key := candidate.CloudClientID + "\x00" + candidate.ShareURLHash
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		output = append(output, candidate)
 	}
 	return output, nil
 }
 
-func normalizeShareCandidate(rawURL, accessCode, note, datetime, source string) (ShareCandidate, bool) {
-	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+func (s *Service) logResourceSourceReport(taskID int64, report ResourceSourceReport) {
+	details := []string{
+		"pluginId=" + report.PluginID,
+		"capabilityId=" + report.CapabilityID,
+	}
+	switch report.Status {
+	case "success":
+		details = append(details,
+			"count="+strconv.Itoa(report.Count),
+			"durationMs="+strconv.FormatInt(report.DurationMs, 10),
+		)
+		s.TaskLog(applog.LevelInfo, "inspection", taskID, "资源来源搜索完成。", details...)
+	case "error":
+		details = append(details,
+			"errorCode="+report.ErrorCode,
+			"error="+quoteLogValue(report.ErrorMessage),
+			"durationMs="+strconv.FormatInt(report.DurationMs, 10),
+		)
+		s.TaskLog(applog.LevelWarning, "inspection", taskID, "资源来源搜索失败。", details...)
+	case "skipped":
+		details = append(details, "reason="+quoteLogValue(report.Reason))
+		s.TaskLog(applog.LevelInfo, "inspection", taskID, "资源来源搜索已跳过。", details...)
+	}
+}
+
+func normalizeShareCandidate(item ResourceSearchCandidate) (ShareCandidate, bool) {
+	parsed, err := url.Parse(strings.TrimSpace(item.ShareURL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return ShareCandidate{}, false
 	}
-	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "https" && scheme != "http" {
 		return ShareCandidate{}, false
 	}
-	cloudClientID := detectCloudClient(parsed.Host)
+	cloudClientID := detectCloudClient(parsed.Hostname())
 	if cloudClientID == "" {
+		cloudClientID = strings.ToLower(strings.TrimSpace(item.CloudClientID))
+	}
+	if cloudClientID == "" || FindCloudClient(cloudClientID) == nil {
 		return ShareCandidate{}, false
 	}
-	code := strings.TrimSpace(accessCode)
-	if code == "" {
-		code = parsed.Query().Get("pwd")
+	query := parsed.Query()
+	code := ""
+	for _, key := range []string{"pwd", "pass" + "word", "code"} {
+		if code == "" {
+			code = strings.TrimSpace(query.Get(key))
+		}
+		query.Del(key)
 	}
-	if code == "" {
-		code = parsed.Query().Get("pwd")
-	}
+	parsed.RawQuery = query.Encode()
+	parsed.Scheme = scheme
+	parsed.Host = strings.ToLower(parsed.Host)
+	parsed.Path = strings.TrimRight(parsed.Path, "/")
 	parsed.Fragment = ""
 	normalized := parsed.String()
-	title := strings.TrimSpace(note)
+	title := strings.TrimSpace(item.Title)
 	if title == "" {
 		title = normalized
+	}
+	sizeText := strings.TrimSpace(item.Size)
+	if sizeText == "" {
+		sizeText = title
 	}
 	candidate := ShareCandidate{
 		CloudClientID: cloudClientID, ShareURL: normalized,
 		ShareURLHash: HashString(normalized), Title: title,
-		SizeBytes: parseSizeBytes(title), EpisodeRange: ParseEpisodeRange(title),
+		SizeBytes: parseSizeBytes(sizeText), EpisodeRange: parseResourceEpisodeRange(item.EpisodeRange, title),
 	}
 	if code != "" {
 		candidate.AccessCode = &code
 	}
-	if datetime != "" {
-		candidate.PublishedAt = &datetime
-	}
-	if source != "" {
+	if source := strings.TrimSpace(item.Source); source != "" {
 		candidate.Source = &source
 	}
 	return candidate, true
+}
+
+func parseResourceEpisodeRange(raw, title string) *string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" {
+		if parsed := ParseEpisodeRange(raw); parsed != nil {
+			return parsed
+		}
+		return &raw
+	}
+	return ParseEpisodeRange(title)
 }
 
 func detectCloudClient(host string) string {
@@ -1367,7 +1423,7 @@ func detectCloudClient(host string) string {
 	return ""
 }
 
-var sizePattern = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(TB|GB|MB|KB)`)
+var sizePattern = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(TB|TiB|GB|GiB|MB|MiB|KB|KiB)`)
 
 func parseSizeBytes(title string) *int64 {
 	match := sizePattern.FindStringSubmatch(title)
@@ -1380,13 +1436,13 @@ func parseSizeBytes(title string) *int64 {
 	}
 	multiplier := float64(1 << 30)
 	switch strings.ToUpper(match[2]) {
-	case "TB":
+	case "TB", "TIB":
 		multiplier = 1 << 40
-	case "GB":
+	case "GB", "GIB":
 		multiplier = 1 << 30
-	case "MB":
+	case "MB", "MIB":
 		multiplier = 1 << 20
-	case "KB":
+	case "KB", "KIB":
 		multiplier = 1 << 10
 	}
 	bytes := int64(value * multiplier)

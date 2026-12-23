@@ -60,6 +60,7 @@ func (s *Server) handleGetPlugin(w http.ResponseWriter, r *http.Request) {
 	case "settings":
 		writeJSON(w, http.StatusOK, map[string]any{
 			"manifest": manifest, "config": s.plugins.ConfigView(*row, manifest),
+			"configured": s.plugins.Configured(*row, manifest),
 		})
 		return
 	case "data":
@@ -71,7 +72,7 @@ func (s *Server) handleGetPlugin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, snapshot)
 		return
 	}
-	view := pluginView(*row)
+	view := s.pluginView(*row)
 	view["config"] = s.plugins.ConfigView(*row, manifest)
 	capabilities, _ := s.store.ListPluginCapabilities(r.Context(), "")
 	filtered := make([]store.PluginCapability, 0)
@@ -364,15 +365,45 @@ func (s *Server) handleSavePluginConfig(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "插件设置不合法。")
 		return
 	}
-	if nested, ok := input["config"].(map[string]any); ok {
-		input = nested
+	values, clearSecrets, err := decodePluginConfigInput(input)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "插件设置不合法。")
+		return
 	}
-	row, err := s.plugins.UpdateConfig(r.Context(), id, input)
+	row, err := s.plugins.UpdateConfigWithClear(r.Context(), id, values, clearSecrets)
 	if err != nil {
 		writeAppError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, pluginView(*row))
+	writeJSON(w, http.StatusOK, s.pluginView(*row))
+}
+
+func decodePluginConfigInput(input map[string]any) (map[string]any, []string, error) {
+	values := input
+	clearSecrets := []string{}
+	if rawValues, wrapped := input["values"]; wrapped {
+		typed, ok := rawValues.(map[string]any)
+		if !ok {
+			return nil, nil, errors.New("插件配置 values 必须是对象。")
+		}
+		values = typed
+		if rawClear, exists := input["clearSecrets"]; exists {
+			items, ok := rawClear.([]any)
+			if !ok {
+				return nil, nil, errors.New("clearSecrets 必须是数组。")
+			}
+			for _, item := range items {
+				key, ok := item.(string)
+				if !ok {
+					return nil, nil, errors.New("clearSecrets 只能包含字符串。")
+				}
+				clearSecrets = append(clearSecrets, key)
+			}
+		}
+	} else if nested, ok := input["config"].(map[string]any); ok {
+		values = nested
+	}
+	return values, clearSecrets, nil
 }
 
 func (s *Server) handleDeletePlugin(w http.ResponseWriter, r *http.Request) {
@@ -417,6 +448,15 @@ func (s *Server) handlePluginAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"actionId": input.Action, "result": map[string]any{"purged": true}})
+	case "test":
+		ctx, cancel := contextWithTimeout(r, 30*time.Second)
+		defer cancel()
+		result, err := s.plugins.TestResource(ctx, id, input.Params)
+		if err != nil {
+			writeAppError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"actionId": input.Action, "result": result})
 	default:
 		result, err := s.plugins.Invoke(r.Context(), id, input.Action, input.Params)
 		if err != nil {

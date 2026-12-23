@@ -75,10 +75,6 @@ export interface Settings {
   inspectionConcurrency: number;
   modelConfigs: ModelConfig[];
   activeModelId: string;
-  panSouEnabled: boolean;
-  panSouBaseUrl: string;
-  jyingEnabled: boolean;
-  jyingApiKeyConfigured: boolean;
   defaultMetadataSource: string;
   searchMetadataSources: string[];
   metadataProviders: MetadataProvider[];
@@ -418,6 +414,7 @@ export interface PluginRow {
   source: string;
   installedAt: string;
   manifest: PluginManifest;
+  configured: boolean;
   homepage?: string;
   hasReadme?: boolean;
   lastRunAt: string | null;
@@ -948,8 +945,12 @@ export const installPlugin = (file: File) => {
 };
 export const setPluginEnabled = (id: string, enabled: boolean) =>
   patch<PluginRow>(`/api/plugins/${encodeURIComponent(id)}`, { enabled });
-export const savePluginConfig = (id: string, config: Record<string, unknown>) =>
-  put<PluginRow>(`/api/plugins/${encodeURIComponent(id)}`, config);
+export const savePluginConfig = (
+  id: string,
+  config:
+    | { values: Record<string, unknown>; clearSecrets?: string[] }
+    | Record<string, unknown>
+) => put<PluginRow>(`/api/plugins/${encodeURIComponent(id)}`, config);
 export const uninstallPlugin = (id: string, retainData = false) =>
   del(`/api/plugins/${encodeURIComponent(id)}?retainData=${retainData}`);
 export const runPlugin = (id: string) =>
@@ -959,6 +960,19 @@ export const resetPluginConfig = (id: string) =>
   post<{ id: string; reset: boolean }>(`/api/plugins/${encodeURIComponent(id)}/reset`);
 export const pluginRpc = (id: string, method: string, params: unknown) =>
   post<unknown>(`/api/plugins/${encodeURIComponent(id)}/rpc`, { method, params });
+export interface PluginTestResult {
+  ok: boolean;
+  message: string;
+  details?: unknown;
+}
+export const testPlugin = (
+  id: string,
+  params: { config?: Record<string, unknown>; secrets?: Record<string, string> }
+) =>
+  post<{ actionId: string; result: PluginTestResult }>(
+    `/api/plugins/${encodeURIComponent(id)}/action`,
+    { action: "test", params }
+  );
 export const pluginReadme = (id: string) =>
   get<{ markdown: string }>(`/api/plugins/${encodeURIComponent(id)}/readme`);
 export const pluginData = (id: string) =>
@@ -1146,10 +1160,6 @@ export const saveModels = (modelConfigs: ModelConfig[]) =>
   put<{ modelConfigs: ModelConfig[]; activeModelId: string }>("/api/settings/models", { modelConfigs });
 export const deleteModel = (id: string) => del(`/api/settings/models/${encodeURIComponent(id)}`);
 export const clearMetadataCache = () => del<{ deleted: number }>("/api/settings/metadata-cache");
-export const testPanSou = (baseUrl: string) =>
-  post<{ health: unknown; latencyMs: number }>("/api/settings/pansou/test", { baseUrl });
-export const testJying = (apiKey: string) =>
-  post<{ ok: boolean; latencyMs: number }>("/api/settings/jying/test", { apiKey });
 export const testProxy = (input: {
   scope: "global" | "github";
   mode?: "global" | "direct" | "custom";

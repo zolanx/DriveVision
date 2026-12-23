@@ -165,7 +165,7 @@ func agentTools() []chatToolDefinition {
 		parameters  map[string]any
 	}{
 		{"listCandidates", "列出本次巡检任务已搜索到的候选资源。", objectSchema(map[string]any{}, nil)},
-		{"searchCandidates", fmt.Sprintf("补充搜索当前已启用的资源源，最多 %d 个不同关键词。裸剧名已预搜索；多季剧的目标季号也已进入预搜索。优先使用别名；单季剧禁止加季号；多季剧不要重复目标季号，只在只缺 3 集以内时用“第N集”或“第N季 第M集”精确搜索。不要同时拼接多个季号，不要加画质、年份、全集、番剧等词。", SupplementalSearchKeywordMax), objectSchema(map[string]any{
+		{"searchCandidates", fmt.Sprintf("补充搜索当前已启用的资源来源，最多 %d 个不同关键词。裸剧名已预搜索；多季剧的目标季号也已进入预搜索。优先使用别名；单季剧禁止加季号；多季剧不要重复目标季号，只在只缺 3 集以内时用“第N集”或“第N季 第M集”精确搜索。不要同时拼接多个季号，不要加画质、年份、全集、番剧等词。", SupplementalSearchKeywordMax), objectSchema(map[string]any{
 			"query": map[string]any{"type": "string", "minLength": 1, "maxLength": 120},
 		}, []string{"query"})},
 		{"inspectCandidate", "查看一个已发现候选的标题、大小和集数范围，不返回分享链接。", objectSchema(map[string]any{

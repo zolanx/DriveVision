@@ -29,8 +29,6 @@ var apiRouteContracts = []routeContract{
 	{http.MethodPost, "/api/settings/models/test", http.StatusUnauthorized},
 	{http.MethodDelete, "/api/settings/models/1", http.StatusUnauthorized},
 	{http.MethodDelete, "/api/settings/metadata-cache", http.StatusUnauthorized},
-	{http.MethodPost, "/api/settings/pansou/test", http.StatusUnauthorized},
-	{http.MethodPost, "/api/settings/jying/test", http.StatusUnauthorized},
 	{http.MethodGet, "/api/settings/notifications", http.StatusUnauthorized},
 	{http.MethodGet, "/api/settings/notifications/channels", http.StatusUnauthorized},
 	{http.MethodPost, "/api/settings/notifications/channels", http.StatusUnauthorized},
@@ -116,8 +114,8 @@ var apiRouteContracts = []routeContract{
 func TestAPIRouteContracts(t *testing.T) {
 	server, _ := testServer(t)
 	client := server.Client()
-	if len(apiRouteContracts) != 99 {
-		t.Fatalf("route contract count = %d, want 99", len(apiRouteContracts))
+	if len(apiRouteContracts) != 97 {
+		t.Fatalf("route contract count = %d, want 97", len(apiRouteContracts))
 	}
 	for _, route := range apiRouteContracts {
 		request, err := http.NewRequest(route.method, server.URL+route.path, nil)
@@ -131,6 +129,20 @@ func TestAPIRouteContracts(t *testing.T) {
 		response.Body.Close()
 		if response.StatusCode != route.status {
 			t.Fatalf("%s %s = %d, want %d", route.method, route.path, response.StatusCode, route.status)
+		}
+	}
+}
+
+func TestLegacyResourceTestRoutesRemoved(t *testing.T) {
+	server, _ := testServer(t)
+	for _, path := range []string{"/api/settings/pansou/test", "/api/settings/jying/test"} {
+		response, err := server.Client().Post(server.URL+path, "application/json", nil)
+		if err != nil {
+			t.Fatalf("POST %s: %v", path, err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusNotFound {
+			t.Fatalf("POST %s = %d, want %d", path, response.StatusCode, http.StatusNotFound)
 		}
 	}
 }

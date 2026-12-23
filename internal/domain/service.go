@@ -24,6 +24,7 @@ type Service struct {
 	CloudTransfer      CloudTransferFunc
 	CloudValidate      CloudValidateFunc
 	PluginNotification PluginNotificationFunc
+	ResourceSearch     ResourceSearchFunc
 	HTTPClient         *http.Client
 	Logs               *applog.Writer
 
@@ -95,10 +96,6 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 		"restrictedRatingScope":   "source",
 		"inspectionTimes":         []string{"03:00", "15:00"},
 		"inspectionConcurrency":   2,
-		"panSouEnabled":           true,
-		"panSouBaseUrl":           "https://pansou.app",
-		"jyingEnabled":            false,
-		"jyingApiKeyEncrypted":    "",
 		"defaultMetadataSource":   "tmdb",
 		"searchMetadataSources":   []string{"tmdb", "douban"},
 		"subtitleLanguages":       []string{"zh-CN", "zh-TW"},
@@ -187,9 +184,6 @@ func (s *Service) GetSettings(ctx context.Context) (*Settings, error) {
 		RestrictedRatingScope: jsonString(get("restrictedRatingScope"), "source"),
 		InspectionTimes:       jsonStringSlice(get("inspectionTimes"), []string{"03:00", "15:00"}),
 		InspectionConcurrency: jsonInt(get("inspectionConcurrency"), 2),
-		PanSouEnabled:         jsonBool(get("panSouEnabled"), true),
-		PanSouBaseURL:         jsonString(get("panSouBaseUrl"), "https://pansou.app"),
-		JyingEnabled:          jsonBool(get("jyingEnabled"), false),
 		DefaultMetadataSource: jsonString(get("defaultMetadataSource"), "tmdb"),
 		SearchMetadataSources: jsonStringSlice(get("searchMetadataSources"), []string{"tmdb", "douban"}),
 		SubtitleLanguages:     jsonStringSlice(get("subtitleLanguages"), []string{"zh-CN", "zh-TW"}),
@@ -212,14 +206,6 @@ func (s *Service) GetSettings(ctx context.Context) (*Settings, error) {
 	settings.ActiveModelID = jsonString(get("activeModelId"), settings.ModelConfigs[0].ID)
 	settings.ProxyPasswordSet = settings.ProxyPassword != ""
 	settings.GitHubProxyPasswordSet = settings.GitHubProxyPassword != ""
-
-	encryptedJying := jsonString(get("jyingApiKeyEncrypted"), "")
-	if encryptedJying != "" {
-		if plain, err := s.Decrypt(encryptedJying); err == nil {
-			settings.JyingAPIKey = plain
-		}
-	}
-	settings.JyingAPIKeyConfigured = settings.JyingAPIKey != ""
 
 	if err := s.loadMetadataSettings(ctx, settings, raw); err != nil {
 		return nil, err
@@ -368,15 +354,7 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 			continue
 		case "clearGithubProxyPassword":
 			continue
-		case "jyingApiKey":
-			plain, _ := value.(string)
-			encrypted, err := s.Encrypt(strings.TrimSpace(plain))
-			if err != nil {
-				return nil, err
-			}
-			if err := s.Store.PutSettingValue(ctx, "jyingApiKeyEncrypted", encrypted); err != nil {
-				return nil, err
-			}
+		case "panSouEnabled", "panSouBaseUrl", "jyingEnabled", "jyingApiKey", "jyingApiKeyConfigured", "jyingApiKeyEncrypted":
 			continue
 		case "metadataProviders":
 			continue

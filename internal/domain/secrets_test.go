@@ -53,10 +53,6 @@ func TestMigrateSecretsReEncryptsWithLegacyKey(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("channel: %v", err)
 	}
-	if err := db.PutSettingValue(ctx, "jyingApiKeyEncrypted", encrypted); err != nil {
-		t.Fatalf("jying setting: %v", err)
-	}
-
 	report, err := MigrateSecrets(ctx, db, current, legacy, nil)
 	if err != nil {
 		t.Fatalf("migrate secrets: %v", err)
@@ -104,15 +100,11 @@ func TestMigrateSecretsClearsUnreadableValues(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("channel: %v", err)
 	}
-	if err := db.PutSettingValue(ctx, "jyingApiKeyEncrypted", "not-encrypted"); err != nil {
-		t.Fatalf("jying setting: %v", err)
-	}
-
 	report, err := MigrateSecrets(ctx, db, "current-key", "", nil)
 	if err != nil {
 		t.Fatalf("migrate secrets: %v", err)
 	}
-	if report.ClearedCloudAccounts != 1 || report.ClearedPluginSecrets != 1 || report.ClearedChannels != 1 || !report.ClearedJyingKey {
+	if report.ClearedCloudAccounts != 1 || report.ClearedPluginSecrets != 1 || report.ClearedChannels != 1 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 	var account store.CloudAccount

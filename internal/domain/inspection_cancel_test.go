@@ -2,8 +2,6 @@ package domain
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -16,21 +14,9 @@ func TestCancelInspectionPropagatesContext(t *testing.T) {
 	if err := service.EnsureDefaults(ctx); err != nil {
 		t.Fatalf("ensure defaults: %v", err)
 	}
-	search := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-time.After(2 * time.Second):
-		}
-	}))
-	defer func() {
-		search.CloseClientConnections()
-		search.Close()
-	}()
-	if err := db.PutSettingValue(ctx, "panSouBaseUrl", search.URL); err != nil {
-		t.Fatalf("set pansou url: %v", err)
-	}
-	if err := db.PutSettingValue(ctx, "panSouEnabled", true); err != nil {
-		t.Fatalf("enable pansou: %v", err)
+	service.ResourceSearch = func(ctx context.Context, _ ResourceSearchRequest) (ResourceSearchResponse, error) {
+		<-ctx.Done()
+		return ResourceSearchResponse{}, ctx.Err()
 	}
 
 	now := time.Now().UTC()

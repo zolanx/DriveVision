@@ -16,7 +16,7 @@ import (
 	"github.com/zolanx/drivevision/internal/store"
 )
 
-var Version = "1.6.0"
+var Version = "1.7.0"
 
 type Server struct {
 	cfg      *config.Config
@@ -72,8 +72,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/settings/models/test", s.handleTestModel)
 	mux.HandleFunc("DELETE /api/settings/models/{id}", s.handleDeleteModel)
 	mux.HandleFunc("DELETE /api/settings/metadata-cache", s.handleClearMetadataCache)
-	mux.HandleFunc("POST /api/settings/pansou/test", s.handleTestPanSou)
-	mux.HandleFunc("POST /api/settings/jying/test", s.handleTestJying)
 	mux.HandleFunc("POST /api/settings/proxy/test", s.handleTestProxy)
 	mux.HandleFunc("GET /api/settings/notifications", s.handleGetNotificationSettings)
 	mux.HandleFunc("GET /api/settings/notifications/channels", s.handleListNotificationChannels)

@@ -12,8 +12,8 @@ import (
 var (
 	pluginIDPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 	versionPattern   = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$`)
-	capabilitySet    = map[string]bool{"cloud-client": true, "metadata-provider": true, "notification-channel": true, "task": true, "service": true}
-	pluginTypeSet    = map[string]bool{"cloud-client": true, "metadata-provider": true, "notification-channel": true, "task": true, "subscription": true, "service": true}
+	capabilitySet    = map[string]bool{"cloud-client": true, "metadata-provider": true, "notification-channel": true, "task": true, "resource-source": true, "service": true}
+	pluginTypeSet    = map[string]bool{"cloud-client": true, "metadata-provider": true, "notification-channel": true, "task": true, "subscription": true, "resource-source": true, "service": true}
 	activationValues = map[string]bool{"required": true, "always-on": true, "toggle": true}
 )
 
@@ -27,6 +27,7 @@ type Permissions struct {
 	MetadataSources     []string `json:"metadataSources"`
 	Subscriptions       bool     `json:"subscriptions"`
 	CloudClient         bool     `json:"cloudClient"`
+	ResourceSource      bool     `json:"resourceSource"`
 	MetadataProvider    bool     `json:"metadataProvider"`
 	NotificationChannel bool     `json:"notificationChannel"`
 	Services            bool     `json:"services"`
@@ -99,10 +100,22 @@ func (m Manifest) Validate() error {
 		return errors.New("manifest.runtime must be wasm")
 	}
 	if !pluginTypeSet[m.Type] {
-		return errors.New("manifest.type must be cloud-client, metadata-provider, notification-channel, task, subscription or service")
+		return errors.New("manifest.type must be cloud-client, metadata-provider, notification-channel, task, subscription, resource-source or service")
 	}
 	if m.Type == "subscription" && !m.Permissions.Subscriptions {
 		return errors.New("manifest.type subscription requires permissions.subscriptions")
+	}
+	if m.Type == "resource-source" && !m.Permissions.ResourceSource {
+		return errors.New("manifest.type resource-source requires permissions.resourceSource")
+	}
+	if m.Type == "resource-source" && !m.HasCapability("resource-source") {
+		return errors.New("manifest.type resource-source requires capability resource-source")
+	}
+	if m.HasCapability("resource-source") && m.Type != "resource-source" {
+		return errors.New("manifest capability resource-source requires type resource-source")
+	}
+	if m.HasCapability("resource-source") && !m.Permissions.ResourceSource {
+		return errors.New("manifest capability resource-source requires permissions.resourceSource")
 	}
 	if !activationValues[m.Activation] {
 		return errors.New("manifest.activation must be required, always-on or toggle")

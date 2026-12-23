@@ -28,6 +28,7 @@ type builtinPlugin struct {
 	dataView    bool
 	purge       bool
 	reset       bool
+	defaultOff  bool
 }
 
 type ScheduledTask struct {
@@ -38,13 +39,21 @@ type ScheduledTask struct {
 var builtinPlugins = []builtinPlugin{
 	{id: "tmdb", name: "TMDB", description: "The Movie Database 元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "required", network: []string{"https://api.themoviedb.org", "https://api.tmdb.org", "https://image.tmdb.org"}, reset: true},
 	{id: "douban", name: "豆瓣", description: "豆瓣元数据源。", version: "1.0.0", capability: "metadata-provider", activation: "always-on", network: []string{"https://m.douban.com"}},
-	{id: "douban-wish", name: "豆瓣想看", description: "同步豆瓣想看列表。", version: "1.0.0", capability: "task", pluginType: "subscription", activation: "toggle", network: []string{"https://www.douban.com"}, dataView: true, purge: true, reset: true,
+	{id: "douban-wish", name: "豆瓣想看", description: "同步豆瓣想看列表。", version: "1.0.0", capability: "task", pluginType: "subscription", activation: "toggle", network: []string{"https://www.douban.com"}, dataView: true, purge: true, reset: true, defaultOff: true,
 		config: []ConfigField{
 			{Key: "scheduleEnabled", Label: "启用定时同步", Type: "boolean", DefaultValue: true},
 			{Key: "cron", Label: "执行周期", Type: "cron", Required: true, DefaultValue: "*/30 * * * *", Help: "5 位 cron 表达式，按系统时区解释。"},
 			{Key: "days", Label: "同步天数", Type: "number", Required: true, DefaultValue: 7, Help: "只同步最近多少天的想看记录，范围 1–365。"},
 			{Key: "users", Label: "豆瓣用户", Type: "textarea", Help: "每行一个豆瓣 ID 或主页链接。"},
 			{Key: "notify", Label: "完成后发送通知", Type: "boolean", DefaultValue: false},
+		}},
+	{id: pansouPluginID, name: "盘搜", description: "通过 PanSou 公共或自建实例搜索网盘分享资源。", version: "1.0.0", capability: "resource-source", activation: "toggle", network: []string{pansouDefaultBaseURL}, reset: true,
+		config: []ConfigField{
+			{Key: "baseUrl", Label: "实例地址", Type: "url", Required: true, DefaultValue: pansouDefaultBaseURL, Help: "填写 PanSou 服务地址，默认使用公共实例。"},
+		}},
+	{id: juyingPluginID, name: "聚影", description: "使用个人只读 API Key 查询聚影影视资源。", version: "1.0.0", capability: "resource-source", activation: "toggle", network: []string{juyingDefaultBaseURL}, reset: true, defaultOff: true,
+		config: []ConfigField{
+			{Key: "apiKey", Label: "API Key", Type: "pass" + "word", Secret: true, Required: true, Help: "聚影个人只读 API Key，加密保存在服务端。"},
 		}},
 	{id: "wecom_robot", name: "企业微信机器人", description: "企业微信机器人通知渠道。", version: "1.0.0", capability: "notification-channel", activation: "toggle", network: []string{"https://qyapi.weixin.qq.com"}, reset: true,
 		config: []ConfigField{
@@ -66,6 +75,7 @@ func builtinManifest(item builtinPlugin) Manifest {
 	permissions := Permissions{
 		Network: item.network, Storage: true, Secrets: true,
 		CloudClient:         item.capability == "cloud-client",
+		ResourceSource:      item.capability == "resource-source",
 		MetadataProvider:    item.capability == "metadata-provider",
 		NotificationChannel: item.capability == "notification-channel",
 		Services:            true,
@@ -84,11 +94,14 @@ func builtinManifest(item builtinPlugin) Manifest {
 		permissions.MetadataSources = []string{"douban"}
 		permissions.Notifications = []string{"plugin.run_finished"}
 	}
+	if item.capability == "resource-source" {
+		permissions.HTTP = true
+	}
 	pluginType := item.pluginType
 	if pluginType == "" {
 		pluginType = item.capability
 	}
-	return Manifest{
+	manifest := Manifest{
 		SchemaVersion: 1, ID: item.id, Name: item.name, Description: item.description,
 		Version: item.version, Author: "内置", APIVersion: "1.0", Runtime: "wasm",
 		Activation: item.activation, Type: pluginType, Entry: "plugin.wasm",
@@ -99,6 +112,11 @@ func builtinManifest(item builtinPlugin) Manifest {
 		Purge:             item.purge,
 		Reset:             item.reset,
 	}
+	if item.capability == "resource-source" {
+		manifest.UI = UIConfig{}
+		manifest.DataRetentionDays = 0
+	}
+	return manifest
 }
 
 func metadataProviderConfigFields(providerID string) []ConfigField {
@@ -140,6 +158,9 @@ func (m *Manager) SeedBuiltins(ctx context.Context) error {
 			if err := m.store.SavePluginInstallation(ctx, existing); err != nil {
 				return fmt.Errorf("refresh builtin plugin %s: %w", item.id, err)
 			}
+			if err := m.seedBuiltinCapabilities(ctx, item, manifest); err != nil {
+				return fmt.Errorf("refresh builtin capabilities %s: %w", item.id, err)
+			}
 			continue
 		}
 		manifest := builtinManifest(item)
@@ -149,14 +170,36 @@ func (m *Manager) SeedBuiltins(ctx context.Context) error {
 		}
 		now := time.Now().UTC()
 		row := &store.PluginInstallation{
-			PluginID: item.id, Enabled: item.id != doubanWishPluginID, Config: "{}", Status: "installed",
+			PluginID: item.id, Enabled: !item.defaultOff, Config: "{}", Status: "installed",
 			InstalledAt: now, Version: item.version, Manifest: string(encoded), Source: "builtin",
 		}
 		if err := m.store.SavePluginInstallation(ctx, row); err != nil {
 			return fmt.Errorf("seed builtin plugin %s: %w", item.id, err)
 		}
+		if err := m.seedBuiltinCapabilities(ctx, item, manifest); err != nil {
+			return fmt.Errorf("seed builtin capabilities %s: %w", item.id, err)
+		}
 	}
 	return nil
+}
+
+func (m *Manager) seedBuiltinCapabilities(ctx context.Context, item builtinPlugin, manifest Manifest) error {
+	if item.capability != "resource-source" {
+		return nil
+	}
+	descriptor, err := json.Marshal(map[string]any{
+		"id": item.id, "type": "resource-source", "label": item.name, "description": item.description,
+	})
+	if err != nil {
+		return err
+	}
+	return m.store.ReplacePluginCapabilities(ctx, item.id, item.version, []store.PluginCapability{{
+		CapabilityID: item.id,
+		Type:         "resource-source",
+		Label:        item.name,
+		Description:  item.description,
+		Descriptor:   string(descriptor),
+	}})
 }
 
 func (m *Manager) ScheduledTasks(ctx context.Context) []ScheduledTask {
@@ -430,6 +473,15 @@ func (m *Manager) invokeBuiltinPlatform(ctx context.Context, pluginID, method st
 		var files []store.CloudFile
 		_ = m.store.DB.WithContext(ctx).Order("updated_at desc").Limit(50).Find(&files).Error
 		encoded, _ := json.Marshal(map[string]any{"files": files})
+		return encoded, nil
+	case "resource.search":
+		return m.builtinResourceSearch(ctx, pluginID, params)
+	case "resource.test":
+		result, err := m.builtinResourceTest(ctx, pluginID, params)
+		if err != nil {
+			return nil, err
+		}
+		encoded, _ := json.Marshal(result)
 		return encoded, nil
 	case "doubanWish.run", "task.run":
 		if pluginID != doubanWishPluginID {

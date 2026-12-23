@@ -7,7 +7,6 @@ import {
   Database,
   FileVideo,
   FolderTree,
-  KeyRound,
   LoaderCircle,
   Plus,
   RefreshCw,
@@ -21,14 +20,14 @@ import {
 import {
   clearMetadataCache,
   getSettings,
+  listPlugins,
   rebuildStrm,
   saveSettings,
-  testJying,
-  testPanSou,
   testProxy,
   triggerInspection,
   type MetadataProvider,
   type NamingPart,
+  type PluginRow,
   type Settings
 } from "../api";
 import { ErrorBox, Loading } from "../ui";
@@ -51,6 +50,8 @@ import { useToast } from "@/components/ui/toast";
 import { ModelSettings } from "@/components/settings-model";
 import { NamingPartsBuilder } from "@/components/settings-naming";
 import { NotificationSettingsPanel } from "@/components/settings-notifications";
+import { PluginIcon } from "@/components/plugin-icon";
+import { PluginSettingsDialog } from "@/components/plugin-settings-dialog";
 
 const tabs = [
   { id: "system", label: "系统", icon: Settings2 },
@@ -64,7 +65,7 @@ const tabs = [
 
 type SettingsTab = (typeof tabs)[number]["id"];
 type SaveGroup =
-  | Exclude<SettingsTab, "notifications">
+  | Exclude<SettingsTab, "notifications" | "resources">
   | "proxy"
   | "inspectionPreferences"
   | "model"
@@ -78,7 +79,6 @@ const saveNotices: Record<SaveGroup, string> = {
   library: "媒体库设置已保存。目录变更不会自动移动已有文件。",
   strm: "STRM 设置已保存。",
   model: "模型设置已保存，切换的模型从下一次请求生效。",
-  resources: "资源设置已保存，PanSou 与聚影配置从下一次请求生效。",
   metadata: "搜索数据源已保存，从下一次请求生效。",
   naming: "整理命名已保存。新规则用于后续入库与手动重新整理，不会自动重命名已有文件。"
 };
@@ -149,6 +149,10 @@ function normalizeProxyNoProxy(value: string) {
   return value.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean).join("\n");
 }
 
+function isEnabledResourceSource(plugin: PluginRow) {
+  return plugin.manifest.type === "resource-source" && plugin.enabled;
+}
+
 export default function SettingsPage() {
   const toast = useToast();
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -161,14 +165,8 @@ export default function SettingsPage() {
   const [inspectionTimeError, setInspectionTimeError] = useState("");
   const [triggeringInspection, setTriggeringInspection] = useState(false);
   const [pendingPreset, setPendingPreset] = useState<(typeof directoryPresets)[number] | null>(null);
-  const [resourceDialog, setResourceDialog] = useState<"pansou" | "jying" | null>(null);
-  const [resourceSnapshot, setResourceSnapshot] = useState<Settings | null>(null);
-  const [panSouTesting, setPanSouTesting] = useState(false);
-  const [panSouResult, setPanSouResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [jyingTesting, setJyingTesting] = useState(false);
-  const [jyingResult, setJyingResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [jyingApiKey, setJyingApiKey] = useState("");
-  const [clearJyingApiKey, setClearJyingApiKey] = useState(false);
+  const [resourcePlugins, setResourcePlugins] = useState<PluginRow[]>([]);
+  const [resourceSettingsPlugin, setResourceSettingsPlugin] = useState<PluginRow | null>(null);
   const [clearCacheOpen, setClearCacheOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [rebuildingStrm, setRebuildingStrm] = useState(false);
@@ -194,15 +192,14 @@ export default function SettingsPage() {
     setLoading(true);
     setError("");
     try {
-      const value = await getSettings();
+      const [value, pluginRows] = await Promise.all([getSettings(), listPlugins()]);
       if (!mountedRef.current) return;
       setSettings(value);
       setGlobalProxyMode(value.proxyUrl.trim() ? "custom" : "direct");
       setForm({ ...value, proxyNoProxy: normalizeProxyNoProxy(value.proxyNoProxy) });
       setInspectionDraft(nextAvailableInspectionTime(value.inspectionTimes ?? []));
       setSourcePreferencesText((value.sourcePreferences ?? []).join(", "));
-      setJyingApiKey("");
-      setClearJyingApiKey(false);
+      setResourcePlugins(pluginRows.filter(isEnabledResourceSource));
       setProxyPasswordDraft("");
       setGithubProxyPasswordDraft("");
       setClearProxyPassword(false);
@@ -212,6 +209,19 @@ export default function SettingsPage() {
       if (mountedRef.current) setError(caught instanceof Error ? caught.message : "设置加载失败");
     } finally {
       if (mountedRef.current) setLoading(false);
+    }
+  }
+
+  async function loadResourcePlugins() {
+    try {
+      const pluginRows = await listPlugins();
+      if (mountedRef.current) {
+        setResourcePlugins(pluginRows.filter(isEnabledResourceSource));
+      }
+    } catch (caught) {
+      if (mountedRef.current) {
+        toast.error(caught instanceof Error ? caught.message : "资源来源加载失败");
+      }
     }
   }
 
@@ -245,11 +255,6 @@ export default function SettingsPage() {
       }
       if (group === "inspectionPreferences") {
         setSourcePreferencesText((next.sourcePreferences ?? []).join(", "));
-      }
-      if (group === "resources") {
-        setJyingApiKey("");
-        setClearJyingApiKey(false);
-        setJyingResult(null);
       }
       if (group === "system") {
         setForm((current) => current ? { ...current, appBaseUrl: next.appBaseUrl } : current);
@@ -304,13 +309,6 @@ export default function SettingsPage() {
         return { strmEnabled: form.strmEnabled, strmRoot: form.strmRoot, strmPlaybackMode: form.strmPlaybackMode };
       case "model":
         return { modelConfigs: form.modelConfigs, activeModelId: form.activeModelId };
-      case "resources":
-        return {
-          panSouEnabled: form.panSouEnabled,
-          panSouBaseUrl: form.panSouBaseUrl,
-          jyingEnabled: form.jyingEnabled,
-          jyingApiKey: clearJyingApiKey ? "" : jyingApiKey.trim() || undefined
-        };
       case "metadata":
         return { searchMetadataSources: form.searchMetadataSources };
       case "naming":
@@ -337,7 +335,6 @@ export default function SettingsPage() {
       case "library": return ["libraryRoot", "customDirectoryRules", "restrictedRatingScope"];
       case "strm": return ["strmEnabled", "strmRoot", "strmPlaybackMode"];
       case "model": return ["modelConfigs", "activeModelId"];
-      case "resources": return ["panSouEnabled", "panSouBaseUrl", "jyingEnabled", "jyingApiKeyConfigured"];
       case "metadata": return ["searchMetadataSources", "metadataProviders"];
       case "naming": return ["movieNamingParts", "namingParts", "episodePadding", "episodePaddingFields"];
     }
@@ -370,79 +367,6 @@ export default function SettingsPage() {
       toast.error(caught instanceof Error ? caught.message : "巡检触发失败。");
     } finally {
       setTriggeringInspection(false);
-    }
-  }
-
-  async function runPanSouTest() {
-    if (!form) return;
-    const baseUrl = form.panSouBaseUrl.trim();
-    if (!baseUrl) return setPanSouResult({ ok: false, message: "请先填写 PanSou 地址。" });
-    setPanSouTesting(true);
-    setPanSouResult(null);
-    try {
-      const result = await testPanSou(baseUrl);
-      const health = result.health as { status?: string; plugins?: unknown[]; channels?: unknown[] } | undefined;
-      if (health?.status && health.status.toLowerCase() !== "ok") {
-        setPanSouResult({ ok: false, message: `盘搜服务可达，但返回状态：${health.status}。` });
-      } else {
-        const details = [
-          health?.plugins?.length ? `${health.plugins.length} 个插件` : "",
-          health?.channels?.length ? `${health.channels.length} 个频道` : ""
-        ].filter(Boolean).join("、");
-        setPanSouResult({ ok: true, message: `盘搜可用：耗时 ${result.latencyMs} ms${details ? `，已加载 ${details}。` : "。"}` });
-      }
-    } catch (caught) {
-      setPanSouResult({ ok: false, message: `盘搜不可用：${caught instanceof Error ? caught.message : "连接测试失败。"}` });
-    } finally {
-      setPanSouTesting(false);
-    }
-  }
-
-  async function runJyingTest() {
-    if (clearJyingApiKey) return setJyingResult({ ok: false, message: "已选择清除聚影 API Key。" });
-    const apiKey = jyingApiKey.trim();
-    if (!apiKey && !form?.jyingApiKeyConfigured) return setJyingResult({ ok: false, message: "请先填写聚影 API Key。" });
-    setJyingTesting(true);
-    setJyingResult(null);
-    try {
-      const result = await testJying(apiKey);
-      setJyingResult({ ok: true, message: `聚影可用：耗时 ${result.latencyMs} ms。` });
-    } catch (caught) {
-      setJyingResult({ ok: false, message: `聚影不可用：${caught instanceof Error ? caught.message : "连接测试失败。"}` });
-    } finally {
-      setJyingTesting(false);
-    }
-  }
-
-  function openResourceDialog(kind: "pansou" | "jying") {
-    if (!form) return;
-    setResourceSnapshot(form);
-    setPanSouResult(null);
-    setJyingResult(null);
-    setError("");
-    setResourceDialog(kind);
-  }
-
-  function closeResourceDialog() {
-    if (resourceSnapshot) setForm(resourceSnapshot);
-    setResourceSnapshot(null);
-    setJyingApiKey("");
-    setClearJyingApiKey(false);
-    setPanSouResult(null);
-    setJyingResult(null);
-    setError("");
-    setResourceDialog(null);
-  }
-
-  async function saveResourceDialog() {
-    if (resourceDialog === "pansou" && !form?.panSouBaseUrl.trim()) {
-      setError("请填写 PanSou 地址。");
-      return;
-    }
-    const saved = await saveGroup("resources");
-    if (saved) {
-      setResourceSnapshot(null);
-      setResourceDialog(null);
     }
   }
 
@@ -526,15 +450,17 @@ export default function SettingsPage() {
   if (loading) return <Loading />;
   if (!settings || !form) return <ErrorBox message={error || "设置加载失败"} />;
 
-  const resourceSources = [
-    form.panSouEnabled ? "PanSou" : "",
-    form.jyingEnabled ? "聚影" : ""
-  ].filter(Boolean);
-  const jyingKeyAvailable = !clearJyingApiKey && Boolean(jyingApiKey.trim() || form.jyingApiKeyConfigured);
-
   return (
     <section className="space-y-4">
-      <Tabs value={activeTab} onValueChange={(value) => { setActiveTab(value as SettingsTab); setError(""); }}>
+      <Tabs
+        value={activeTab}
+        onValueChange={(value) => {
+          const nextTab = value as SettingsTab;
+          setActiveTab(nextTab);
+          setError("");
+          if (nextTab === "resources") void loadResourcePlugins();
+        }}
+      >
         <TabsList className="sticky top-14 z-20 flex h-auto w-fit max-w-full flex-wrap">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -1060,38 +986,24 @@ export default function SettingsPage() {
           <div>
             <h2 className="m-0 text-[15px] font-semibold">资源</h2>
             <p className="mb-0 mt-1 text-xs text-ink-muted">
-              PanSou 与聚影可分别开启或关闭；关闭后巡检不再请求该源，开启的源结果会合并去重。
+              资源来源由插件提供；点击卡片配置参数并测试连接。
             </p>
           </div>
-          <div className="grid gap-3 md:grid-cols-2">
-            <Card className="p-4">
-              <button type="button" className="w-full text-left" onClick={() => openResourceDialog("pansou")}>
-                <span className="flex items-center gap-2">
-                  <span className={`size-2 rounded-full ${form.panSouEnabled ? "bg-success" : "border border-ink-muted"}`} />
-                  <strong className="text-sm">PanSou</strong>
-                  <Badge>盘搜</Badge>
-                </span>
-                <p className="mb-2 mt-2 text-xs text-ink-muted">公共盘搜或自建实例，参与巡检资源搜索。</p>
-                <span className="block truncate font-mono text-[11px] text-ink-muted">{form.panSouBaseUrl || "未填写地址"}</span>
-                <Badge variant={form.panSouEnabled ? "success" : "default"} className="mt-2">{form.panSouEnabled ? "已启用" : "已停用"}</Badge>
-              </button>
-            </Card>
-            <Card className="p-4">
-              <button type="button" className="w-full text-left" onClick={() => openResourceDialog("jying")}>
-                <span className="flex items-center gap-2">
-                  <span className={`size-2 rounded-full ${form.jyingEnabled && form.jyingApiKeyConfigured ? "bg-success" : "border border-ink-muted"}`} />
-                  <strong className="text-sm">聚影</strong>
-                  <Badge>个人 API</Badge>
-                </span>
-                <p className="mb-2 mt-2 text-xs text-ink-muted">使用个人只读 API Key 查询聚影影片资源。</p>
-                <div className="flex flex-wrap gap-1.5">
-                  <Badge variant={form.jyingApiKeyConfigured ? "info" : "warning"}>{form.jyingApiKeyConfigured ? "已配置 Key" : "待配置 Key"}</Badge>
-                  <Badge variant={form.jyingEnabled ? "success" : "default"}>{form.jyingEnabled ? "已启用" : "已停用"}</Badge>
-                </div>
-              </button>
-            </Card>
-          </div>
-          {resourceSources.length === 0 ? <p className="m-0 text-xs text-ink-muted">当前没有启用任何资源源。</p> : null}
+          {resourcePlugins.length === 0 ? (
+            <div className="flex min-h-44 items-center rounded-panel border border-dashed border-line-strong bg-surface/60 p-6 text-[13px] text-ink-muted">
+              暂无已启用的资源来源
+            </div>
+          ) : (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
+              {resourcePlugins.map((plugin) => (
+                <ResourceSourceCard
+                  key={plugin.id}
+                  plugin={plugin}
+                  onClick={() => setResourceSettingsPlugin(plugin)}
+                />
+              ))}
+            </div>
+          )}
         </TabsContent>
 
         <TabsContent value="notifications">
@@ -1154,113 +1066,16 @@ export default function SettingsPage() {
         </TabsContent>
       </Tabs>
 
-      <Dialog open={resourceDialog !== null} onOpenChange={(open) => !open && closeResourceDialog()}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{resourceDialog === "pansou" ? "PanSou" : "聚影"}</DialogTitle>
-            <DialogDescription>
-              {resourceDialog === "pansou"
-                ? "配置盘搜地址并测试连通性；停用后巡检不再请求该源。"
-                : "配置聚影个人只读 API Key；Key 只在服务端加密保存。"}
-            </DialogDescription>
-          </DialogHeader>
-          {resourceDialog && form ? (
-            <div className="grid gap-4">
-              <label className="flex items-center justify-between gap-3 rounded-panel border border-line bg-surface-inset p-3">
-                <span>
-                  <strong className="block text-[13px]">{resourceDialog === "pansou" ? "启用 PanSou" : "启用聚影"}</strong>
-                  <span className="text-[11px] text-ink-muted">
-                    {resourceDialog === "pansou"
-                      ? form.panSouEnabled ? "已启用，巡检会请求 PanSou。" : "已停用，巡检不会请求 PanSou。"
-                      : form.jyingEnabled ? "已启用，巡检会请求聚影。" : "已停用，巡检不会请求聚影。"}
-                  </span>
-                </span>
-                <Switch
-                  checked={resourceDialog === "pansou" ? form.panSouEnabled : form.jyingEnabled}
-                  onCheckedChange={(checked) =>
-                    resourceDialog === "pansou" ? update("panSouEnabled", checked) : update("jyingEnabled", checked)
-                  }
-                />
-              </label>
-              {resourceDialog === "pansou" ? (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="pansou-base-url">PanSou 地址</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      id="pansou-base-url"
-                      value={form.panSouBaseUrl}
-                      placeholder="https://pansou.app"
-                      onChange={(event) => {
-                        update("panSouBaseUrl", event.target.value);
-                        setPanSouResult(null);
-                      }}
-                    />
-                    <Button size="sm" onClick={runPanSouTest} disabled={panSouTesting || !form.panSouBaseUrl.trim()}>
-                      {panSouTesting ? <LoaderCircle className="size-4 animate-spin" /> : <Wifi className="size-4" />}
-                      测试连接
-                    </Button>
-                  </div>
-                  <span className="text-[11px] text-ink-muted">测试只会访问当前输入地址，不会保存设置。</span>
-                  {panSouResult ? <TestResult result={panSouResult} /> : null}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="jying-api-key">聚影 API Key</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      id="jying-api-key"
-                      type="password"
-                      value={jyingApiKey}
-                      placeholder={form.jyingApiKeyConfigured ? "已保存，留空保持不变" : "填写聚影个人 API Key"}
-                      disabled={clearJyingApiKey}
-                      onChange={(event) => {
-                        setJyingApiKey(event.target.value);
-                        setJyingResult(null);
-                      }}
-                    />
-                    <Button
-                      size="sm"
-                      onClick={runJyingTest}
-                      disabled={jyingTesting || clearJyingApiKey || (!jyingApiKey.trim() && !form.jyingApiKeyConfigured)}
-                    >
-                      {jyingTesting ? <LoaderCircle className="size-4 animate-spin" /> : <KeyRound className="size-4" />}
-                      测试连接
-                    </Button>
-                  </div>
-                  <span className="text-[11px] text-ink-muted">
-                    使用聚影个人只读接口 X-API-Key；Key 只在服务端加密保存，不会回传到浏览器。
-                  </span>
-                  {form.jyingApiKeyConfigured ? (
-                    <label className="flex items-center gap-2 text-xs text-ink-secondary">
-                      <input
-                        type="checkbox"
-                        checked={clearJyingApiKey}
-                        onChange={(event) => {
-                          setClearJyingApiKey(event.target.checked);
-                          setJyingResult(null);
-                        }}
-                      />
-                      清除已保存的聚影 API Key
-                    </label>
-                  ) : null}
-                  {form.jyingEnabled && !jyingKeyAvailable ? (
-                    <span className="text-[11px] text-warning">已启用但尚未配置 Key；保存后巡检会跳过聚影，补上 Key 才会参与搜索。</span>
-                  ) : null}
-                  {jyingResult ? <TestResult result={jyingResult} /> : null}
-                </div>
-              )}
-              {error ? <p className="m-0 text-xs text-danger">{error}</p> : null}
-            </div>
-          ) : null}
-          <DialogFooter>
-            <Button variant="ghost" onClick={closeResourceDialog} disabled={pendingGroup !== null}>取消</Button>
-            <Button variant="primary" onClick={saveResourceDialog} disabled={pendingGroup !== null}>
-              {pendingGroup === "resources" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
-              保存
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {resourceSettingsPlugin ? (
+        <PluginSettingsDialog
+          plugin={resourceSettingsPlugin}
+          open
+          onOpenChange={(open) => {
+            if (!open) setResourceSettingsPlugin(null);
+          }}
+          onSaved={loadResourcePlugins}
+        />
+      ) : null}
 
       <Dialog open={pendingPreset !== null} onOpenChange={(open) => !open && setPendingPreset(null)}>
         <DialogContent>
@@ -1314,6 +1129,64 @@ function TestResult({ result }: { result: { ok: boolean; message: string } }) {
       {result.ok ? <CircleCheck className="mt-0.5 size-3.5 shrink-0" /> : <CircleX className="mt-0.5 size-3.5 shrink-0" />}
       <span>{result.message}</span>
     </span>
+  );
+}
+
+function ResourceSourceCard({ plugin, onClick }: { plugin: PluginRow; onClick: () => void }) {
+  const manifest = plugin.manifest;
+  const type = manifest.type;
+  const typeLabel = type ? (type === "resource-source" ? "资源来源" : type) : "";
+  return (
+    <Card className="h-[150px] min-w-0 max-w-[350px] overflow-hidden transition-colors hover:border-line-strong">
+      <button
+        type="button"
+        className="flex h-full w-full flex-col text-left focus-visible:outline-none"
+        onClick={onClick}
+      >
+        <div className="flex min-w-0 flex-1 gap-3 px-3 py-2.5">
+          <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="size-2 shrink-0 rounded-full bg-success"
+                role="img"
+                aria-label="已启用"
+                title="已启用"
+              />
+              <h2 className="m-0 min-w-0 flex-1 truncate text-[13px] font-semibold">{manifest.name}</h2>
+              <span className="shrink-0 rounded-full border border-line bg-surface-raised px-2 py-0.5 font-mono text-[11px] leading-4 text-ink-muted">
+                v{plugin.version}
+              </span>
+            </div>
+            <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+              <p className="mb-0 line-clamp-2 min-w-0 text-xs leading-4 text-ink-muted">
+                {manifest.description || "没有描述。"}
+              </p>
+              <PluginIcon
+                pluginId={plugin.id}
+                fallback={manifest.name}
+                className="size-10 shrink-0 rounded-[10px] object-cover text-sm"
+              />
+            </div>
+          </div>
+        </div>
+        <div className="flex h-9 shrink-0 items-center gap-2 border-t border-line bg-surface-inset/50 px-3">
+          {plugin.source === "builtin" ? (
+            <img src="/favicon.svg" alt="" className="size-5 shrink-0 rounded-full object-cover" />
+          ) : (
+            <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface-raised text-[10px] font-semibold text-ink-muted">
+              {(manifest.author || plugin.id).slice(0, 1).toUpperCase()}
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
+            {manifest.author || plugin.id}
+          </span>
+          {typeLabel ? <span className="shrink-0 text-xs text-ink-muted">{typeLabel}</span> : null}
+          <Badge variant={plugin.configured ? "success" : "warning"}>
+            {plugin.configured ? "已配置" : "未配置"}
+          </Badge>
+        </div>
+      </button>
+    </Card>
   );
 }
 

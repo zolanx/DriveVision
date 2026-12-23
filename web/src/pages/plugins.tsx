@@ -1,7 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import {
   Blocks,
-  ChevronDown,
   Copy,
   EllipsisVertical,
   ExternalLink,
@@ -14,7 +13,6 @@ import {
 import {
   addRepository,
   deleteRepository,
-  getPlugin,
   installRepositoryPlugin,
   listPlugins,
   listRepositories,
@@ -25,7 +23,6 @@ import {
   refreshRepository,
   resetPluginConfig,
   runPlugin,
-  savePluginConfig,
   setPluginEnabled,
   uninstallPlugin,
   type PluginInstallProgress,
@@ -48,13 +45,12 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
-import { Input, Label, Textarea } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { Input, Label } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/confirm-dialog";
-import { CronField } from "@/components/cron-field";
+import { PluginIcon } from "@/components/plugin-icon";
+import { PluginSettingsDialog } from "@/components/plugin-settings-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
-import { validateCron } from "@/lib/cron";
 import { cn } from "@/lib/utils";
 
 interface RepositoryPluginEntry {
@@ -82,45 +78,13 @@ interface MarketPlugin extends RepositoryPluginEntry {
   official: boolean;
 }
 
-function PluginIcon({
-  pluginId,
-  className,
-  fallback
-}: {
-  pluginId: string;
-  className?: string;
-  fallback?: string;
-}) {
-  const [visible, setVisible] = useState(true);
-  if (!visible) {
-    if (!fallback) return null;
-    return (
-      <span
-        className={cn(
-          "grid place-items-center bg-surface-raised font-semibold text-ink-muted",
-          className
-        )}
-      >
-        {fallback.slice(0, 1).toUpperCase()}
-      </span>
-    );
-  }
-  return (
-    <img
-      src={`/api/plugins/${pluginId}/icon`}
-      alt=""
-      className={className}
-      onError={() => setVisible(false)}
-    />
-  );
-}
-
 const pluginTypeLabels: Record<string, string> = {
   "metadata-provider": "元数据源",
   "cloud-client": "网盘客户端",
   "notification-channel": "通知",
   task: "任务",
   subscription: "订阅",
+  "resource-source": "资源来源",
   service: "服务"
 };
 
@@ -442,230 +406,6 @@ function PluginDataDialog({
                 setFrameError("");
               }}
             />
-          </>
-        )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function PluginSettingsDialog({
-  plugin,
-  open,
-  onOpenChange,
-  onSaved
-}: {
-  plugin: PluginRow;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onSaved: () => Promise<void>;
-}) {
-  const toast = useToast();
-  const [values, setValues] = useState<Record<string, unknown>>({});
-  const [secrets, setSecrets] = useState<Record<string, string>>({});
-  const [secretConfigured, setSecretConfigured] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    setLoading(true);
-    setError("");
-    setSecrets({});
-    getPlugin(plugin.id)
-      .then((row) => {
-        if (cancelled) return;
-        setValues(row.config?.values ?? {});
-        setSecretConfigured(row.config?.secretConfigured ?? {});
-      })
-      .catch((caught) => {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "加载失败");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, plugin.id]);
-
-  const fields = plugin.manifest.configFields ?? [];
-
-  const save = async () => {
-    for (const field of fields) {
-      if (field.type !== "cron") continue;
-      const message = validateCron(String(values[field.key] ?? field.defaultValue ?? ""));
-      if (message) {
-        const text = `${field.label}：${message}`;
-        setError(text);
-        toast.error(text);
-        return;
-      }
-    }
-    setSaving(true);
-    setError("");
-    try {
-      await savePluginConfig(plugin.id, { ...values, ...secrets });
-      setSecrets({});
-      toast.success("配置已保存");
-      const row = await getPlugin(plugin.id);
-      setValues(row.config?.values ?? {});
-      setSecretConfigured(row.config?.secretConfigured ?? {});
-      await onSaved();
-    } catch (caught) {
-      const message = caught instanceof Error ? caught.message : "保存失败";
-      setError(message);
-      toast.error(message);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => { if (!saving) onOpenChange(next); }}>
-      <DialogContent className="max-h-[85vh] w-[min(640px,calc(100vw-32px))] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>{plugin.manifest.name} 设置</DialogTitle>
-          <DialogDescription>只保存当前插件自身参数。</DialogDescription>
-        </DialogHeader>
-        {loading ? (
-          <Loading />
-        ) : (
-          <>
-            <ErrorBox message={error} />
-            <div className="grid gap-3 md:grid-cols-2">
-              {fields.map((field) => {
-                if (field.type === "cron") {
-                  return (
-                    <div className="flex flex-col gap-1.5" key={field.key}>
-                      <span className="text-xs font-medium text-ink-secondary">
-                        {field.label}
-                        {field.required ? <span className="text-danger"> *</span> : null}
-                      </span>
-                      <CronField
-                        label={field.label}
-                        value={String(values[field.key] ?? field.defaultValue ?? "")}
-                        help={field.help}
-                        onChange={(next) =>
-                          setValues((current) => ({ ...current, [field.key]: next }))
-                        }
-                      />
-                    </div>
-                  );
-                }
-                return (
-                <label
-                  className={`flex flex-col gap-1.5 ${field.type === "textarea" ? "md:col-span-2" : ""}`}
-                  key={field.key}
-                >
-                  <span className="text-xs font-medium text-ink-secondary">
-                    {field.label}
-                    {field.required ? <span className="text-danger"> *</span> : null}
-                  </span>
-                  {field.type === "boolean" ? (
-                    <div className="flex items-center gap-2">
-                      <Switch
-                        checked={Boolean(values[field.key] ?? field.defaultValue)}
-                        onCheckedChange={(checked) =>
-                          setValues((current) => ({ ...current, [field.key]: checked }))
-                        }
-                      />
-                      <span className="text-xs text-ink-muted">
-                        {Boolean(values[field.key] ?? field.defaultValue) ? "已启用" : "已停用"}
-                      </span>
-                    </div>
-                  ) : field.type === "select" && (field.options?.length ?? 0) > 0 ? (
-                    <div className="relative">
-                      <Input
-                        className="pr-9"
-                        value={
-                          field.secret
-                            ? secrets[field.key] ?? ""
-                            : String(values[field.key] ?? field.defaultValue ?? "")
-                        }
-                        placeholder={field.help || field.label}
-                        onChange={(event) =>
-                          field.secret
-                            ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
-                            : setValues((current) => ({ ...current, [field.key]: event.target.value }))
-                        }
-                      />
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <button
-                            type="button"
-                            className="absolute inset-y-0 right-0 grid w-9 place-items-center text-ink-muted hover:text-ink"
-                            aria-label={`选择${field.label}`}
-                          >
-                            <ChevronDown className="size-4" />
-                          </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="w-56">
-                          {(field.options ?? []).map((option) => (
-                            <DropdownMenuItem
-                              key={option}
-                              onSelect={() =>
-                                field.secret
-                                  ? setSecrets((current) => ({ ...current, [field.key]: option }))
-                                  : setValues((current) => ({ ...current, [field.key]: option }))
-                              }
-                            >
-                              {option}
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  ) : field.type === "textarea" ? (
-                    <Textarea
-                      value={
-                        field.secret
-                          ? secrets[field.key] ?? ""
-                          : String(values[field.key] ?? field.defaultValue ?? "")
-                      }
-                      placeholder={
-                        field.secret && secretConfigured[field.key]
-                          ? "已配置，留空不修改"
-                          : field.help
-                      }
-                      onChange={(event) =>
-                        field.secret
-                          ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
-                          : setValues((current) => ({ ...current, [field.key]: event.target.value }))
-                      }
-                    />
-                  ) : (
-                    <Input
-                      type={field.secret ? "password" : field.type === "number" ? "number" : "text"}
-                      value={
-                        field.secret
-                          ? secrets[field.key] ?? ""
-                          : String(values[field.key] ?? field.defaultValue ?? "")
-                      }
-                      placeholder={
-                        field.secret && secretConfigured[field.key]
-                          ? "已配置，留空不修改"
-                          : field.help
-                      }
-                      onChange={(event) =>
-                        field.secret
-                          ? setSecrets((current) => ({ ...current, [field.key]: event.target.value }))
-                          : setValues((current) => ({ ...current, [field.key]: event.target.value }))
-                      }
-                    />
-                  )}
-                </label>
-                );
-              })}
-            </div>
-            <div className="mt-5 flex justify-end">
-              <Button variant="primary" size="sm" disabled={saving} onClick={() => void save()}>
-                {saving ? <LoaderCircle className="animate-spin" /> : null}
-                {saving ? "保存中…" : "保存配置"}
-              </Button>
-            </div>
           </>
         )}
       </DialogContent>
