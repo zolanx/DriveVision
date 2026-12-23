@@ -92,7 +92,6 @@ services:
     depends_on:
       pansou:
         condition: service_healthy
-
 ```
 
 ### 3. 盘搜 + 盘影 + PostgreSQL
@@ -162,7 +161,6 @@ services:
         condition: service_healthy
       pansou:
         condition: service_healthy
-
 ```
 
 ## 配置

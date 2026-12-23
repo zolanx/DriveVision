@@ -26,11 +26,10 @@ RUN CGO_ENABLED=0 go build -trimpath \
 
 FROM alpine:3.20
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-RUN mkdir -p /data && chown 10001:10001 /data
+RUN mkdir -p /data
 COPY --from=build /out/drivevision /usr/local/bin/drivevision
-USER 10001:10001
-ENV DATA_DIR=/data
-ENV TZ=Asia/Shanghai
+ENV DATA_DIR=/data \
+    TZ=Asia/Shanghai
 VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
