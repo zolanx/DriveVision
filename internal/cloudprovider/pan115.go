@@ -11,11 +11,15 @@ import (
 )
 
 const (
-	pan115WebBase     = "https://webapi.115.com"
-	pan115UserBase    = "https://my.115.com"
-	pan115QRCodeBase  = "https://qrcodeapi.115.com"
 	pan115UserAgent   = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 	pan115QRUserAgent = "Mozilla/5.0 115Browser/27.0.5.7"
+)
+
+var (
+	pan115WebBase      = "https://webapi.115.com"
+	pan115UserBase     = "https://my.115.com"
+	pan115QRCodeBase   = "https://qrcodeapi.115.com"
+	pan115PassportBase = "https://passportapi.115.com"
 )
 
 type pan115Provider struct {
@@ -354,8 +358,12 @@ func (p *pan115Provider) LoginPoll(ctx context.Context, sessionID string) (*Logi
 	if session == nil || !session.valid() || session.get("uid") == "" {
 		return &LoginPollResult{Status: "expired"}, nil
 	}
-	query := url.Values{"uid": {session.get("uid")}, "time": {session.get("time")}, "sign": {session.get("sign")}}
+	query := url.Values{
+		"uid": {session.get("uid")}, "time": {session.get("time")},
+		"sign": {session.get("sign")}, "_": {fmt.Sprintf("%d", time.Now().Unix())},
+	}
 	client := newHTTPRequest("", "")
+	client.client.Timeout = 45 * time.Second
 	client.headers.Set("Accept", "application/json, text/plain, */*")
 	client.headers.Set("Referer", "https://115.com/")
 	client.headers.Set("User-Agent", pan115QRUserAgent)
@@ -367,7 +375,14 @@ func (p *pan115Provider) LoginPoll(ctx context.Context, sessionID string) (*Logi
 	if data == nil {
 		data = payload
 	}
-	status, _ := numberValue(data["status"])
+	status, hasStatus := numberValue(data["status"])
+	if !hasStatus {
+		if state, ok := numberValue(payload["state"]); ok && state == 0 {
+			p.sessions.remove(sessionID)
+			return &LoginPollResult{Status: "expired"}, nil
+		}
+		return &LoginPollResult{Status: "pending"}, nil
+	}
 	switch status {
 	case 0:
 		return &LoginPollResult{Status: "pending"}, nil
@@ -413,8 +428,8 @@ func (p *pan115Provider) exchangeLogin(ctx context.Context, sessionID string) (s
 	client.headers.Set("User-Agent", userAgent)
 	var payload map[string]any
 	status, err := client.form(ctx, http.MethodPost,
-		pan115QRCodeBase+"/app/1.0/"+url.PathEscape(clientName)+"/1.0/login/qrcode/",
-		url.Values{"account": {session.get("uid")}}, &payload)
+		pan115PassportBase+"/app/1.0/"+url.PathEscape(clientName)+"/1.0/login/qrcode",
+		url.Values{"account": {session.get("uid")}, "app": {clientName}}, &payload)
 	if err != nil {
 		return "", err
 	}
@@ -431,7 +446,11 @@ func (p *pan115Provider) exchangeLogin(ctx context.Context, sessionID string) (s
 	}
 	cookie := normalizePan115Cookie(rawCookie, session.get("uid"))
 	if cookie == "" {
-		return "", fail("CLOUD_CLIENT_AUTH_EXPIRED", "115 未返回有效登录凭据，请重新扫码。")
+		message := firstString(payload["error"], payload["message"], payload["msg"])
+		if message == "" {
+			message = "115 未返回有效登录凭据，请重新扫码。"
+		}
+		return "", fail("CLOUD_CLIENT_AUTH_EXPIRED", message)
 	}
 	return cookie, nil
 }

@@ -59,7 +59,7 @@ var builtinPlugins = []builtinPlugin{
 		config: []ConfigField{
 			{Key: "notificationRetentionDays", Label: "通知数据保留天数", Type: "number", Required: true, DefaultValue: 30, Help: "范围 1–365。"},
 		}},
-	{id: "pan115", name: "115", description: "115 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://115.com", "https://webapi.115.com", "https://qrcodeapi.115.com"}, dataView: true},
+	{id: "pan115", name: "115", description: "115 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://115.com", "https://webapi.115.com", "https://my.115.com", "https://qrcodeapi.115.com", "https://passportapi.115.com"}, dataView: true},
 	{id: "quark", name: "夸克", description: "夸克网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://drive.quark.cn", "https://pan.quark.cn", "https://uop.quark.cn"}, dataView: true},
 	{id: "uc", name: "UC", description: "UC 网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://pc-api.uc.cn", "https://drive.uc.cn", "https://api.open.uc.cn"}, dataView: true},
 	{id: "guangya", name: "光鸭", description: "光鸭网盘客户端。", version: "1.0.0", capability: "cloud-client", activation: "toggle", network: []string{"https://api.guangyapan.com", "https://account.guangyapan.com"}, dataView: true},
@@ -577,6 +577,17 @@ func builtinOptionalInt64(values map[string]any, key string) *int64 {
 
 func failBuiltin(code, message string) error {
 	return &HostError{Code: code, Message: message}
+}
+
+func providerError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var typed *cloudprovider.Error
+	if errors.As(err, &typed) {
+		return domain.NewError(typed.Code, typed.Message)
+	}
+	return err
 }
 
 func randomBytes(size int) string {

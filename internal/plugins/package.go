@@ -452,7 +452,7 @@ func (m *Manager) invoke(
 		return nil, err
 	}
 	if result, handled, builtinErr := m.invokeBuiltin(ctx, pluginID, method, encodedParams); handled {
-		return result, builtinErr
+		return result, providerError(builtinErr)
 	}
 	if row.PackagePath == nil {
 		return nil, domain.NewError("PLUGIN_NOT_INSTALLED", "插件包缺失。")
