@@ -813,6 +813,11 @@ export const openDesktopDataDir = () => post<{ ok: boolean }>("/api/desktop/open
 
 export const changeDesktopPort = (port: number) => post<DesktopPortResult>("/api/desktop/port", { port });
 
+export const getDesktopAutostart = () => get<{ enabled: boolean }>("/api/desktop/autostart");
+
+export const setDesktopAutostart = (enabled: boolean) =>
+  post<{ ok: boolean; enabled: boolean }>("/api/desktop/autostart", { enabled });
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {
     await post("/api/desktop/open-url", { url });

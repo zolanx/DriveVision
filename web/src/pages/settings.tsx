@@ -22,12 +22,14 @@ import {
 import {
   changeDesktopPort,
   clearMetadataCache,
+  getDesktopAutostart,
   getDesktopInfo,
   getSettings,
   listPlugins,
   openDesktopDataDir,
   rebuildStrm,
   saveSettings,
+  setDesktopAutostart,
   testProxy,
   triggerInspection,
   type MetadataProvider,
@@ -183,6 +185,8 @@ export default function SettingsPage() {
   const [portDialogOpen, setPortDialogOpen] = useState(false);
   const [changingPort, setChangingPort] = useState(false);
   const [portError, setPortError] = useState("");
+  const [autostart, setAutostart] = useState(false);
+  const [autostartBusy, setAutostartBusy] = useState(false);
   const [clearCacheOpen, setClearCacheOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [rebuildingStrm, setRebuildingStrm] = useState(false);
@@ -213,6 +217,11 @@ export default function SettingsPage() {
           setDesktopPort(info.port);
           setPortDraft(String(info.port));
         }
+      })
+      .catch(() => undefined);
+    getDesktopAutostart()
+      .then((info) => {
+        if (mountedRef.current) setAutostart(info.enabled);
       })
       .catch(() => undefined);
   }, [desktop]);
@@ -286,6 +295,19 @@ export default function SettingsPage() {
       setPortError(caught instanceof Error ? caught.message : "修改端口失败。");
     } finally {
       setChangingPort(false);
+    }
+  }
+
+  async function toggleAutostart(enabled: boolean) {
+    setAutostartBusy(true);
+    try {
+      const result = await setDesktopAutostart(enabled);
+      setAutostart(result.enabled);
+      toast.success(result.enabled ? "已开启开机自启。" : "已关闭开机自启。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "设置开机自启失败。");
+    } finally {
+      setAutostartBusy(false);
     }
   }
 
@@ -1155,6 +1177,22 @@ export default function SettingsPage() {
         </TabsContent>
         {desktop ? (
           <TabsContent value="desktop" className="space-y-4">
+            <Card className="p-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="m-0 text-[15px] font-semibold">开机自启</h2>
+                  <p className="mb-0 mt-1 text-xs text-ink-muted">
+                    登录 Windows 时自动在托盘启动，不显示主窗口；默认关闭。
+                  </p>
+                </div>
+                <Switch
+                  checked={autostart}
+                  disabled={autostartBusy}
+                  onCheckedChange={(checked) => void toggleAutostart(checked)}
+                  aria-label="开机自启"
+                />
+              </div>
+            </Card>
             <Card className="p-4">
               <h2 className="m-0 text-[15px] font-semibold">本地端口</h2>
               <p className="mb-4 mt-1 text-xs text-ink-muted">

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -441,5 +442,78 @@ func TestDesktopRejectsAppBaseUrlChange(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusBadRequest {
 		t.Fatalf("appBaseUrl change status = %d, want 400", response.StatusCode)
+	}
+}
+
+func TestDesktopAutostartEndpoints(t *testing.T) {
+	enabled := false
+	var calls []bool
+	server, _, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.AutostartStatus = func() (bool, error) { return enabled, nil }
+		mode.SetAutostart = func(value bool) error {
+			calls = append(calls, value)
+			enabled = value
+			return nil
+		}
+	})
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+
+	anonymous, err := client.Get(server.URL + "/api/desktop/autostart")
+	if err != nil {
+		t.Fatalf("anonymous autostart request: %v", err)
+	}
+	anonymous.Body.Close()
+	if anonymous.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous autostart status = %d, want 401", anonymous.StatusCode)
+	}
+
+	read := func() bool {
+		response := desktopRequest(t, client, http.MethodGet, server.URL+"/api/desktop/autostart", "", session, csrf, false)
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("autostart status = %d, want 200", response.StatusCode)
+		}
+		var payload struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode autostart: %v", err)
+		}
+		return payload.Enabled
+	}
+	if read() {
+		t.Fatal("autostart should default to disabled")
+	}
+
+	withoutCSRF := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/autostart", `{"enabled":true}`, session, csrf, false)
+	withoutCSRF.Body.Close()
+	if withoutCSRF.StatusCode != http.StatusForbidden {
+		t.Fatalf("autostart without CSRF = %d, want 403", withoutCSRF.StatusCode)
+	}
+
+	enable := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/autostart", `{"enabled":true}`, session, csrf, true)
+	enable.Body.Close()
+	if enable.StatusCode != http.StatusOK {
+		t.Fatalf("enable autostart status = %d, want 200", enable.StatusCode)
+	}
+	if !read() {
+		t.Fatal("autostart should be enabled")
+	}
+	if len(calls) != 1 || !calls[0] {
+		t.Fatalf("autostart calls = %v, want [true]", calls)
+	}
+}
+
+func TestDesktopAutostartFailureIsReported(t *testing.T) {
+	server, _, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.AutostartStatus = func() (bool, error) { return false, nil }
+		mode.SetAutostart = func(bool) error { return errors.New("registry denied") }
+	})
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+	response := desktopRequest(t, server.Client(), http.MethodPost, server.URL+"/api/desktop/autostart", `{"enabled":true}`, session, csrf, true)
+	response.Body.Close()
+	if response.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("autostart failure status = %d, want 500", response.StatusCode)
 	}
 }

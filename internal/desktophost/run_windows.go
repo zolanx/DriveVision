@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -25,8 +26,10 @@ import (
 )
 
 const (
-	appTitle         = "盘影"
-	singleInstanceID = "com.zolanx.drivevision.desktop"
+	appTitle            = "盘影"
+	singleInstanceID    = "com.zolanx.drivevision.desktop"
+	autostartIdentifier = "DriveVision"
+	autostartArgument   = "--autostart"
 )
 
 type host struct {
@@ -72,8 +75,10 @@ func Run() error {
 		closeHinted: desktopCfg.CloseHintShown,
 	}
 	h.desktop = &api.DesktopMode{
-		Bootstrap:     bootstrap,
-		OnPortChanged: h.rebind,
+		Bootstrap:       bootstrap,
+		OnPortChanged:   h.rebind,
+		AutostartStatus: h.autostartStatus,
+		SetAutostart:    h.setAutostart,
 	}
 
 	app := application.New(application.Options{
@@ -96,9 +101,15 @@ func Run() error {
 	h.app = app
 	h.setupTray()
 
+	autostartLaunch := isAutostartLaunch(os.Args[1:])
 	startErr := h.startRuntime(h.addr())
 	if startErr == nil {
-		h.openMainWindow()
+		h.mu.Lock()
+		showWindow := !autostartLaunch || h.pendingFocus
+		h.mu.Unlock()
+		if showWindow {
+			h.openMainWindow()
+		}
 	} else if isAddrInUse(startErr) {
 		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 			go h.showPortConflictDialog()
@@ -255,14 +266,6 @@ func (h *host) openMainWindow() {
 }
 
 func (h *host) focusWindow() {
-	h.mu.Lock()
-	window := h.window
-	if window == nil {
-		h.pendingFocus = true
-		h.mu.Unlock()
-		return
-	}
-	h.mu.Unlock()
 	h.showMainWindow()
 }
 
@@ -279,8 +282,16 @@ func (h *host) setupTray() {
 func (h *host) showMainWindow() {
 	h.mu.Lock()
 	window := h.window
+	runtime := h.runtime
 	h.mu.Unlock()
 	if window == nil {
+		if runtime == nil {
+			h.mu.Lock()
+			h.pendingFocus = true
+			h.mu.Unlock()
+			return
+		}
+		h.openMainWindow()
 		return
 	}
 	if window.IsMinimised() {
@@ -288,6 +299,29 @@ func (h *host) showMainWindow() {
 	}
 	window.Show()
 	window.Focus()
+}
+
+func isAutostartLaunch(args []string) bool {
+	for _, arg := range args {
+		if arg == autostartArgument {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *host) autostartStatus() (bool, error) {
+	return h.app.Autostart.IsEnabled()
+}
+
+func (h *host) setAutostart(enabled bool) error {
+	if enabled {
+		return h.app.Autostart.EnableWithOptions(application.AutostartOptions{
+			Identifier: autostartIdentifier,
+			Arguments:  []string{autostartArgument},
+		})
+	}
+	return h.app.Autostart.Disable()
 }
 
 func (h *host) hideToTray() {

@@ -64,6 +64,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/desktop/open-data-dir", s.handleDesktopOpenDataDir)
 		mux.HandleFunc("POST /api/desktop/open-url", s.handleDesktopOpenURL)
 		mux.HandleFunc("POST /api/desktop/port", s.handleDesktopSetPort)
+		mux.HandleFunc("GET /api/desktop/autostart", s.handleDesktopAutostart)
+		mux.HandleFunc("POST /api/desktop/autostart", s.handleDesktopSetAutostart)
 	}
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)

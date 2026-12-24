@@ -16,10 +16,12 @@ type BootstrapRedeemer interface {
 
 // DesktopMode enables the Windows desktop security boundary on a Server.
 type DesktopMode struct {
-	Bootstrap     BootstrapRedeemer
-	OpenDataDir   func(path string) error
-	OpenURL       func(rawURL string) error
-	OnPortChanged func(port int)
+	Bootstrap       BootstrapRedeemer
+	OpenDataDir     func(path string) error
+	OpenURL         func(rawURL string) error
+	OnPortChanged   func(port int)
+	AutostartStatus func() (bool, error)
+	SetAutostart    func(enabled bool) error
 }
 
 func (s *Server) desktopGuard(next http.Handler) http.Handler {
@@ -183,4 +185,48 @@ func (s *Server) handleDesktopOpenURL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleDesktopAutostart(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSession(w, r); !ok {
+		return
+	}
+	enabled := false
+	if s.Desktop.AutostartStatus != nil {
+		value, err := s.Desktop.AutostartStatus()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "读取开机自启状态失败。")
+			return
+		}
+		enabled = value
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled})
+}
+
+type desktopAutostartRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+func (s *Server) handleDesktopSetAutostart(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireCSRF(w, r, session) {
+		return
+	}
+	var input desktopAutostartRequest
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无效。")
+		return
+	}
+	if s.Desktop.SetAutostart == nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "当前环境不支持开机自启。")
+		return
+	}
+	if err := s.Desktop.SetAutostart(input.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, "AUTOSTART_FAILED", "设置开机自启失败："+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": input.Enabled})
 }
