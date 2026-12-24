@@ -1,0 +1,58 @@
+name: Release Windows desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to attach the Windows installer to (for example v1.10.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Check version metadata
+        run: node scripts/sync-version.mjs --check
+      - name: Install NSIS
+        run: choco install nsis --no-progress -y
+      - name: Build internal preview installer
+        shell: pwsh
+        run: ./scripts/build-installer.ps1 -Channel internal-preview
+      - name: Smoke test installer
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath internal/version/VERSION -Raw).Trim()
+          ./scripts/smoke-installer.ps1 -Installer "dist/windows/DriveVision-$version-internal-setup.exe"
+      - name: Publish GitHub Release assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          $version = (Get-Content -LiteralPath internal/version/VERSION -Raw).Trim()
+          $exe = "dist/windows/DriveVision-$version-internal-setup.exe"
+          $notes = "dist/windows/DriveVision-$version-internal-preview-notes.md"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "盘影 DriveVision $version 内部预览（未签名）" --notes-file $notes
+          }
+          gh release upload $tag $exe $notes --clobber
