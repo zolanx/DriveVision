@@ -75,6 +75,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("POST /api/desktop/backup", s.handleDesktopCreateBackup)
 		mux.HandleFunc("POST /api/desktop/restore/pick-file", s.handleDesktopPickRestoreFile)
 		mux.HandleFunc("POST /api/desktop/restore", s.handleDesktopRestore)
+		mux.HandleFunc("POST /api/desktop/diagnostics/pick-destination", s.handleDesktopPickDiagnosticsDestination)
+		mux.HandleFunc("POST /api/desktop/diagnostics", s.handleDesktopExportDiagnostics)
 	}
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)

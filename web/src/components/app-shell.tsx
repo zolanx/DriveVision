@@ -39,6 +39,7 @@ import {
 import { ThemePanel } from "@/components/theme-panel";
 import { NotificationBell } from "@/components/notification-bell";
 import { DesktopNotificationToasts } from "@/components/desktop-notification-toasts";
+import { DiagnosticsExportButton } from "@/components/diagnostics-export-button";
 import { cn } from "@/lib/utils";
 
 const primaryGroups = [
@@ -331,6 +332,11 @@ export function AppShell({
               <dt className="text-ink-muted">数据库类型</dt>
               <dd className="m-0">{databaseType(health.dialect)}</dd>
             </dl>
+          ) : null}
+          {session.desktop ? (
+            <div className="mt-4 flex justify-end">
+              <DiagnosticsExportButton size="sm" />
+            </div>
           ) : null}
         </DialogContent>
       </Dialog>

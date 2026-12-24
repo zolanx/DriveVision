@@ -25,12 +25,14 @@ type DesktopMode struct {
 	SetAutostart    func(enabled bool) error
 	PickFolder      func() (string, error)
 
-	NotificationPrefs       func() (desktop.NotificationPrefs, error)
-	SetNotificationPrefs    func(prefs desktop.NotificationPrefs) error
-	ForegroundNotifications func(after int64) ([]desktop.ForegroundNotification, int64)
-	PickBackupDestination   func() (string, error)
-	PickRestoreFile         func() (string, error)
-	ApplyRestore            func(stagedDir string)
+	NotificationPrefs         func() (desktop.NotificationPrefs, error)
+	SetNotificationPrefs      func(prefs desktop.NotificationPrefs) error
+	ForegroundNotifications   func(after int64) ([]desktop.ForegroundNotification, int64)
+	PickBackupDestination     func() (string, error)
+	PickRestoreFile           func() (string, error)
+	ApplyRestore              func(stagedDir string)
+	PickDiagnosticDestination func() (string, error)
+	DiagnosticSecrets         func() []string
 
 	backupMu sync.Mutex
 }

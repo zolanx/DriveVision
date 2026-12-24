@@ -25,6 +25,7 @@ import (
 	"github.com/zolanx/drivevision/internal/backup"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/desktop"
+	"github.com/zolanx/drivevision/internal/diagnostics"
 	"github.com/zolanx/drivevision/internal/domain"
 )
 
@@ -97,11 +98,13 @@ func Run() error {
 		NotificationPrefs: func() (desktop.NotificationPrefs, error) {
 			return h.notificationPrefs(), nil
 		},
-		SetNotificationPrefs:    h.setNotificationPrefs,
-		ForegroundNotifications: h.foregroundNotifications,
-		PickBackupDestination:   h.pickBackupDestination,
-		PickRestoreFile:         h.pickRestoreFile,
-		ApplyRestore:            h.applyRestore,
+		SetNotificationPrefs:      h.setNotificationPrefs,
+		ForegroundNotifications:   h.foregroundNotifications,
+		PickBackupDestination:     h.pickBackupDestination,
+		PickRestoreFile:           h.pickRestoreFile,
+		ApplyRestore:              h.applyRestore,
+		PickDiagnosticDestination: h.pickDiagnosticDestination,
+		DiagnosticSecrets:         h.diagnosticSecrets,
 	}
 
 	notifier := notifications.New()
@@ -408,6 +411,26 @@ func (h *host) pickRestoreFile() (string, error) {
 		AddFilter("盘影加密备份 (*.dvbackup)", "*"+backup.BackupExtension).
 		SetTitle("选择要恢复的备份").
 		PromptForSingleSelection()
+}
+
+func (h *host) pickDiagnosticDestination() (string, error) {
+	defaultName := "drivevision-diagnostics-" + time.Now().Format("20060102-150405") + diagnostics.ZipExtension
+	dialog := h.app.Dialog.SaveFile()
+	dialog.SetOptions(&application.SaveFileDialogOptions{
+		Title:                "保存诊断包",
+		Filename:             defaultName,
+		ButtonText:           "保存诊断包",
+		CanCreateDirectories: true,
+		Filters: []application.FileFilter{{
+			DisplayName: "诊断包 (*.zip)",
+			Pattern:     "*" + diagnostics.ZipExtension,
+		}},
+	})
+	return dialog.PromptForSingleSelection()
+}
+
+func (h *host) diagnosticSecrets() []string {
+	return []string{h.bootstrap.Code()}
 }
 
 func (h *host) hideToTray() {

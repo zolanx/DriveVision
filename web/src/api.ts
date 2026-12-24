@@ -56,6 +56,13 @@ export interface DesktopBackupResult {
   createdAt: string;
 }
 
+export interface DesktopDiagnosticsResult {
+  ok: boolean;
+  path: string;
+  size: number;
+  createdAt: string;
+}
+
 export interface DesktopPortResult {
   ok: boolean;
   port: number;
@@ -870,6 +877,12 @@ export const pickDesktopRestoreFile = () =>
 
 export const restoreDesktopBackup = (path: string, password: string) =>
   post<{ ok: boolean; status: string }>("/api/desktop/restore", { path, password });
+
+export const pickDesktopDiagnosticDestination = () =>
+  post<{ path: string }>("/api/desktop/diagnostics/pick-destination");
+
+export const exportDesktopDiagnostics = (path: string) =>
+  post<DesktopDiagnosticsResult>("/api/desktop/diagnostics", { path });
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {

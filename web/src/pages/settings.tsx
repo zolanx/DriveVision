@@ -69,6 +69,7 @@ import { NamingPartsBuilder } from "@/components/settings-naming";
 import { NotificationSettingsPanel } from "@/components/settings-notifications";
 import { PluginIcon } from "@/components/plugin-icon";
 import { PluginSettingsDialog } from "@/components/plugin-settings-dialog";
+import { DiagnosticsExportButton } from "@/components/diagnostics-export-button";
 
 const tabs = [
   { id: "system", label: "系统", icon: Settings2 },
@@ -1478,6 +1479,13 @@ export default function SettingsPage() {
                   </span>
                 ) : null}
               </div>
+            </Card>
+            <Card className="p-4">
+              <h2 className="m-0 text-[15px] font-semibold">诊断包</h2>
+              <p className="mb-4 mt-1 text-xs text-ink-muted">
+                导出日志、版本信息与脱敏运行摘要，用于排查问题。诊断包不包含密钥、令牌、password、Cookie、账号凭据、数据库连接或环境变量，也不会自动上传。
+              </p>
+              <DiagnosticsExportButton variant="primary" size="sm" />
             </Card>
             <Card className="p-4">
               <h2 className="m-0 text-[15px] font-semibold">数据目录</h2>
