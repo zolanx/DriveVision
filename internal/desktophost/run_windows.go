@@ -18,11 +18,13 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/zolanx/drivevision/internal/api"
 	"github.com/zolanx/drivevision/internal/appruntime"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/desktop"
+	"github.com/zolanx/drivevision/internal/domain"
 )
 
 const (
@@ -46,6 +48,16 @@ type host struct {
 	pendingFocus bool
 	windowCfg    desktop.WindowState
 	closeHinted  bool
+
+	windowLoaded bool
+	pendingRoute string
+
+	notifier      *notifications.NotificationService
+	notifMu       sync.Mutex
+	notifPrefs    desktop.NotificationPrefs
+	notifReady    bool
+	pendingNative []desktop.ForegroundNotification
+	foreground    desktop.ForegroundQueue
 }
 
 func Run() error {
@@ -73,6 +85,7 @@ func Run() error {
 		bootstrap:   bootstrap,
 		windowCfg:   desktopCfg.Window,
 		closeHinted: desktopCfg.CloseHintShown,
+		notifPrefs:  desktopCfg.Notifications,
 	}
 	h.desktop = &api.DesktopMode{
 		Bootstrap:       bootstrap,
@@ -80,11 +93,20 @@ func Run() error {
 		AutostartStatus: h.autostartStatus,
 		SetAutostart:    h.setAutostart,
 		PickFolder:      h.pickFolder,
+		NotificationPrefs: func() (desktop.NotificationPrefs, error) {
+			return h.notificationPrefs(), nil
+		},
+		SetNotificationPrefs:    h.setNotificationPrefs,
+		ForegroundNotifications: h.foregroundNotifications,
 	}
 
+	notifier := notifications.New()
 	app := application.New(application.Options{
 		Name:        "DriveVision",
 		Description: "盘影 DriveVision",
+		Services: []application.Service{
+			application.NewService(notifier),
+		},
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: singleInstanceID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
@@ -100,6 +122,11 @@ func Run() error {
 		},
 	})
 	h.app = app
+	h.notifier = notifier
+	notifier.OnNotificationResponse(h.handleNotificationClick)
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		h.flushPendingNativeNotifications()
+	})
 	h.setupTray()
 
 	autostartLaunch := isAutostartLaunch(os.Args[1:])
@@ -109,7 +136,7 @@ func Run() error {
 		showWindow := !autostartLaunch || h.pendingFocus
 		h.mu.Unlock()
 		if showWindow {
-			h.openMainWindow()
+			h.openMainWindow("")
 		}
 	} else if isAddrInUse(startErr) {
 		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
@@ -151,6 +178,9 @@ func (h *host) startRuntime(addr string) error {
 		Logger:  logger,
 		LogFile: logFile,
 		Desktop: h.desktop,
+		Notify: func(view domain.NotificationView) {
+			go h.handleNotification(view)
+		},
 	})
 	startCtx, startCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	err = runtime.Start(startCtx)
@@ -223,7 +253,7 @@ func (h *host) rebind(port int) {
 	}
 }
 
-func (h *host) openMainWindow() {
+func (h *host) openMainWindow(next string) {
 	h.mu.Lock()
 	runtime := h.runtime
 	state := h.windowCfg
@@ -231,7 +261,14 @@ func (h *host) openMainWindow() {
 	if runtime == nil {
 		return
 	}
+	if err := h.bootstrap.Refresh(); err != nil {
+		h.logNotificationError("refresh desktop bootstrap code", err)
+		return
+	}
 	bootstrapURL := runtime.BaseURL() + "/desktop/bootstrap?code=" + url.QueryEscape(h.bootstrap.Code())
+	if next != "" {
+		bootstrapURL += "&next=" + url.QueryEscape(next)
+	}
 	options := application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     appTitle,
@@ -253,11 +290,15 @@ func (h *host) openMainWindow() {
 		e.Cancel()
 		h.hideToTray()
 	})
+	created.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
+		h.onWindowNavigated()
+	})
 	if state.Maximised {
 		created.Maximise()
 	}
 	h.mu.Lock()
 	h.window = created
+	h.windowLoaded = false
 	focus := h.pendingFocus
 	h.pendingFocus = false
 	h.mu.Unlock()
@@ -292,7 +333,7 @@ func (h *host) showMainWindow() {
 			h.mu.Unlock()
 			return
 		}
-		h.openMainWindow()
+		h.openMainWindow("")
 		return
 	}
 	if window.IsMinimised() {
@@ -441,7 +482,7 @@ func (h *host) retryStart() {
 		h.showErrorDialog("盘影无法启动", err.Error())
 		return
 	}
-	h.openMainWindow()
+	h.openMainWindow("")
 }
 
 func (h *host) showPortConflictDialog() {
@@ -548,4 +589,152 @@ func isAddrInUse(err error) bool {
 	text := strings.ToLower(err.Error())
 	return strings.Contains(text, "only one usage of each socket address") ||
 		strings.Contains(text, "address already in use")
+}
+
+func (h *host) notificationPrefs() desktop.NotificationPrefs {
+	h.notifMu.Lock()
+	defer h.notifMu.Unlock()
+	return h.notifPrefs
+}
+
+func (h *host) setNotificationPrefs(prefs desktop.NotificationPrefs) error {
+	if err := desktop.SaveNotificationPrefs(h.dataDir, prefs); err != nil {
+		return err
+	}
+	h.notifMu.Lock()
+	h.notifPrefs = prefs
+	h.notifMu.Unlock()
+	return nil
+}
+
+func (h *host) foregroundNotifications(after int64) ([]desktop.ForegroundNotification, int64) {
+	return h.foreground.Since(after)
+}
+
+func (h *host) handleNotification(view domain.NotificationView) {
+	if !desktop.NotificationWanted(h.notificationPrefs(), view.EventCode, view.Severity) {
+		return
+	}
+	linkPath := ""
+	if view.LinkPath != nil {
+		linkPath = *view.LinkPath
+	}
+	item := desktop.ForegroundNotification{
+		ID: view.ID, EventCode: view.EventCode, Severity: view.Severity,
+		Title: view.Title, Body: view.Body, LinkPath: linkPath, CreatedAt: view.CreatedAt,
+	}
+	h.notifMu.Lock()
+	if !h.notifReady {
+		h.pendingNative = append(h.pendingNative, item)
+		h.notifMu.Unlock()
+		return
+	}
+	h.notifMu.Unlock()
+	if h.windowFocused() {
+		h.foreground.Add(item)
+		return
+	}
+	h.sendNativeNotification(item)
+}
+
+func (h *host) flushPendingNativeNotifications() {
+	h.notifMu.Lock()
+	h.notifReady = true
+	pending := h.pendingNative
+	h.pendingNative = nil
+	h.notifMu.Unlock()
+	for _, item := range pending {
+		if h.windowFocused() {
+			h.foreground.Add(item)
+			continue
+		}
+		h.sendNativeNotification(item)
+	}
+}
+
+func (h *host) windowFocused() bool {
+	h.mu.Lock()
+	window := h.window
+	h.mu.Unlock()
+	return window != nil && window.IsFocused()
+}
+
+func (h *host) sendNativeNotification(item desktop.ForegroundNotification) {
+	if h.notifier == nil {
+		return
+	}
+	options := notifications.NotificationOptions{
+		ID:    fmt.Sprintf("drivevision-%d", item.ID),
+		Title: item.Title,
+		Body:  item.Body,
+		Data: map[string]any{
+			"notificationId": item.ID,
+			"linkPath":       item.LinkPath,
+		},
+	}
+	if item.Severity == "info" {
+		options.InterruptionLevel = notifications.InterruptionLevelPassive
+	}
+	if err := h.notifier.SendNotification(options); err != nil {
+		h.logNotificationError("send Windows notification", err)
+	}
+}
+
+func (h *host) handleNotificationClick(result notifications.NotificationResult) {
+	if result.Error != nil {
+		h.logNotificationError("decode Windows notification click", result.Error)
+		return
+	}
+	path := "/notifications"
+	if raw, ok := result.Response.UserInfo["linkPath"].(string); ok {
+		path = desktop.SafeLocalPath(raw, "/notifications")
+	}
+	h.openFromNotification(path)
+}
+
+func (h *host) openFromNotification(path string) {
+	h.mu.Lock()
+	runtime := h.runtime
+	window := h.window
+	loaded := h.windowLoaded
+	if window != nil && !loaded {
+		h.pendingRoute = path
+	}
+	h.mu.Unlock()
+	if runtime == nil {
+		return
+	}
+	if window == nil {
+		h.openMainWindow(path)
+		return
+	}
+	h.showMainWindow()
+	if loaded {
+		h.navigateTo(window, path)
+	}
+}
+
+func (h *host) onWindowNavigated() {
+	h.mu.Lock()
+	h.windowLoaded = true
+	route := h.pendingRoute
+	h.pendingRoute = ""
+	window := h.window
+	h.mu.Unlock()
+	if route != "" && window != nil {
+		h.navigateTo(window, route)
+	}
+}
+
+func (h *host) navigateTo(window *application.WebviewWindow, path string) {
+	window.ExecJS("window.location.assign(" + strconv.Quote(path) + ");")
+}
+
+func (h *host) logNotificationError(message string, err error) {
+	h.mu.Lock()
+	logger := h.logger
+	h.mu.Unlock()
+	if logger != nil {
+		logger.Warn(message, "error", err)
+	}
 }

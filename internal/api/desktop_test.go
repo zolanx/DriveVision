@@ -590,3 +590,143 @@ func TestDesktopPickFolder(t *testing.T) {
 		t.Fatalf("selected path = %q, want %q", payload.Path, selected)
 	}
 }
+
+func TestDesktopNotificationPrefsEndpoints(t *testing.T) {
+	prefs := desktop.DefaultNotificationPrefs()
+	server, _, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.NotificationPrefs = func() (desktop.NotificationPrefs, error) { return prefs, nil }
+		mode.SetNotificationPrefs = func(value desktop.NotificationPrefs) error {
+			prefs = value
+			return nil
+		}
+	})
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+
+	anonymous, err := client.Get(server.URL + "/api/desktop/notifications")
+	if err != nil {
+		t.Fatalf("anonymous notification prefs request: %v", err)
+	}
+	anonymous.Body.Close()
+	if anonymous.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous notification prefs status = %d, want 401", anonymous.StatusCode)
+	}
+
+	read := func() desktop.NotificationPrefs {
+		response := desktopRequest(t, client, http.MethodGet, server.URL+"/api/desktop/notifications", "", session, csrf, false)
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("read notification prefs status = %d, want 200", response.StatusCode)
+		}
+		var payload desktop.NotificationPrefs
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode notification prefs: %v", err)
+		}
+		return payload
+	}
+	if got := read(); got != desktop.DefaultNotificationPrefs() {
+		t.Fatalf("default notification prefs = %+v", got)
+	}
+
+	withoutCSRF := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/notifications",
+		`{"enabled":true,"warning":false,"error":true,"taskComplete":false}`, session, csrf, false)
+	withoutCSRF.Body.Close()
+	if withoutCSRF.StatusCode != http.StatusForbidden {
+		t.Fatalf("notification prefs without CSRF = %d, want 403", withoutCSRF.StatusCode)
+	}
+
+	saved := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/notifications",
+		`{"enabled":true,"warning":false,"error":true,"taskComplete":false}`, session, csrf, true)
+	saved.Body.Close()
+	if saved.StatusCode != http.StatusOK {
+		t.Fatalf("save notification prefs status = %d, want 200", saved.StatusCode)
+	}
+	want := desktop.NotificationPrefs{Enabled: true, Warning: false, Error: true, TaskComplete: false}
+	if prefs != want {
+		t.Fatalf("saved notification prefs = %+v, want %+v", prefs, want)
+	}
+	if got := read(); got != want {
+		t.Fatalf("read notification prefs = %+v, want %+v", got, want)
+	}
+}
+
+func TestDesktopForegroundNotificationFeed(t *testing.T) {
+	queue := &desktop.ForegroundQueue{}
+	queue.Add(desktop.ForegroundNotification{
+		ID: 7, EventCode: "organize.finished", Severity: "info", Title: "整理完成", LinkPath: "/tasks/organize/7",
+	})
+	server, _, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.ForegroundNotifications = func(after int64) ([]desktop.ForegroundNotification, int64) {
+			return queue.Since(after)
+		}
+	})
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+
+	anonymous, err := client.Get(server.URL + "/api/desktop/notifications/foreground")
+	if err != nil {
+		t.Fatalf("anonymous foreground feed request: %v", err)
+	}
+	anonymous.Body.Close()
+	if anonymous.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous foreground feed status = %d, want 401", anonymous.StatusCode)
+	}
+
+	read := func(query string) ([]desktop.ForegroundNotification, int64) {
+		response := desktopRequest(t, client, http.MethodGet, server.URL+"/api/desktop/notifications/foreground"+query, "", session, csrf, false)
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("foreground feed status = %d, want 200", response.StatusCode)
+		}
+		var payload struct {
+			Items  []desktop.ForegroundNotification `json:"items"`
+			Cursor int64                            `json:"cursor"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode foreground feed: %v", err)
+		}
+		return payload.Items, payload.Cursor
+	}
+
+	items, cursor := read("")
+	if len(items) != 0 || cursor != 1 {
+		t.Fatalf("initial foreground feed = %+v, cursor %d; want empty cursor 1", items, cursor)
+	}
+	items, cursor = read("?after=0")
+	if len(items) != 1 || items[0].ID != 7 || items[0].LinkPath != "/tasks/organize/7" || cursor != 1 {
+		t.Fatalf("foreground feed after=0 = %+v, cursor %d", items, cursor)
+	}
+	items, cursor = read("?after=1")
+	if len(items) != 0 || cursor != 1 {
+		t.Fatalf("foreground feed after=1 = %+v, cursor %d; want no new items", items, cursor)
+	}
+}
+
+func TestDesktopBootstrapHonorsSafeNextPath(t *testing.T) {
+	cases := []struct {
+		next string
+		want string
+	}{
+		{"%2Ftasks%2F3", "/tasks/3"},
+		{"%2F%2Fevil.example", "/"},
+		{"https%3A%2F%2Fevil.example", "/"},
+		{"", "/"},
+	}
+	for _, testCase := range cases {
+		server, _, bootstrap := testDesktopServer(t)
+		client := server.Client()
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		response, err := client.Get(server.URL + "/desktop/bootstrap?code=" + bootstrap.Code() + "&next=" + testCase.next)
+		if err != nil {
+			t.Fatalf("bootstrap request: %v", err)
+		}
+		location := response.Header.Get("Location")
+		response.Body.Close()
+		if response.StatusCode != http.StatusFound {
+			t.Fatalf("bootstrap status = %d, want 302", response.StatusCode)
+		}
+		if location != testCase.want {
+			t.Fatalf("bootstrap next %q redirected to %q, want %q", testCase.next, location, testCase.want)
+		}
+	}
+}

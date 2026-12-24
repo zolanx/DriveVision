@@ -33,6 +33,7 @@ type Options struct {
 	Logger  *slog.Logger
 	LogFile io.Closer
 	Desktop *api.DesktopMode
+	Notify  func(domain.NotificationView)
 }
 
 type Runtime struct {
@@ -40,6 +41,7 @@ type Runtime struct {
 	logger  *slog.Logger
 	logFile io.Closer
 	desktop *api.DesktopMode
+	notify  func(domain.NotificationView)
 
 	lifecycleMu  sync.Mutex
 	mu           sync.Mutex
@@ -70,6 +72,7 @@ func New(opts Options) *Runtime {
 		logger:  logger,
 		logFile: opts.LogFile,
 		desktop: opts.Desktop,
+		notify:  opts.Notify,
 	}
 }
 

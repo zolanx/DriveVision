@@ -46,3 +46,26 @@ func TestBootstrapRequiresPositiveTTL(t *testing.T) {
 		t.Fatal("expected error for zero ttl")
 	}
 }
+
+func TestBootstrapRefreshIssuesFreshCode(t *testing.T) {
+	now := time.Unix(1000, 0)
+	bootstrap, err := newBootstrap(time.Minute, func() time.Time { return now })
+	if err != nil {
+		t.Fatalf("new bootstrap: %v", err)
+	}
+	old := bootstrap.Code()
+	now = now.Add(2 * time.Minute)
+	if err := bootstrap.Refresh(); err != nil {
+		t.Fatalf("refresh bootstrap: %v", err)
+	}
+	fresh := bootstrap.Code()
+	if fresh == "" || fresh == old {
+		t.Fatalf("refreshed code = %q, want a new code", fresh)
+	}
+	if bootstrap.Redeem(old) {
+		t.Fatal("old code was accepted after refresh")
+	}
+	if !bootstrap.Redeem(fresh) {
+		t.Fatal("refreshed code was rejected")
+	}
+}

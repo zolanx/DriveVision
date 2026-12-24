@@ -31,6 +31,24 @@ export interface DesktopInfo {
   checklistDismissed: boolean;
 }
 
+export interface DesktopNotificationPrefs {
+  enabled: boolean;
+  warning: boolean;
+  error: boolean;
+  taskComplete: boolean;
+}
+
+export interface DesktopForegroundNotification {
+  seq: number;
+  id: number;
+  eventCode: string;
+  severity: NotificationSeverity;
+  title: string;
+  body: string;
+  linkPath?: string;
+  createdAt: string;
+}
+
 export interface DesktopPortResult {
   ok: boolean;
   port: number;
@@ -822,6 +840,17 @@ export const setDesktopAutostart = (enabled: boolean) =>
 export const dismissDesktopChecklist = () => post<{ ok: boolean }>("/api/desktop/checklist/dismiss");
 
 export const pickDesktopFolder = () => post<{ path: string }>("/api/desktop/pick-folder");
+
+export const getDesktopNotificationPrefs = () =>
+  get<DesktopNotificationPrefs>("/api/desktop/notifications");
+
+export const setDesktopNotificationPrefs = (prefs: DesktopNotificationPrefs) =>
+  post<{ ok: boolean; preferences: DesktopNotificationPrefs }>("/api/desktop/notifications", prefs);
+
+export const desktopForegroundNotifications = (after: number) =>
+  get<{ items: DesktopForegroundNotification[]; cursor: number }>(
+    `/api/desktop/notifications/foreground?after=${after}`
+  );
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {

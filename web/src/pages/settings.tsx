@@ -25,6 +25,7 @@ import {
   clearMetadataCache,
   getDesktopAutostart,
   getDesktopInfo,
+  getDesktopNotificationPrefs,
   getSettings,
   listPlugins,
   openDesktopDataDir,
@@ -32,8 +33,10 @@ import {
   rebuildStrm,
   saveSettings,
   setDesktopAutostart,
+  setDesktopNotificationPrefs,
   testProxy,
   triggerInspection,
+  type DesktopNotificationPrefs,
   type MetadataProvider,
   type NamingPart,
   type PluginRow,
@@ -193,6 +196,13 @@ export default function SettingsPage() {
   const [portError, setPortError] = useState("");
   const [autostart, setAutostart] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
+  const [notificationPrefs, setNotificationPrefs] = useState<DesktopNotificationPrefs>({
+    enabled: true,
+    warning: true,
+    error: true,
+    taskComplete: true
+  });
+  const [notificationPrefsBusy, setNotificationPrefsBusy] = useState(false);
   const [pickingFolder, setPickingFolder] = useState(false);
   const [clearCacheOpen, setClearCacheOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
@@ -229,6 +239,11 @@ export default function SettingsPage() {
     getDesktopAutostart()
       .then((info) => {
         if (mountedRef.current) setAutostart(info.enabled);
+      })
+      .catch(() => undefined);
+    getDesktopNotificationPrefs()
+      .then((info) => {
+        if (mountedRef.current) setNotificationPrefs(info);
       })
       .catch(() => undefined);
   }, [desktop]);
@@ -315,6 +330,19 @@ export default function SettingsPage() {
       toast.error(caught instanceof Error ? caught.message : "设置开机自启失败。");
     } finally {
       setAutostartBusy(false);
+    }
+  }
+
+  async function saveNotificationPrefs(next: DesktopNotificationPrefs) {
+    setNotificationPrefsBusy(true);
+    try {
+      const result = await setDesktopNotificationPrefs(next);
+      setNotificationPrefs(result.preferences);
+      toast.success("桌面通知设置已保存。");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "保存桌面通知设置失败。");
+    } finally {
+      setNotificationPrefsBusy(false);
     }
   }
 
@@ -1229,6 +1257,47 @@ export default function SettingsPage() {
                   onCheckedChange={(checked) => void toggleAutostart(checked)}
                   aria-label="开机自启"
                 />
+              </div>
+            </Card>
+            <Card className="p-4">
+              <h2 className="m-0 text-[15px] font-semibold">Windows 通知</h2>
+              <p className="mb-3 mt-1 text-xs text-ink-muted">
+                窗口不在前台时，以下事件会显示为 Windows 通知；窗口在前台时只显示应用内提示，不重复弹窗。点击通知会打开对应页面。外部通知渠道不受此设置影响。
+              </p>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-4">
+                  <span className="text-[13px] font-medium">启用桌面通知</span>
+                  <Switch
+                    checked={notificationPrefs.enabled}
+                    disabled={notificationPrefsBusy}
+                    onCheckedChange={(checked) =>
+                      void saveNotificationPrefs({ ...notificationPrefs, enabled: checked })
+                    }
+                    aria-label="启用桌面通知"
+                  />
+                </div>
+                {(
+                  [
+                    ["warning", "警告", "警告级别的事件提醒。"],
+                    ["error", "错误", "错误级别的事件提醒。"],
+                    ["taskComplete", "任务完成", "巡检、整理、核对、媒体整理和插件任务完成。"]
+                  ] as const
+                ).map(([key, label, description]) => (
+                  <div key={key} className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-[13px]">{label}</div>
+                      <div className="text-xs text-ink-muted">{description}</div>
+                    </div>
+                    <Switch
+                      checked={notificationPrefs[key]}
+                      disabled={notificationPrefsBusy || !notificationPrefs.enabled}
+                      onCheckedChange={(checked) =>
+                        void saveNotificationPrefs({ ...notificationPrefs, [key]: checked })
+                      }
+                      aria-label={`桌面通知：${label}`}
+                    />
+                  </div>
+                ))}
               </div>
             </Card>
             <Card className="p-4">

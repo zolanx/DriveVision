@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ThemePanel } from "@/components/theme-panel";
 import { NotificationBell } from "@/components/notification-bell";
+import { DesktopNotificationToasts } from "@/components/desktop-notification-toasts";
 import { cn } from "@/lib/utils";
 
 const primaryGroups = [
@@ -312,6 +313,7 @@ export function AppShell({
         </main>
       </div>
       <ThemePanel open={themeOpen} onOpenChange={setThemeOpen} />
+      {session.desktop ? <DesktopNotificationToasts /> : null}
       <Dialog open={aboutOpen} onOpenChange={setAboutOpen}>
         <DialogContent className="w-[min(420px,calc(100vw-32px))]">
           <DialogHeader>

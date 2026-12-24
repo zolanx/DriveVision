@@ -23,6 +23,10 @@ type DesktopMode struct {
 	AutostartStatus func() (bool, error)
 	SetAutostart    func(enabled bool) error
 	PickFolder      func() (string, error)
+
+	NotificationPrefs       func() (desktop.NotificationPrefs, error)
+	SetNotificationPrefs    func(prefs desktop.NotificationPrefs) error
+	ForegroundNotifications func(after int64) ([]desktop.ForegroundNotification, int64)
 }
 
 func (s *Server) desktopGuard(next http.Handler) http.Handler {
@@ -70,7 +74,7 @@ func (s *Server) handleDesktopBootstrap(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.setSessionCookies(w, token, session.CSRF)
-	http.Redirect(w, r, "/", http.StatusFound)
+	http.Redirect(w, r, desktop.SafeLocalPath(r.URL.Query().Get("next"), "/"), http.StatusFound)
 }
 
 func (s *Server) handleDesktopInfo(w http.ResponseWriter, r *http.Request) {
@@ -270,4 +274,64 @@ func (s *Server) handleDesktopDismissChecklist(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) handleDesktopNotificationPrefs(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSession(w, r); !ok {
+		return
+	}
+	prefs := desktop.DefaultNotificationPrefs()
+	if s.Desktop.NotificationPrefs != nil {
+		value, err := s.Desktop.NotificationPrefs()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "读取桌面通知设置失败。")
+			return
+		}
+		prefs = value
+	}
+	writeJSON(w, http.StatusOK, prefs)
+}
+
+func (s *Server) handleDesktopSetNotificationPrefs(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireCSRF(w, r, session) {
+		return
+	}
+	var input desktop.NotificationPrefs
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无效。")
+		return
+	}
+	if s.Desktop.SetNotificationPrefs == nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "当前环境不支持桌面通知设置。")
+		return
+	}
+	if err := s.Desktop.SetNotificationPrefs(input); err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "保存桌面通知设置失败。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preferences": input})
+}
+
+func (s *Server) handleDesktopForegroundNotifications(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSession(w, r); !ok {
+		return
+	}
+	after := int64(-1)
+	if value := queryInt64(r, "after"); value != nil {
+		after = *value
+	}
+	items := []desktop.ForegroundNotification{}
+	var cursor int64
+	if s.Desktop.ForegroundNotifications != nil {
+		notifications, current := s.Desktop.ForegroundNotifications(after)
+		if notifications != nil {
+			items = notifications
+		}
+		cursor = current
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "cursor": cursor})
 }

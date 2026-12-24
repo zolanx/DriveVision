@@ -17,6 +17,7 @@ type Bootstrap struct {
 	mu      sync.Mutex
 	code    string
 	expires time.Time
+	ttl     time.Duration
 	now     func() time.Time
 }
 
@@ -35,8 +36,24 @@ func newBootstrap(ttl time.Duration, now func() time.Time) (*Bootstrap, error) {
 	return &Bootstrap{
 		code:    hex.EncodeToString(buffer),
 		expires: now().Add(ttl),
+		ttl:     ttl,
 		now:     now,
 	}, nil
+}
+
+// Refresh issues a new one-time code with a full TTL. The host calls it right
+// before loading a window so a tray-first launch does not reuse an expired or
+// already redeemed code.
+func (b *Bootstrap) Refresh() error {
+	buffer := make([]byte, 24)
+	if _, err := rand.Read(buffer); err != nil {
+		return fmt.Errorf("generate bootstrap code: %w", err)
+	}
+	b.mu.Lock()
+	b.code = hex.EncodeToString(buffer)
+	b.expires = b.now().Add(b.ttl)
+	b.mu.Unlock()
+	return nil
 }
 
 func (b *Bootstrap) Code() string {

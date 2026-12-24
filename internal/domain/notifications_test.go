@@ -118,6 +118,75 @@ func TestNotificationChannelDeliveryAndDedupe(t *testing.T) {
 	}
 }
 
+func TestNotifyInvokesObserverOnceForNewNotification(t *testing.T) {
+	service, _, _ := notificationTestService(t)
+	var seen []NotificationView
+	service.NotificationObserver = func(view NotificationView) {
+		seen = append(seen, view)
+	}
+	ctx := context.Background()
+	notification, err := service.Notify(ctx, "organize.finished", "info",
+		"整理完成", "已整理 3 个文件", "/tasks/organize/1", "dedupe-organize-1", nil)
+	if err != nil {
+		t.Fatalf("notify: %v", err)
+	}
+	if _, err := service.Notify(ctx, "organize.finished", "info",
+		"整理完成", "已整理 3 个文件", "/tasks/organize/1", "dedupe-organize-1", nil); err != nil {
+		t.Fatalf("duplicate notify: %v", err)
+	}
+	if len(seen) != 1 {
+		t.Fatalf("observer calls = %d, want 1", len(seen))
+	}
+	view := seen[0]
+	if view.ID != notification.ID || view.EventCode != "organize.finished" || view.Severity != "info" ||
+		view.Title != "整理完成" || view.LinkPath == nil || *view.LinkPath != "/tasks/organize/1" {
+		t.Fatalf("observer view = %+v", view)
+	}
+}
+
+func TestExternalNotificationDeliveryOmitsLocalDetailsLink(t *testing.T) {
+	service, _, received := notificationTestService(t)
+	webhook := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		*received = append(*received, string(body))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer webhook.Close()
+	service.HTTPClient = webhook.Client()
+	enabled := true
+	if _, err := service.SaveNotificationChannel(context.Background(), 0, ChannelInput{
+		Kind: "wecom_robot", Name: "测试企业微信", Enabled: &enabled,
+		EventCodes: []string{"organize.finished"},
+		Config:     map[string]any{"webhookUrl": webhook.URL},
+	}); err != nil {
+		t.Fatalf("save channel: %v", err)
+	}
+	if _, err := service.Notify(context.Background(), "organize.finished", "info",
+		"整理完成", "已整理 3 个文件", "/tasks/organize/1", "dedupe-organize-delivery", nil); err != nil {
+		t.Fatalf("notify: %v", err)
+	}
+	deliveries, err := service.DeliveryDue(context.Background(), 10)
+	if err != nil {
+		t.Fatalf("delivery due: %v", err)
+	}
+	for _, delivery := range deliveries {
+		service.DeliverNotification(context.Background(), delivery)
+	}
+	if len(*received) != 1 {
+		t.Fatalf("webhook calls = %d, want 1", len(*received))
+	}
+	payload := (*received)[0]
+	if !strings.Contains(payload, "整理完成") || !strings.Contains(payload, "已整理 3 个文件") {
+		t.Fatalf("payload missing title or body: %s", payload)
+	}
+	for _, forbidden := range []string{"127.0.0.1", "localhost", "查看详情", "/tasks/organize/1"} {
+		if strings.Contains(payload, forbidden) {
+			t.Fatalf("payload contains local detail link %q: %s", forbidden, payload)
+		}
+	}
+}
+
 func TestNotificationListCursorFiltersAndLabels(t *testing.T) {
 	service, _, _ := notificationTestService(t)
 	ctx := context.Background()

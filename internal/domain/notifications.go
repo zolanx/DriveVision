@@ -172,6 +172,9 @@ func (s *Service) Notify(ctx context.Context, eventCode, severity, title, body, 
 		return nil, err
 	}
 	_ = s.enqueueDeliveries(ctx, row)
+	if s.NotificationObserver != nil {
+		s.NotificationObserver(notificationView(row))
+	}
 	return &row, nil
 }
 

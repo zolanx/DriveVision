@@ -14,10 +14,11 @@ import (
 const DefaultPort = 18480
 
 type Config struct {
-	Port               int         `json:"port"`
-	Window             WindowState `json:"window"`
-	CloseHintShown     bool        `json:"closeHintShown"`
-	ChecklistDismissed bool        `json:"checklistDismissed"`
+	Port               int               `json:"port"`
+	Window             WindowState       `json:"window"`
+	CloseHintShown     bool              `json:"closeHintShown"`
+	ChecklistDismissed bool              `json:"checklistDismissed"`
+	Notifications      NotificationPrefs `json:"notifications"`
 }
 
 type WindowState struct {
@@ -30,7 +31,7 @@ type WindowState struct {
 }
 
 func DefaultConfig() Config {
-	return Config{Port: DefaultPort}
+	return Config{Port: DefaultPort, Notifications: DefaultNotificationPrefs()}
 }
 
 func configPath(dataDir string) string {
@@ -64,6 +65,10 @@ func SavePort(dataDir string, port int) error {
 
 func SaveWindowState(dataDir string, state WindowState) error {
 	return updateConfig(dataDir, func(cfg *Config) { cfg.Window = state })
+}
+
+func SaveNotificationPrefs(dataDir string, prefs NotificationPrefs) error {
+	return updateConfig(dataDir, func(cfg *Config) { cfg.Notifications = prefs })
 }
 
 func MarkCloseHintShown(dataDir string) error {

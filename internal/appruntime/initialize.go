@@ -86,6 +86,7 @@ func (r *Runtime) initialize(ctx context.Context) error {
 		service.Logs = writer
 	}
 	service.Tasks = r.tasks
+	service.NotificationObserver = r.notify
 	if err := service.EnsureDefaults(initCtx); err != nil {
 		return fmt.Errorf("ensure defaults: %w", err)
 	}
