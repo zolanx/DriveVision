@@ -15,9 +15,8 @@ import (
 	"github.com/zolanx/drivevision/internal/plugins"
 	"github.com/zolanx/drivevision/internal/store"
 	"github.com/zolanx/drivevision/internal/taskgroup"
+	"github.com/zolanx/drivevision/internal/version"
 )
-
-var Version = "1.9.0"
 
 type Server struct {
 	cfg      *config.Config
@@ -207,7 +206,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"ok":       ok,
 		"database": database,
 		"dialect":  s.store.Dialect,
-		"version":  Version,
+		"version":  version.Version,
 		"time":     time.Now().UTC(),
 	})
 }

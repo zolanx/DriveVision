@@ -18,11 +18,14 @@ import (
 	"github.com/zolanx/drivevision/internal/applog"
 	"github.com/zolanx/drivevision/internal/appruntime"
 	"github.com/zolanx/drivevision/internal/config"
+	"github.com/zolanx/drivevision/internal/version"
 )
 
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "version", "--version", "-version":
+			os.Exit(printVersion(os.Stdout))
 		case "healthcheck":
 			os.Exit(healthcheck())
 		case "import":
@@ -98,6 +101,11 @@ func shutdownRuntime(runtime *appruntime.Runtime) error {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer shutdownCancel()
 	return runtime.Shutdown(shutdownCtx)
+}
+
+func printVersion(w io.Writer) int {
+	fmt.Fprintln(w, version.Version)
+	return 0
 }
 
 func newLogger(cfg *config.Config) (*slog.Logger, io.Closer, error) {

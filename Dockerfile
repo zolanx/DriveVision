@@ -19,9 +19,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=web /web/dist ./web/dist
-ARG VERSION=1.9.0
 RUN CGO_ENABLED=0 go build -trimpath \
-      -ldflags "-s -w -X github.com/zolanx/drivevision/internal/api.Version=${VERSION}" \
+      -ldflags "-s -w" \
       -o /out/drivevision ./cmd/drivevision
 
 FROM alpine:3.20
