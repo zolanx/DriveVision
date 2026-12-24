@@ -49,6 +49,13 @@ export interface DesktopForegroundNotification {
   createdAt: string;
 }
 
+export interface DesktopBackupResult {
+  ok: boolean;
+  path: string;
+  size: number;
+  createdAt: string;
+}
+
 export interface DesktopPortResult {
   ok: boolean;
   port: number;
@@ -851,6 +858,12 @@ export const desktopForegroundNotifications = (after: number) =>
   get<{ items: DesktopForegroundNotification[]; cursor: number }>(
     `/api/desktop/notifications/foreground?after=${after}`
   );
+
+export const pickDesktopBackupPath = () =>
+  post<{ path: string }>("/api/desktop/backup/pick-destination");
+
+export const createDesktopBackup = (path: string, password: string) =>
+  post<DesktopBackupResult>("/api/desktop/backup", { path, password });
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {

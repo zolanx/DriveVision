@@ -23,6 +23,7 @@ import {
 import {
   changeDesktopPort,
   clearMetadataCache,
+  createDesktopBackup,
   getDesktopAutostart,
   getDesktopInfo,
   getDesktopNotificationPrefs,
@@ -30,6 +31,7 @@ import {
   listPlugins,
   openDesktopDataDir,
   pickDesktopFolder,
+  pickDesktopBackupPath,
   rebuildStrm,
   saveSettings,
   setDesktopAutostart,
@@ -196,6 +198,14 @@ export default function SettingsPage() {
   const [portError, setPortError] = useState("");
   const [autostart, setAutostart] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
+  const [backupDialogOpen, setBackupDialogOpen] = useState(false);
+  const [backupPath, setBackupPath] = useState("");
+  const [backupPassword, setBackupPassword] = useState("");
+  const [backupPasswordConfirm, setBackupPasswordConfirm] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const [pickingBackupPath, setPickingBackupPath] = useState(false);
+  const [creatingBackup, setCreatingBackup] = useState(false);
+  const [lastBackupPath, setLastBackupPath] = useState("");
   const [notificationPrefs, setNotificationPrefs] = useState<DesktopNotificationPrefs>({
     enabled: true,
     warning: true,
@@ -355,6 +365,57 @@ export default function SettingsPage() {
       toast.error(caught instanceof Error ? caught.message : "选择文件夹失败。");
     } finally {
       setPickingFolder(false);
+    }
+  }
+
+  function openBackupDialog() {
+    setBackupPath("");
+    setBackupPassword("");
+    setBackupPasswordConfirm("");
+    setBackupError("");
+    setBackupDialogOpen(true);
+  }
+
+  async function chooseBackupPath() {
+    setPickingBackupPath(true);
+    setBackupError("");
+    try {
+      const result = await pickDesktopBackupPath();
+      if (result.path) setBackupPath(result.path);
+    } catch (caught) {
+      setBackupError(caught instanceof Error ? caught.message : "打开保存对话框失败。");
+    } finally {
+      setPickingBackupPath(false);
+    }
+  }
+
+  async function submitBackup() {
+    const path = backupPath.trim();
+    if (!path) {
+      setBackupError("请选择备份保存位置。");
+      return;
+    }
+    if (backupPassword.length < 8) {
+      setBackupError("备份密码至少需要 8 个字符。");
+      return;
+    }
+    if (backupPassword !== backupPasswordConfirm) {
+      setBackupError("两次输入的备份密码不一致。");
+      return;
+    }
+    setCreatingBackup(true);
+    setBackupError("");
+    try {
+      const result = await createDesktopBackup(path, backupPassword);
+      setBackupDialogOpen(false);
+      setBackupPassword("");
+      setBackupPasswordConfirm("");
+      setLastBackupPath(result.path);
+      toast.success(`备份已保存到 ${result.path}`);
+    } catch (caught) {
+      setBackupError(caught instanceof Error ? caught.message : "生成备份失败。");
+    } finally {
+      setCreatingBackup(false);
     }
   }
 
@@ -1334,6 +1395,23 @@ export default function SettingsPage() {
               </div>
             </Card>
             <Card className="p-4">
+              <h2 className="m-0 text-[15px] font-semibold">加密备份</h2>
+              <p className="mb-4 mt-1 text-xs text-ink-muted">
+                生成带密码加密的 .dvbackup 文件，包含数据库一致性快照、密钥、头像和已安装插件；不包含日志、缓存、令牌和桌面设置。备份密码无法找回，请妥善保管。
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button size="sm" variant="primary" onClick={openBackupDialog}>
+                  <Save />
+                  生成备份
+                </Button>
+                {lastBackupPath ? (
+                  <span className="min-w-0 flex-1 break-all text-xs text-ink-muted">
+                    上次备份：{lastBackupPath}
+                  </span>
+                ) : null}
+              </div>
+            </Card>
+            <Card className="p-4">
               <h2 className="m-0 text-[15px] font-semibold">数据目录</h2>
               <p className="mb-4 mt-1 text-xs text-ink-muted">桌面端固定使用本机数据目录。</p>
               <div className="flex flex-wrap items-center gap-3">
@@ -1429,6 +1507,89 @@ export default function SettingsPage() {
             <Button variant="primary" onClick={() => void changePort()} disabled={changingPort}>
               {changingPort ? <LoaderCircle className="size-4 animate-spin" /> : null}
               修改并重建 STRM
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={backupDialogOpen}
+        onOpenChange={(open) => {
+          if (!creatingBackup) setBackupDialogOpen(open);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>生成加密备份</DialogTitle>
+            <DialogDescription>
+              备份使用你设置的密码加密（AES-256-GCM）。密码不会保存，忘记后无法恢复备份。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="backup-path">保存位置</Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  id="backup-path"
+                  className="min-w-0 flex-1"
+                  value={backupPath}
+                  onChange={(event) => {
+                    setBackupPath(event.target.value);
+                    setBackupError("");
+                  }}
+                  placeholder="例如 D:\Backups\drivevision-20261224.dvbackup"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void chooseBackupPath()}
+                  disabled={pickingBackupPath || creatingBackup}
+                >
+                  {pickingBackupPath ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}
+                  选择位置
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="backup-password">备份密码</Label>
+              <Input
+                id="backup-password"
+                type="password"
+                autoComplete="new-password"
+                value={backupPassword}
+                onChange={(event) => {
+                  setBackupPassword(event.target.value);
+                  setBackupError("");
+                }}
+                placeholder="至少 8 个字符"
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="backup-password-confirm">确认备份密码</Label>
+              <Input
+                id="backup-password-confirm"
+                type="password"
+                autoComplete="new-password"
+                value={backupPasswordConfirm}
+                onChange={(event) => {
+                  setBackupPasswordConfirm(event.target.value);
+                  setBackupError("");
+                }}
+                placeholder="再次输入备份密码"
+              />
+            </div>
+            <div className="rounded-panel border border-warning/35 bg-warning/5 p-3 text-xs text-ink-secondary">
+              备份密码无法找回。请把密码与备份文件分开保存。
+            </div>
+            <ErrorBox message={backupError} />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setBackupDialogOpen(false)} disabled={creatingBackup}>
+              取消
+            </Button>
+            <Button variant="primary" onClick={() => void submitBackup()} disabled={creatingBackup}>
+              {creatingBackup ? <LoaderCircle className="animate-spin" /> : null}
+              {creatingBackup ? "正在生成…" : "生成备份"}
             </Button>
           </DialogFooter>
         </DialogContent>

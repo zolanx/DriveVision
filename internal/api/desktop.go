@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/zolanx/drivevision/internal/desktop"
 )
@@ -27,6 +28,9 @@ type DesktopMode struct {
 	NotificationPrefs       func() (desktop.NotificationPrefs, error)
 	SetNotificationPrefs    func(prefs desktop.NotificationPrefs) error
 	ForegroundNotifications func(after int64) ([]desktop.ForegroundNotification, int64)
+	PickBackupDestination   func() (string, error)
+
+	backupMu sync.Mutex
 }
 
 func (s *Server) desktopGuard(next http.Handler) http.Handler {

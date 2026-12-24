@@ -22,6 +22,7 @@ import (
 
 	"github.com/zolanx/drivevision/internal/api"
 	"github.com/zolanx/drivevision/internal/appruntime"
+	"github.com/zolanx/drivevision/internal/backup"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/desktop"
 	"github.com/zolanx/drivevision/internal/domain"
@@ -98,6 +99,7 @@ func Run() error {
 		},
 		SetNotificationPrefs:    h.setNotificationPrefs,
 		ForegroundNotifications: h.foregroundNotifications,
+		PickBackupDestination:   h.pickBackupDestination,
 	}
 
 	notifier := notifications.New()
@@ -372,6 +374,22 @@ func (h *host) pickFolder() (string, error) {
 		CanChooseDirectories(true).
 		SetTitle("选择 STRM 根目录").
 		PromptForSingleSelection()
+}
+
+func (h *host) pickBackupDestination() (string, error) {
+	defaultName := "drivevision-" + time.Now().Format("20060102-150405") + backup.BackupExtension
+	dialog := h.app.Dialog.SaveFile()
+	dialog.SetOptions(&application.SaveFileDialogOptions{
+		Title:                "保存加密备份",
+		Filename:             defaultName,
+		ButtonText:           "保存备份",
+		CanCreateDirectories: true,
+		Filters: []application.FileFilter{{
+			DisplayName: "盘影加密备份 (*.dvbackup)",
+			Pattern:     "*" + backup.BackupExtension,
+		}},
+	})
+	return dialog.PromptForSingleSelection()
 }
 
 func (h *host) hideToTray() {

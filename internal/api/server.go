@@ -71,6 +71,8 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /api/desktop/notifications", s.handleDesktopNotificationPrefs)
 		mux.HandleFunc("POST /api/desktop/notifications", s.handleDesktopSetNotificationPrefs)
 		mux.HandleFunc("GET /api/desktop/notifications/foreground", s.handleDesktopForegroundNotifications)
+		mux.HandleFunc("POST /api/desktop/backup/pick-destination", s.handleDesktopPickBackupDestination)
+		mux.HandleFunc("POST /api/desktop/backup", s.handleDesktopCreateBackup)
 	}
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
