@@ -88,3 +88,24 @@ func TestWindowStateAndCloseHintPersist(t *testing.T) {
 		t.Fatalf("port = %d, want 18481", cfg.Port)
 	}
 }
+
+func TestChecklistDismissedPersists(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.ChecklistDismissed {
+		t.Fatal("checklist should default to visible")
+	}
+	if err := MarkChecklistDismissed(dir); err != nil {
+		t.Fatalf("mark checklist dismissed: %v", err)
+	}
+	cfg, err = LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if !cfg.ChecklistDismissed {
+		t.Fatal("checklist dismissed state was not persisted")
+	}
+}

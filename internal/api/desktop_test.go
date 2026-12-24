@@ -517,3 +517,76 @@ func TestDesktopAutostartFailureIsReported(t *testing.T) {
 		t.Fatalf("autostart failure status = %d, want 500", response.StatusCode)
 	}
 }
+
+func TestDesktopChecklistDismissPersists(t *testing.T) {
+	server, cfg, bootstrap := testDesktopServer(t)
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+
+	readDismissed := func() bool {
+		response := desktopRequest(t, client, http.MethodGet, server.URL+"/api/desktop/info", "", session, csrf, false)
+		defer response.Body.Close()
+		var payload struct {
+			ChecklistDismissed bool `json:"checklistDismissed"`
+		}
+		if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+			t.Fatalf("decode info: %v", err)
+		}
+		return payload.ChecklistDismissed
+	}
+	if readDismissed() {
+		t.Fatal("checklist should be visible by default")
+	}
+
+	withoutCSRF := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/checklist/dismiss", "", session, csrf, false)
+	withoutCSRF.Body.Close()
+	if withoutCSRF.StatusCode != http.StatusForbidden {
+		t.Fatalf("dismiss without CSRF = %d, want 403", withoutCSRF.StatusCode)
+	}
+
+	dismiss := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/checklist/dismiss", "", session, csrf, true)
+	dismiss.Body.Close()
+	if dismiss.StatusCode != http.StatusOK {
+		t.Fatalf("dismiss status = %d, want 200", dismiss.StatusCode)
+	}
+	if !readDismissed() {
+		t.Fatal("checklist should be dismissed after dismiss")
+	}
+	saved, err := desktop.LoadConfig(cfg.DataDir)
+	if err != nil {
+		t.Fatalf("load desktop config: %v", err)
+	}
+	if !saved.ChecklistDismissed {
+		t.Fatal("dismissed state was not persisted in desktop.json")
+	}
+}
+
+func TestDesktopPickFolder(t *testing.T) {
+	selected := `C:\STRM`
+	server, _, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.PickFolder = func() (string, error) { return selected, nil }
+	})
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+
+	unknown := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/pick-folder", "", session, csrf, false)
+	unknown.Body.Close()
+	if unknown.StatusCode != http.StatusForbidden {
+		t.Fatalf("pick-folder without CSRF = %d, want 403", unknown.StatusCode)
+	}
+
+	response := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/pick-folder", "", session, csrf, true)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("pick-folder status = %d, want 200", response.StatusCode)
+	}
+	var payload struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode pick folder: %v", err)
+	}
+	if payload.Path != selected {
+		t.Fatalf("selected path = %q, want %q", payload.Path, selected)
+	}
+}

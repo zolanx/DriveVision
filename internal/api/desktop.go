@@ -22,6 +22,7 @@ type DesktopMode struct {
 	OnPortChanged   func(port int)
 	AutostartStatus func() (bool, error)
 	SetAutostart    func(enabled bool) error
+	PickFolder      func() (string, error)
 }
 
 func (s *Server) desktopGuard(next http.Handler) http.Handler {
@@ -77,10 +78,15 @@ func (s *Server) handleDesktopInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	port, _ := desktop.PortFromAddr(s.cfg.Addr)
+	dismissed := false
+	if cfg, err := desktop.LoadConfig(s.cfg.DataDir); err == nil {
+		dismissed = cfg.ChecklistDismissed
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"dataDir":    s.cfg.DataDir,
-		"port":       port,
-		"appBaseUrl": desktop.BaseURL(port),
+		"dataDir":            s.cfg.DataDir,
+		"port":               port,
+		"appBaseUrl":         desktop.BaseURL(port),
+		"checklistDismissed": dismissed,
 	})
 }
 
@@ -229,4 +235,39 @@ func (s *Server) handleDesktopSetAutostart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": input.Enabled})
+}
+
+func (s *Server) handleDesktopPickFolder(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireCSRF(w, r, session) {
+		return
+	}
+	if s.Desktop.PickFolder == nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "当前环境不支持原生文件夹选择器。")
+		return
+	}
+	path, err := s.Desktop.PickFolder()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "PICK_FOLDER_FAILED", "打开文件夹选择器失败。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": path})
+}
+
+func (s *Server) handleDesktopDismissChecklist(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireCSRF(w, r, session) {
+		return
+	}
+	if err := desktop.MarkChecklistDismissed(s.cfg.DataDir); err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "保存首次设置清单状态失败。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

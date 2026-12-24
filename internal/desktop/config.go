@@ -14,9 +14,10 @@ import (
 const DefaultPort = 18480
 
 type Config struct {
-	Port           int         `json:"port"`
-	Window         WindowState `json:"window"`
-	CloseHintShown bool        `json:"closeHintShown"`
+	Port               int         `json:"port"`
+	Window             WindowState `json:"window"`
+	CloseHintShown     bool        `json:"closeHintShown"`
+	ChecklistDismissed bool        `json:"checklistDismissed"`
 }
 
 type WindowState struct {
@@ -67,6 +68,10 @@ func SaveWindowState(dataDir string, state WindowState) error {
 
 func MarkCloseHintShown(dataDir string) error {
 	return updateConfig(dataDir, func(cfg *Config) { cfg.CloseHintShown = true })
+}
+
+func MarkChecklistDismissed(dataDir string) error {
+	return updateConfig(dataDir, func(cfg *Config) { cfg.ChecklistDismissed = true })
 }
 
 func updateConfig(dataDir string, mutate func(*Config)) error {

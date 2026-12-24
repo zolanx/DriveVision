@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Bell,
   CircleCheck,
@@ -27,6 +28,7 @@ import {
   getSettings,
   listPlugins,
   openDesktopDataDir,
+  pickDesktopFolder,
   rebuildStrm,
   saveSettings,
   setDesktopAutostart,
@@ -166,9 +168,13 @@ export default function SettingsPage() {
   const toast = useToast();
   const { session } = useAuth();
   const desktop = Boolean(session.desktop);
+  const [searchParams] = useSearchParams();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [form, setForm] = useState<Settings | null>(null);
-  const [activeTab, setActiveTab] = useState<SettingsTab>("system");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    const tab = searchParams.get("tab");
+    return tabs.some((item) => item.id === tab) ? (tab as SettingsTab) : "system";
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [pendingGroup, setPendingGroup] = useState<SaveGroup | null>(null);
@@ -187,6 +193,7 @@ export default function SettingsPage() {
   const [portError, setPortError] = useState("");
   const [autostart, setAutostart] = useState(false);
   const [autostartBusy, setAutostartBusy] = useState(false);
+  const [pickingFolder, setPickingFolder] = useState(false);
   const [clearCacheOpen, setClearCacheOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [rebuildingStrm, setRebuildingStrm] = useState(false);
@@ -308,6 +315,18 @@ export default function SettingsPage() {
       toast.error(caught instanceof Error ? caught.message : "设置开机自启失败。");
     } finally {
       setAutostartBusy(false);
+    }
+  }
+
+  async function pickStrmRoot() {
+    setPickingFolder(true);
+    try {
+      const result = await pickDesktopFolder();
+      if (result.path) update("strmRoot", result.path);
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "选择文件夹失败。");
+    } finally {
+      setPickingFolder(false);
     }
   }
 
@@ -1065,7 +1084,26 @@ export default function SettingsPage() {
               </label>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="strm-root">STRM 生成目录</Label>
-                <Input id="strm-root" value={form.strmRoot} placeholder="D:\STRM" onChange={(event) => update("strmRoot", event.target.value)} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    id="strm-root"
+                    className="min-w-0 flex-1"
+                    value={form.strmRoot}
+                    placeholder="D:\STRM"
+                    onChange={(event) => update("strmRoot", event.target.value)}
+                  />
+                  {desktop ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void pickStrmRoot()}
+                      disabled={pickingFolder}
+                    >
+                      <FolderOpen />
+                      选择文件夹
+                    </Button>
+                  ) : null}
+                </div>
                 <span className="text-[11px] text-ink-muted">修改目录不会自动移动已有 STRM 文件。</span>
               </div>
               <div className="flex flex-col gap-1.5">

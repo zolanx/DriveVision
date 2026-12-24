@@ -5,6 +5,7 @@ import { createSubscriptions, discover, type DiscoverGroup, type MetadataSummary
 import { ErrorBox, Loading, MediaCard, imageUrl } from "../ui";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
+import { DesktopChecklist } from "@/components/desktop-checklist";
 
 export default function DiscoverPage() {
   const toast = useToast();
@@ -46,6 +47,7 @@ export default function DiscoverPage() {
 
   return (
     <section>
+      <DesktopChecklist />
       <ErrorBox message={error} />
       {loading ? (
         <Loading />

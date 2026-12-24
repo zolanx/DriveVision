@@ -28,6 +28,7 @@ export interface DesktopInfo {
   dataDir: string;
   port: number;
   appBaseUrl: string;
+  checklistDismissed: boolean;
 }
 
 export interface DesktopPortResult {
@@ -817,6 +818,10 @@ export const getDesktopAutostart = () => get<{ enabled: boolean }>("/api/desktop
 
 export const setDesktopAutostart = (enabled: boolean) =>
   post<{ ok: boolean; enabled: boolean }>("/api/desktop/autostart", { enabled });
+
+export const dismissDesktopChecklist = () => post<{ ok: boolean }>("/api/desktop/checklist/dismiss");
+
+export const pickDesktopFolder = () => post<{ path: string }>("/api/desktop/pick-folder");
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {

@@ -79,6 +79,7 @@ func Run() error {
 		OnPortChanged:   h.rebind,
 		AutostartStatus: h.autostartStatus,
 		SetAutostart:    h.setAutostart,
+		PickFolder:      h.pickFolder,
 	}
 
 	app := application.New(application.Options{
@@ -322,6 +323,14 @@ func (h *host) setAutostart(enabled bool) error {
 		})
 	}
 	return h.app.Autostart.Disable()
+}
+
+func (h *host) pickFolder() (string, error) {
+	return h.app.Dialog.OpenFile().
+		CanChooseFiles(false).
+		CanChooseDirectories(true).
+		SetTitle("选择 STRM 根目录").
+		PromptForSingleSelection()
 }
 
 func (h *host) hideToTray() {
