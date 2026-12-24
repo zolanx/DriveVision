@@ -20,7 +20,7 @@ for (const target of targets) {
     data.packages[""].version = version;
   }
   const next = JSON.stringify(data, null, 2) + "\n";
-  if (next === original) {
+  if (next === original.replace(/\r\n/g, "\n")) {
     continue;
   }
   stale = true;
