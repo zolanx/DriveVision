@@ -19,6 +19,8 @@ import (
 	"github.com/zolanx/drivevision/internal/version"
 )
 
+const fixtureSecretKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
 func writeFixtureFile(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -55,7 +57,7 @@ func setupBackupFixture(t *testing.T) (*sql.DB, Options) {
 		t.Fatalf("insert probe row: %v", err)
 	}
 
-	writeFixtureFile(t, filepath.Join(dir, "secret.key"), "secret-key-content\n")
+	writeFixtureFile(t, filepath.Join(dir, "secret.key"), fixtureSecretKey+"\n")
 	writeFixtureFile(t, filepath.Join(dir, "avatars", "a.png"), "avatar-a")
 	writeFixtureFile(t, filepath.Join(dir, "avatars", "nested", "b.png"), "avatar-b")
 	writeFixtureFile(t, filepath.Join(dir, "plugins", "demo", "1.0.0", "manifest.json"), `{"id":"demo"}`)
@@ -164,7 +166,7 @@ func TestCreateBackupWritesEncryptedArchiveWithExpectedEntries(t *testing.T) {
 	if got := binary.BigEndian.Uint16(raw[8:10]); got != currentFormat {
 		t.Fatalf("backup version = %d, want %d", got, currentFormat)
 	}
-	if bytes.Contains(raw, []byte("secret-key-content")) {
+	if bytes.Contains(raw, []byte(fixtureSecretKey)) {
 		t.Fatal("backup contains plaintext secret.key content")
 	}
 	if bytes.Contains(raw, []byte("SQLite format 3")) {
@@ -192,7 +194,7 @@ func TestCreateBackupWritesEncryptedArchiveWithExpectedEntries(t *testing.T) {
 			t.Fatalf("backup must exclude temporary or cache entry %s", name)
 		}
 	}
-	if string(entries["secret.key"]) != "secret-key-content\n" {
+	if string(entries["secret.key"]) != fixtureSecretKey+"\n" {
 		t.Fatalf("secret.key entry = %q", entries["secret.key"])
 	}
 

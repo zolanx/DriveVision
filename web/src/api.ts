@@ -865,6 +865,12 @@ export const pickDesktopBackupPath = () =>
 export const createDesktopBackup = (path: string, password: string) =>
   post<DesktopBackupResult>("/api/desktop/backup", { path, password });
 
+export const pickDesktopRestoreFile = () =>
+  post<{ path: string }>("/api/desktop/restore/pick-file");
+
+export const restoreDesktopBackup = (path: string, password: string) =>
+  post<{ ok: boolean; status: string }>("/api/desktop/restore", { path, password });
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {
     await post("/api/desktop/open-url", { url });

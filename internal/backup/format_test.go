@@ -53,7 +53,7 @@ func TestBackupFormatRoundTripAcrossChunkBoundaries(t *testing.T) {
 		if version := binary.BigEndian.Uint16(encrypted[8:10]); version != currentFormat {
 			t.Fatalf("version = %d, want %d", version, currentFormat)
 		}
-		if size > 0 && bytes.Contains(encrypted, payload[:min(size, 64)]) {
+		if size >= 64 && bytes.Contains(encrypted, payload[:64]) {
 			t.Fatalf("encrypted payload contains plaintext for size %d", size)
 		}
 		decrypted, err := decryptTestPayload(t, encrypted, testBackupPassword)

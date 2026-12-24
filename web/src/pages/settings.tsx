@@ -32,10 +32,12 @@ import {
   openDesktopDataDir,
   pickDesktopFolder,
   pickDesktopBackupPath,
+  pickDesktopRestoreFile,
   rebuildStrm,
   saveSettings,
   setDesktopAutostart,
   setDesktopNotificationPrefs,
+  restoreDesktopBackup,
   testProxy,
   triggerInspection,
   type DesktopNotificationPrefs,
@@ -206,6 +208,13 @@ export default function SettingsPage() {
   const [pickingBackupPath, setPickingBackupPath] = useState(false);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [lastBackupPath, setLastBackupPath] = useState("");
+  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
+  const [restorePath, setRestorePath] = useState("");
+  const [restorePassword, setRestorePassword] = useState("");
+  const [restoreError, setRestoreError] = useState("");
+  const [pickingRestoreFile, setPickingRestoreFile] = useState(false);
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [notificationPrefs, setNotificationPrefs] = useState<DesktopNotificationPrefs>({
     enabled: true,
     warning: true,
@@ -416,6 +425,61 @@ export default function SettingsPage() {
       setBackupError(caught instanceof Error ? caught.message : "生成备份失败。");
     } finally {
       setCreatingBackup(false);
+    }
+  }
+
+  function openRestoreDialog() {
+    setRestorePath("");
+    setRestorePassword("");
+    setRestoreError("");
+    setRestoreDialogOpen(true);
+  }
+
+  async function chooseRestoreFile() {
+    setPickingRestoreFile(true);
+    setRestoreError("");
+    try {
+      const result = await pickDesktopRestoreFile();
+      if (result.path) setRestorePath(result.path);
+    } catch (caught) {
+      setRestoreError(caught instanceof Error ? caught.message : "打开文件选择器失败。");
+    } finally {
+      setPickingRestoreFile(false);
+    }
+  }
+
+  function beginRestore() {
+    const path = restorePath.trim();
+    if (!path) {
+      setRestoreError("请选择要恢复的备份文件。");
+      return;
+    }
+    if (!path.toLowerCase().endsWith(".dvbackup")) {
+      setRestoreError("请选择 .dvbackup 备份文件。");
+      return;
+    }
+    if (restorePassword.length < 8) {
+      setRestoreError("请输入正确的备份密码。");
+      return;
+    }
+    setRestoreError("");
+    setRestoreConfirmOpen(true);
+  }
+
+  async function submitRestore() {
+    setRestoring(true);
+    setRestoreError("");
+    try {
+      await restoreDesktopBackup(restorePath.trim(), restorePassword);
+      setRestoreConfirmOpen(false);
+      setRestoreDialogOpen(false);
+      setRestorePassword("");
+      toast.info("正在校验并恢复备份，应用将自动重启…");
+    } catch (caught) {
+      setRestoreConfirmOpen(false);
+      setRestoreError(caught instanceof Error ? caught.message : "恢复备份失败。");
+    } finally {
+      setRestoring(false);
     }
   }
 
@@ -1395,7 +1459,7 @@ export default function SettingsPage() {
               </div>
             </Card>
             <Card className="p-4">
-              <h2 className="m-0 text-[15px] font-semibold">加密备份</h2>
+              <h2 className="m-0 text-[15px] font-semibold">备份与恢复</h2>
               <p className="mb-4 mt-1 text-xs text-ink-muted">
                 生成带密码加密的 .dvbackup 文件，包含数据库一致性快照、密钥、头像和已安装插件；不包含日志、缓存、令牌和桌面设置。备份密码无法找回，请妥善保管。
               </p>
@@ -1403,6 +1467,10 @@ export default function SettingsPage() {
                 <Button size="sm" variant="primary" onClick={openBackupDialog}>
                   <Save />
                   生成备份
+                </Button>
+                <Button size="sm" onClick={openRestoreDialog}>
+                  <RefreshCw />
+                  恢复备份
                 </Button>
                 {lastBackupPath ? (
                   <span className="min-w-0 flex-1 break-all text-xs text-ink-muted">
@@ -1590,6 +1658,99 @@ export default function SettingsPage() {
             <Button variant="primary" onClick={() => void submitBackup()} disabled={creatingBackup}>
               {creatingBackup ? <LoaderCircle className="animate-spin" /> : null}
               {creatingBackup ? "正在生成…" : "生成备份"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={restoreDialogOpen}
+        onOpenChange={(open) => {
+          if (!restoring) setRestoreDialogOpen(open);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>从备份恢复</DialogTitle>
+            <DialogDescription>
+              选择 .dvbackup 文件并输入备份密码。恢复会替换当前数据库、密钥、头像和已安装插件。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="restore-path">备份文件</Label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  id="restore-path"
+                  className="min-w-0 flex-1"
+                  value={restorePath}
+                  onChange={(event) => {
+                    setRestorePath(event.target.value);
+                    setRestoreError("");
+                  }}
+                  placeholder="选择或输入 .dvbackup 文件路径"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void chooseRestoreFile()}
+                  disabled={pickingRestoreFile || restoring}
+                >
+                  {pickingRestoreFile ? <LoaderCircle className="animate-spin" /> : <FolderOpen />}
+                  选择文件
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="restore-password">备份密码</Label>
+              <Input
+                id="restore-password"
+                type="password"
+                autoComplete="off"
+                value={restorePassword}
+                onChange={(event) => {
+                  setRestorePassword(event.target.value);
+                  setRestoreError("");
+                }}
+                placeholder="生成备份时设置的密码"
+              />
+            </div>
+            <div className="rounded-panel border border-warning/35 bg-warning/5 p-3 text-xs text-ink-secondary">
+              恢复前会自动把当前数据快照保存到数据目录的 backups\pre-restore，恢复失败会自动回滚。恢复成功后应用自动重启；当前机器的端口、自启、窗口和通知设置保持不变。
+            </div>
+            <ErrorBox message={restoreError} />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRestoreDialogOpen(false)} disabled={restoring}>
+              取消
+            </Button>
+            <Button variant="danger" onClick={beginRestore} disabled={restoring}>
+              下一步
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={restoreConfirmOpen}
+        onOpenChange={(open) => {
+          if (!restoring) setRestoreConfirmOpen(open);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>确认替换当前数据？</DialogTitle>
+            <DialogDescription>
+              当前数据库、密钥、头像和已安装插件将被备份内容替换。恢复期间盘影会停止服务，成功后自动重启；失败时自动回滚到恢复前快照。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setRestoreConfirmOpen(false)} disabled={restoring}>
+              取消
+            </Button>
+            <Button variant="danger" onClick={() => void submitRestore()} disabled={restoring}>
+              {restoring ? <LoaderCircle className="animate-spin" /> : null}
+              {restoring ? "正在恢复…" : "替换并恢复"}
             </Button>
           </DialogFooter>
         </DialogContent>

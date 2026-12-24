@@ -100,6 +100,8 @@ func Run() error {
 		SetNotificationPrefs:    h.setNotificationPrefs,
 		ForegroundNotifications: h.foregroundNotifications,
 		PickBackupDestination:   h.pickBackupDestination,
+		PickRestoreFile:         h.pickRestoreFile,
+		ApplyRestore:            h.applyRestore,
 	}
 
 	notifier := notifications.New()
@@ -166,9 +168,11 @@ func (h *host) setAddr(addr string) {
 }
 
 func (h *host) startRuntime(addr string) error {
-	h.mu.Lock()
-	cfg := *h.cfg
-	h.mu.Unlock()
+	fresh, err := config.LoadDesktop(h.dataDir)
+	if err != nil {
+		return err
+	}
+	cfg := *fresh
 	cfg.Addr = addr
 
 	logger, logFile, err := newLogger(&cfg)
@@ -390,6 +394,15 @@ func (h *host) pickBackupDestination() (string, error) {
 		}},
 	})
 	return dialog.PromptForSingleSelection()
+}
+
+func (h *host) pickRestoreFile() (string, error) {
+	return h.app.Dialog.OpenFile().
+		CanChooseFiles(true).
+		CanChooseDirectories(false).
+		AddFilter("盘影加密备份 (*.dvbackup)", "*"+backup.BackupExtension).
+		SetTitle("选择要恢复的备份").
+		PromptForSingleSelection()
 }
 
 func (h *host) hideToTray() {
@@ -755,4 +768,107 @@ func (h *host) logNotificationError(message string, err error) {
 	if logger != nil {
 		logger.Warn(message, "error", err)
 	}
+}
+
+func (h *host) restorePaths() backup.RestorePaths {
+	h.mu.Lock()
+	cfg := *h.cfg
+	h.mu.Unlock()
+	return backup.RestorePaths{
+		DataDir:       cfg.DataDir,
+		SQLitePath:    cfg.SQLitePath,
+		SecretKeyPath: cfg.SecretKeyPath,
+		AvatarDir:     cfg.AvatarDir,
+		PluginDir:     cfg.PluginDir,
+	}
+}
+
+func (h *host) applyRestore(stagedDir string) {
+	defer os.RemoveAll(stagedDir)
+	paths := h.restorePaths()
+	h.stopRuntime(60 * time.Second)
+
+	snapshotDir, err := backup.SnapshotCurrent(paths)
+	if err != nil {
+		h.logNotificationError("snapshot current data before restore", err)
+		h.recoverAfterRestoreFailure("恢复失败", "创建恢复前快照失败，未修改当前数据："+err.Error())
+		return
+	}
+	if err := backup.ApplyStaged(context.Background(), stagedDir, paths); err != nil {
+		h.logNotificationError("apply staged restore", err)
+		rollbackErr := backup.Rollback(snapshotDir, paths)
+		if rollbackErr != nil {
+			h.logNotificationError("rollback after failed restore", rollbackErr)
+			h.recoverAfterRestoreFailure(
+				"恢复失败",
+				fmt.Sprintf("恢复失败：%v\n\n自动回滚也失败：%v\n\n恢复前快照位于：%s", err, rollbackErr, snapshotDir),
+			)
+			return
+		}
+		h.recoverAfterRestoreFailure(
+			"恢复失败",
+			fmt.Sprintf("恢复失败：%v\n\n已从恢复前快照自动回滚，当前数据未改变。\n快照位于：%s", err, snapshotDir),
+		)
+		return
+	}
+	if err := h.startRuntime(h.addr()); err != nil {
+		h.logNotificationError("start runtime after restore", err)
+		rollbackErr := backup.Rollback(snapshotDir, paths)
+		if rollbackErr != nil {
+			h.logNotificationError("rollback after restore start failure", rollbackErr)
+			h.showErrorDialog(
+				"恢复失败",
+				fmt.Sprintf("恢复后的数据无法启动：%v\n\n自动回滚也失败：%v\n\n恢复前快照位于：%s", err, rollbackErr, snapshotDir),
+			)
+			return
+		}
+		if restartErr := h.startRuntime(h.addr()); restartErr != nil {
+			h.logNotificationError("restart runtime after rollback", restartErr)
+			h.showErrorDialog(
+				"恢复失败",
+				fmt.Sprintf("恢复失败且应用无法重新启动：%v\n\n恢复前快照位于：%s", restartErr, snapshotDir),
+			)
+			return
+		}
+		h.reloadWindow()
+		h.showErrorDialog(
+			"恢复失败",
+			fmt.Sprintf("恢复后的数据无法启动：%v\n\n已自动回滚到恢复前的数据。", err),
+		)
+		return
+	}
+	h.reloadWindow()
+}
+
+func (h *host) recoverAfterRestoreFailure(title, message string) {
+	if err := h.startRuntime(h.addr()); err != nil {
+		h.logNotificationError("restart runtime after restore failure", err)
+		h.showErrorDialog(title, message+"\n\n盘影无法重新启动："+err.Error())
+		return
+	}
+	h.reloadWindow()
+	h.showErrorDialog(title, message)
+}
+
+func (h *host) reloadWindow() {
+	h.mu.Lock()
+	runtime := h.runtime
+	window := h.window
+	h.mu.Unlock()
+	if runtime == nil {
+		return
+	}
+	if window == nil {
+		h.openMainWindow("")
+		return
+	}
+	if err := h.bootstrap.Refresh(); err != nil {
+		h.logNotificationError("refresh desktop bootstrap code", err)
+		return
+	}
+	h.mu.Lock()
+	h.windowLoaded = false
+	h.mu.Unlock()
+	h.showMainWindow()
+	window.SetURL(runtime.BaseURL() + "/desktop/bootstrap?code=" + url.QueryEscape(h.bootstrap.Code()))
 }
