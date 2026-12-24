@@ -20,6 +20,8 @@ export interface Health {
   database: string;
   dialect: string;
   version: string;
+  buildChannel?: string;
+  buildChannelLabel?: string;
   desktop?: boolean;
   time: string;
 }

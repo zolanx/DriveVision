@@ -16,6 +16,24 @@ func TestVersionFormat(t *testing.T) {
 	}
 }
 
+func TestChannelLabel(t *testing.T) {
+	previous := BuildChannel
+	defer func() { BuildChannel = previous }()
+
+	BuildChannel = ""
+	if got := ChannelLabel(); got != "" {
+		t.Fatalf("empty channel label = %q, want empty", got)
+	}
+	BuildChannel = "internal-preview"
+	if got := ChannelLabel(); got != "内部预览（未签名）" {
+		t.Fatalf("internal-preview label = %q", got)
+	}
+	BuildChannel = "other"
+	if got := ChannelLabel(); got != "" {
+		t.Fatalf("unknown channel label = %q, want empty", got)
+	}
+}
+
 func TestPackagingMetadataUsesSharedVersion(t *testing.T) {
 	root := filepath.Join("..", "..")
 

@@ -14,3 +14,4 @@ test-results/
 Thumbs.db
 bin/
 data/
+/dist/

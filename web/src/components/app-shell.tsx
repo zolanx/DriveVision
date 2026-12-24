@@ -362,7 +362,12 @@ export function AppShell({
           ) : health ? (
             <dl className="m-0 grid grid-cols-[100px_1fr] gap-x-4 gap-y-3 rounded-panel border border-line bg-surface-inset p-4 text-[13px]">
               <dt className="text-ink-muted">服务版本</dt>
-              <dd className="m-0 font-mono tabular-nums">{health.version || "-"}</dd>
+              <dd className="m-0 font-mono tabular-nums">
+                {health.version || "-"}
+                {health.buildChannelLabel ? (
+                  <span className="ml-2 font-sans text-danger">{health.buildChannelLabel}</span>
+                ) : null}
+              </dd>
               <dt className="text-ink-muted">数据库类型</dt>
               <dd className="m-0">{databaseType(health.dialect)}</dd>
             </dl>

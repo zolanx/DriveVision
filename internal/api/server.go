@@ -229,11 +229,13 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		ok = false
 	}
 	writeJSON(w, status, map[string]any{
-		"ok":       ok,
-		"database": database,
-		"dialect":  s.store.Dialect,
-		"version":  version.Version,
-		"desktop":  s.Desktop != nil,
-		"time":     time.Now().UTC(),
+		"ok":                ok,
+		"database":          database,
+		"dialect":           s.store.Dialect,
+		"version":           version.Version,
+		"buildChannel":      version.BuildChannel,
+		"buildChannelLabel": version.ChannelLabel(),
+		"desktop":           s.Desktop != nil,
+		"time":              time.Now().UTC(),
 	})
 }
