@@ -61,3 +61,30 @@ func TestPortHelpers(t *testing.T) {
 		t.Fatalf("port from addr = %d, %v", port, err)
 	}
 }
+
+func TestWindowStateAndCloseHintPersist(t *testing.T) {
+	dir := t.TempDir()
+	state := WindowState{HasBounds: true, Width: 1200, Height: 800, X: 40, Y: 60, Maximised: true}
+	if err := SaveWindowState(dir, state); err != nil {
+		t.Fatalf("save window state: %v", err)
+	}
+	if err := MarkCloseHintShown(dir); err != nil {
+		t.Fatalf("mark close hint: %v", err)
+	}
+	if err := SavePort(dir, 18481); err != nil {
+		t.Fatalf("save port: %v", err)
+	}
+	cfg, err := LoadConfig(dir)
+	if err != nil {
+		t.Fatalf("load config: %v", err)
+	}
+	if cfg.Window != state {
+		t.Fatalf("window state = %+v, want %+v", cfg.Window, state)
+	}
+	if !cfg.CloseHintShown {
+		t.Fatal("close hint was not persisted")
+	}
+	if cfg.Port != 18481 {
+		t.Fatalf("port = %d, want 18481", cfg.Port)
+	}
+}

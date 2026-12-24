@@ -86,7 +86,7 @@ func statusLogLevel(status string) applog.Level {
 	switch status {
 	case "failed":
 		return applog.LevelError
-	case "partial_failed", "cancelled":
+	case "partial_failed", "cancelled", "interrupted":
 		return applog.LevelWarning
 	default:
 		return applog.LevelInfo

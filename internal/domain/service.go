@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zolanx/drivevision/internal/applog"
@@ -55,6 +56,8 @@ type Service struct {
 
 	accountLocksMu sync.Mutex
 	accountLocks   map[int64]chan struct{}
+
+	shuttingDown atomic.Bool
 }
 
 type PluginNotificationFunc func(ctx context.Context, pluginID string, config map[string]any, title, body string) error
@@ -94,6 +97,16 @@ func NewService(db *store.Store, cfg *config.Config, logger *slog.Logger) *Servi
 		mediaCancels: map[int64]context.CancelFunc{},
 		accountLocks: map[int64]chan struct{}{},
 	}
+}
+
+// BeginShutdown marks the service as shutting down. Resumable tasks keep their
+// state so the next start continues them, other running tasks are recorded as interrupted.
+func (s *Service) BeginShutdown() {
+	s.shuttingDown.Store(true)
+}
+
+func (s *Service) ShuttingDown() bool {
+	return s.shuttingDown.Load()
 }
 
 func (s *Service) registerRunCancel(runID int64, cancel context.CancelFunc) {

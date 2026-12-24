@@ -14,7 +14,18 @@ import (
 const DefaultPort = 18480
 
 type Config struct {
-	Port int `json:"port"`
+	Port           int         `json:"port"`
+	Window         WindowState `json:"window"`
+	CloseHintShown bool        `json:"closeHintShown"`
+}
+
+type WindowState struct {
+	HasBounds bool `json:"hasBounds"`
+	Width     int  `json:"width,omitempty"`
+	Height    int  `json:"height,omitempty"`
+	X         int  `json:"x,omitempty"`
+	Y         int  `json:"y,omitempty"`
+	Maximised bool `json:"maximised,omitempty"`
 }
 
 func DefaultConfig() Config {
@@ -47,11 +58,23 @@ func SavePort(dataDir string, port int) error {
 	if err := ValidatePort(port); err != nil {
 		return err
 	}
+	return updateConfig(dataDir, func(cfg *Config) { cfg.Port = port })
+}
+
+func SaveWindowState(dataDir string, state WindowState) error {
+	return updateConfig(dataDir, func(cfg *Config) { cfg.Window = state })
+}
+
+func MarkCloseHintShown(dataDir string) error {
+	return updateConfig(dataDir, func(cfg *Config) { cfg.CloseHintShown = true })
+}
+
+func updateConfig(dataDir string, mutate func(*Config)) error {
 	cfg := DefaultConfig()
 	if loaded, err := LoadConfig(dataDir); err == nil {
 		cfg = loaded
 	}
-	cfg.Port = port
+	mutate(&cfg)
 	body, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err

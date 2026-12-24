@@ -41,6 +41,8 @@ type host struct {
 	cfg          *config.Config
 	logger       *slog.Logger
 	pendingFocus bool
+	windowCfg    desktop.WindowState
+	closeHinted  bool
 }
 
 func Run() error {
@@ -62,7 +64,13 @@ func Run() error {
 		return err
 	}
 
-	h := &host{dataDir: dataDir, cfg: cfg, bootstrap: bootstrap}
+	h := &host{
+		dataDir:     dataDir,
+		cfg:         cfg,
+		bootstrap:   bootstrap,
+		windowCfg:   desktopCfg.Window,
+		closeHinted: desktopCfg.CloseHintShown,
+	}
 	h.desktop = &api.DesktopMode{
 		Bootstrap:     bootstrap,
 		OnPortChanged: h.rebind,
@@ -81,8 +89,12 @@ func Run() error {
 		OnShutdown: func() {
 			h.shutdown()
 		},
+		ShouldQuit: func() bool {
+			return h.confirmQuit()
+		},
 	})
 	h.app = app
+	h.setupTray()
 
 	startErr := h.startRuntime(h.addr())
 	if startErr == nil {
@@ -159,7 +171,7 @@ func (h *host) startRuntime(addr string) error {
 	return nil
 }
 
-func (h *host) stopRuntime() {
+func (h *host) stopRuntime(timeout time.Duration) {
 	h.mu.Lock()
 	runtime := h.runtime
 	h.runtime = nil
@@ -168,7 +180,7 @@ func (h *host) stopRuntime() {
 	if runtime == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if err := runtime.Shutdown(ctx); err != nil && logger != nil {
 		logger.Error("shutdown desktop runtime", "error", err)
@@ -176,11 +188,11 @@ func (h *host) stopRuntime() {
 }
 
 func (h *host) shutdown() {
-	h.stopRuntime()
+	h.stopRuntime(60 * time.Second)
 }
 
 func (h *host) rebind(port int) {
-	h.stopRuntime()
+	h.stopRuntime(15 * time.Second)
 	if err := h.startRuntime(desktop.Addr(port)); err != nil {
 		h.mu.Lock()
 		logger := h.logger
@@ -202,12 +214,13 @@ func (h *host) rebind(port int) {
 func (h *host) openMainWindow() {
 	h.mu.Lock()
 	runtime := h.runtime
+	state := h.windowCfg
 	h.mu.Unlock()
 	if runtime == nil {
 		return
 	}
 	bootstrapURL := runtime.BaseURL() + "/desktop/bootstrap?code=" + url.QueryEscape(h.bootstrap.Code())
-	created := h.app.Window.NewWithOptions(application.WebviewWindowOptions{
+	options := application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     appTitle,
 		Width:     1280,
@@ -215,15 +228,29 @@ func (h *host) openMainWindow() {
 		MinWidth:  960,
 		MinHeight: 640,
 		URL:       bootstrapURL,
+	}
+	if state.HasBounds && state.Width >= 960 && state.Height >= 640 {
+		options.Width = state.Width
+		options.Height = state.Height
+		options.X = state.X
+		options.Y = state.Y
+		options.InitialPosition = application.WindowXY
+	}
+	created := h.app.Window.NewWithOptions(options)
+	created.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		h.hideToTray()
 	})
+	if state.Maximised {
+		created.Maximise()
+	}
 	h.mu.Lock()
 	h.window = created
 	focus := h.pendingFocus
 	h.pendingFocus = false
 	h.mu.Unlock()
 	if focus {
-		created.Show()
-		created.Focus()
+		h.showMainWindow()
 	}
 }
 
@@ -236,9 +263,127 @@ func (h *host) focusWindow() {
 		return
 	}
 	h.mu.Unlock()
-	window.Restore()
+	h.showMainWindow()
+}
+
+func (h *host) setupTray() {
+	tray := h.app.SystemTray.New()
+	tray.SetTooltip(appTitle)
+	menu := h.app.NewMenu()
+	menu.Add("打开盘影").OnClick(func(*application.Context) { h.showMainWindow() })
+	menu.Add("退出").OnClick(func(*application.Context) { h.app.Quit() })
+	tray.SetMenu(menu)
+	tray.OnClick(func() { h.showMainWindow() })
+}
+
+func (h *host) showMainWindow() {
+	h.mu.Lock()
+	window := h.window
+	h.mu.Unlock()
+	if window == nil {
+		return
+	}
+	if window.IsMinimised() {
+		window.UnMinimise()
+	}
 	window.Show()
 	window.Focus()
+}
+
+func (h *host) hideToTray() {
+	h.saveWindowState()
+	h.mu.Lock()
+	window := h.window
+	showHint := !h.closeHinted
+	h.mu.Unlock()
+	if window != nil {
+		window.Hide()
+	}
+	if showHint {
+		h.showCloseHint()
+	}
+}
+
+func (h *host) saveWindowState() {
+	h.mu.Lock()
+	window := h.window
+	previous := h.windowCfg
+	h.mu.Unlock()
+	if window == nil {
+		return
+	}
+	state := previous
+	if window.IsMaximised() {
+		state.Maximised = true
+	} else {
+		width, height := window.Size()
+		x, y := window.Position()
+		state = desktop.WindowState{HasBounds: true, Width: width, Height: height, X: x, Y: y}
+	}
+	if state == previous {
+		return
+	}
+	h.mu.Lock()
+	h.windowCfg = state
+	h.mu.Unlock()
+	_ = desktop.SaveWindowState(h.dataDir, state)
+}
+
+func (h *host) showCloseHint() {
+	h.app.Dialog.Info().
+		SetTitle("盘影").
+		SetMessage("盘影仍在托盘运行。\n\n点击托盘图标可重新打开窗口；右键托盘图标可退出盘影。").
+		Show()
+	h.mu.Lock()
+	h.closeHinted = true
+	h.mu.Unlock()
+	_ = desktop.MarkCloseHintShown(h.dataDir)
+}
+
+func (h *host) confirmQuit() bool {
+	running := h.runningTasks()
+	if running == 0 {
+		return true
+	}
+	result := make(chan bool, 1)
+	message := fmt.Sprintf(
+		"当前有 %d 个任务正在运行。\n\n退出后将停止接收新请求并等待任务结束：可恢复的巡检任务下次启动会继续，其余任务会标记为中断。是否退出？",
+		running,
+	)
+	dialog := h.app.Dialog.Question().SetTitle("退出盘影").SetMessage(message)
+	quit := dialog.AddButton("退出")
+	cancel := dialog.AddButton("取消")
+	dialog.SetDefaultButton(cancel)
+	dialog.SetCancelButton(cancel)
+	quit.OnClick(func() { result <- true })
+	cancel.OnClick(func() { result <- false })
+	dialog.Show()
+	select {
+	case value := <-result:
+		return value
+	default:
+		return false
+	}
+}
+
+func (h *host) runningTasks() int64 {
+	h.mu.Lock()
+	runtime := h.runtime
+	h.mu.Unlock()
+	if runtime == nil {
+		return 0
+	}
+	service := runtime.Service()
+	if service == nil {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	count, err := service.CountRunningTasks(ctx)
+	if err != nil {
+		return 0
+	}
+	return count
 }
 
 func (h *host) retryStart() {

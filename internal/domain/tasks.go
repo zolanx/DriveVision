@@ -509,3 +509,23 @@ func boolToInt(value bool) int {
 	}
 	return 0
 }
+
+// CountRunningTasks returns the number of queued or running tasks across task kinds.
+func (s *Service) CountRunningTasks(ctx context.Context) (int64, error) {
+	db := s.Store.DB.WithContext(ctx)
+	active := []string{"queued", "running"}
+	var total, count int64
+	if err := db.Model(&store.InspectionRun{}).Where("status IN ?", active).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	total += count
+	if err := db.Model(&store.MediaTask{}).Where("parent_id IS NULL AND status IN ?", active).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	total += count
+	if err := db.Model(&store.LibraryImport{}).Where("status IN ?", active).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	total += count
+	return total, nil
+}

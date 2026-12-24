@@ -326,7 +326,7 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 		finished := time.Now().UTC()
 		status := "succeeded"
 		if taskCtx.Err() != nil || s.mediaTaskStatus(ctx, row.ID) == "cancelled" {
-			status = "cancelled"
+			status = s.stoppedMediaTaskStatus(ctx, row.ID)
 		} else if failedSteps == len(steps) {
 			status = "failed"
 		} else if failedSteps > 0 || partialSteps > 0 {
@@ -341,6 +341,8 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 		row.ErrorMessage = nil
 		if status == "cancelled" {
 			summary = "已停止。"
+		} else if status == "interrupted" {
+			summary = "应用退出，任务已中断。"
 		} else if status != "succeeded" {
 			message := summary
 			if len(failures) > 0 {
@@ -353,6 +355,9 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 		row.Stats = store.JSONString(workStats)
 		row.FinishedAt = &finished
 		row.UpdatedAt = finished
+		if status == "interrupted" {
+			s.markMediaChildrenInterrupted(ctx, row.ID)
+		}
 		if err := s.finalizeMediaTask(ctx, &row); err != nil {
 			return nil, err
 		}
@@ -370,8 +375,11 @@ func (s *Service) runMediaTask(ctx context.Context, item *store.MediaItem, kind 
 	summary := ""
 	row.ErrorMessage = nil
 	if taskCtx.Err() != nil || s.mediaTaskStatus(ctx, row.ID) == "cancelled" {
-		status = "cancelled"
+		status = s.stoppedMediaTaskStatus(ctx, row.ID)
 		summary = "已停止。"
+		if status == "interrupted" {
+			summary = "应用退出，任务已中断。"
+		}
 		if stats == nil {
 			stats = map[string]any{}
 		}
@@ -455,6 +463,20 @@ func (s *Service) mediaTaskStatus(ctx context.Context, taskID int64) string {
 		return ""
 	}
 	return row.Status
+}
+
+func (s *Service) stoppedMediaTaskStatus(ctx context.Context, taskID int64) string {
+	if s.ShuttingDown() && s.mediaTaskStatus(ctx, taskID) != "cancelled" {
+		return "interrupted"
+	}
+	return "cancelled"
+}
+
+func (s *Service) markMediaChildrenInterrupted(ctx context.Context, parentID int64) {
+	now := time.Now().UTC()
+	_ = s.Store.DB.WithContext(context.WithoutCancel(ctx)).Model(&store.MediaTask{}).
+		Where("parent_id = ? AND status IN ?", parentID, []string{"queued", "running"}).
+		Updates(map[string]any{"status": "interrupted", "finished_at": now, "updated_at": now}).Error
 }
 
 func (s *Service) finalizeMediaTask(ctx context.Context, row *store.MediaTask) error {

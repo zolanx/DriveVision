@@ -262,11 +262,19 @@ func (r *Runtime) shutdown(ctx context.Context) error {
 		return r.closeResources(ctx)
 	}
 
+	if service := r.Service(); service != nil {
+		service.BeginShutdown()
+	}
+	var serverDone chan error
+	if server != nil {
+		serverDone = make(chan error, 1)
+		go func() { serverDone <- server.Shutdown(ctx) }()
+	}
 	if tasks != nil {
 		tasks.Cancel()
 	}
-	if server != nil {
-		if err := server.Shutdown(ctx); err != nil {
+	if serverDone != nil {
+		if err := <-serverDone; err != nil {
 			return fmt.Errorf("shutdown http: %w", err)
 		}
 	}

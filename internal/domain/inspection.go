@@ -323,6 +323,13 @@ func (s *Service) finishInspectionRun(ctx context.Context, runID int64) {
 	}
 	if ctx.Err() != nil {
 		now := time.Now().UTC()
+		if s.ShuttingDown() {
+			_ = s.Store.DB.WithContext(finalCtx).Model(&store.InspectionTask{}).
+				Where("run_id = ? AND status = ?", runID, "running").
+				Updates(map[string]any{"status": "queued", "updated_at": now}).Error
+			s.TaskLog(applog.LevelWarning, "inspection", runID, "应用退出，巡检将在下次启动继续。")
+			return
+		}
 		_ = s.Store.DB.WithContext(finalCtx).Model(&store.InspectionTask{}).
 			Where("run_id = ? AND status IN ?", runID, []string{"queued", "running", "retry_wait"}).
 			Updates(map[string]any{"status": "cancelled", "next_attempt_at": nil, "updated_at": now}).Error

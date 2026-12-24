@@ -76,9 +76,10 @@ func (s *Service) runLibraryImportContext(ctx context.Context, importID int64) {
 
 	runErr := s.executeLibraryImport(ctx, &row)
 	stopped := s.importStopRequested(importID) || errors.Is(runErr, errImportStopped)
+	finalCtx := context.WithoutCancel(ctx)
 
 	var items []store.LibraryImportItem
-	_ = s.Store.DB.WithContext(ctx).Where("import_id = ?", importID).Find(&items).Error
+	_ = s.Store.DB.WithContext(finalCtx).Where("import_id = ?", importID).Find(&items).Error
 	previous := decodeImportStats(row.Stats)
 	stats := computeImportStats(items, previous.FoldersScanned, previous.SkippedSubtitles)
 
@@ -91,6 +92,12 @@ func (s *Service) runLibraryImportContext(ctx context.Context, importID int64) {
 		status = "cancelled"
 		summary = "已停止。"
 		s.TaskLog(applog.LevelWarning, "import", importID, "导入已停止。")
+	case runErr != nil && errors.Is(runErr, context.Canceled) && s.ShuttingDown():
+		status = "interrupted"
+		code = stringPtr("IMPORT_INTERRUPTED")
+		message = stringPtr("应用退出，导入已中断，可重试。")
+		summary = "应用退出，导入已中断。"
+		s.TaskLog(applog.LevelWarning, "import", importID, "导入已中断。")
 	case runErr != nil:
 		status = "failed"
 		code = stringPtr("IMPORT_FAILED")
@@ -109,7 +116,12 @@ func (s *Service) runLibraryImportContext(ctx context.Context, importID int64) {
 		s.TaskLog(statusLogLevel(status), "import", importID, "导入结束。",
 			"status="+status, "summary="+quoteLogValue(summary))
 	}
-	_ = s.Store.DB.WithContext(ctx).Model(&store.LibraryImport{}).Where("id = ?", importID).Updates(map[string]any{
+	if status == "interrupted" {
+		_ = s.Store.DB.WithContext(finalCtx).Model(&store.LibraryImportItem{}).
+			Where("import_id = ? AND state = ?", importID, "running").
+			Updates(map[string]any{"state": "pending", "updated_at": finished}).Error
+	}
+	_ = s.Store.DB.WithContext(finalCtx).Model(&store.LibraryImport{}).Where("id = ?", importID).Updates(map[string]any{
 		"status": status, "stats": store.JSONString(importStatsMap(stats)), "summary": summary,
 		"error_code": code, "error_message": message, "finished_at": finished, "updated_at": finished,
 	}).Error
