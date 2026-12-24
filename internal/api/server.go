@@ -14,6 +14,7 @@ import (
 	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/plugins"
 	"github.com/zolanx/drivevision/internal/store"
+	"github.com/zolanx/drivevision/internal/taskgroup"
 )
 
 var Version = "1.9.0"
@@ -27,6 +28,7 @@ type Server struct {
 	logger   *slog.Logger
 	logs     *applog.Writer
 	installs installRegistry
+	Tasks    *taskgroup.Group
 }
 
 func New(cfg *config.Config, db *store.Store, service *domain.Service, manager *plugins.Manager, logger *slog.Logger) *Server {

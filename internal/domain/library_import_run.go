@@ -37,7 +37,22 @@ type importScanResult struct {
 }
 
 func (s *Service) runLibraryImport(importID int64) {
-	ctx := context.Background()
+	s.runLibraryImportContext(context.Background(), importID)
+}
+
+func (s *Service) startLibraryImport(importID int64) {
+	if s.Tasks == nil {
+		go s.runLibraryImport(importID)
+		return
+	}
+	if err := s.Tasks.Go(func(ctx context.Context) {
+		s.runLibraryImportContext(ctx, importID)
+	}); err != nil {
+		s.Logger.Warn("library import not started", "import", importID, "error", err)
+	}
+}
+
+func (s *Service) runLibraryImportContext(ctx context.Context, importID int64) {
 	var row store.LibraryImport
 	if err := s.Store.DB.WithContext(ctx).First(&row, importID).Error; err != nil {
 		return

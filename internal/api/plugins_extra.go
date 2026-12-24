@@ -780,7 +780,18 @@ func (s *Server) handleInstallRepositoryPlugin(w http.ResponseWriter, r *http.Re
 		return
 	}
 	task := s.createPluginInstallTask(row.ID, input.PluginID, entry.Name)
-	go s.runPluginRepositoryInstall(task, *row, input.PluginID, entry)
+	run := func(ctx context.Context) {
+		s.runPluginRepositoryInstall(ctx, task, *row, input.PluginID, entry)
+	}
+	if s.Tasks != nil {
+		if err := s.Tasks.Go(run); err != nil {
+			task.fail("服务正在关闭。")
+			writeError(w, http.StatusServiceUnavailable, "SERVICE_STOPPING", "服务正在关闭。")
+			return
+		}
+	} else {
+		go run(context.Background())
+	}
 	writeJSON(w, http.StatusAccepted, task.view())
 }
 

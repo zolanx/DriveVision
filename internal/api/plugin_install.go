@@ -176,9 +176,9 @@ func (s *Server) handlePluginInstallProgress(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, task.view())
 }
 
-func (s *Server) runPluginRepositoryInstall(task *pluginInstallTask, row store.PluginRepository, pluginID string, entry repositoryEntry) {
+func (s *Server) runPluginRepositoryInstall(parent context.Context, task *pluginInstallTask, row store.PluginRepository, pluginID string, entry repositoryEntry) {
 	defer s.finishPluginInstallTask(task)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	downloadURL := fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s",
 		url.PathEscape(row.Owner), url.PathEscape(row.Repo), url.PathEscape(entry.ReleaseTag), url.PathEscape(entry.Asset))

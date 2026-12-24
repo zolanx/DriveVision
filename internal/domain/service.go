@@ -15,6 +15,7 @@ import (
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/netproxy"
 	"github.com/zolanx/drivevision/internal/store"
+	"github.com/zolanx/drivevision/internal/taskgroup"
 )
 
 type Service struct {
@@ -36,6 +37,7 @@ type Service struct {
 	ResourceSearch       ResourceSearchFunc
 	HTTPClient           *http.Client
 	Logs                 *applog.Writer
+	Tasks                *taskgroup.Group
 	ImportVerifyRetries  int
 	ImportVerifyInterval time.Duration
 

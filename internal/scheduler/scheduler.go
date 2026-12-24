@@ -11,6 +11,7 @@ import (
 	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/plugins"
 	"github.com/zolanx/drivevision/internal/store"
+	"github.com/zolanx/drivevision/internal/taskgroup"
 )
 
 type Scheduler struct {
@@ -21,6 +22,7 @@ type Scheduler struct {
 	cronAt  map[string]time.Time
 	cron    map[string]cron.Schedule
 	cronSrc map[string]string
+	Tasks   *taskgroup.Group
 }
 
 func New(service *domain.Service, manager *plugins.Manager, logger *slog.Logger) *Scheduler {
@@ -37,18 +39,25 @@ func New(service *domain.Service, manager *plugins.Manager, logger *slog.Logger)
 func (s *Scheduler) Start(ctx context.Context) {
 	s.service.ResumeInspections(ctx)
 	s.tick(ctx)
-	go func() {
+	run := func(taskCtx context.Context) {
 		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-taskCtx.Done():
 				return
 			case <-ticker.C:
-				s.tick(ctx)
+				s.tick(taskCtx)
 			}
 		}
-	}()
+	}
+	if s.Tasks != nil {
+		if err := s.Tasks.Go(run); err != nil {
+			s.logger.Warn("scheduler ticker not started", "error", err)
+		}
+		return
+	}
+	go run(ctx)
 }
 
 func (s *Scheduler) tick(ctx context.Context) {
@@ -94,13 +103,20 @@ func (s *Scheduler) runPluginSchedules(ctx context.Context) {
 		}
 		s.cronAt[task.PluginID] = now
 		pluginID := task.PluginID
-		go func() {
-			if _, err := s.plugins.RunScheduledTask(ctx, pluginID); err != nil {
+		taskRun := func(taskCtx context.Context) {
+			if _, err := s.plugins.RunScheduledTask(taskCtx, pluginID); err != nil {
 				s.logger.Warn("scheduled plugin task failed", "plugin", pluginID, "error", err)
 				return
 			}
 			s.logger.Info("scheduled plugin task finished", "plugin", pluginID)
-		}()
+		}
+		if s.Tasks != nil {
+			if err := s.Tasks.Go(taskRun); err != nil {
+				s.logger.Warn("scheduled plugin task not started", "plugin", pluginID, "error", err)
+			}
+		} else {
+			go taskRun(ctx)
+		}
 	}
 }
 

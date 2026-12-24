@@ -328,7 +328,7 @@ func (s *Service) CreateLibraryImport(ctx context.Context, input CreateLibraryIm
 	}
 	s.TaskLog(applog.LevelInfo, "import", row.ID, "创建导入任务。", "folder="+quoteLogValue(row.FolderPath))
 	s.clearImportStop(row.ID)
-	go s.runLibraryImport(row.ID)
+	s.startLibraryImport(row.ID)
 	return s.libraryImportView(ctx, row, true)
 }
 
@@ -479,7 +479,7 @@ func (s *Service) queueLibraryImport(ctx context.Context, id int64) error {
 		return NewError("IMPORT_BUSY", "导入任务正在运行。")
 	}
 	s.clearImportStop(id)
-	go s.runLibraryImport(id)
+	s.startLibraryImport(id)
 	return nil
 }
 

@@ -129,13 +129,27 @@ func (s *Service) TriggerInspection(ctx context.Context, trigger string, target 
 		return nil, err
 	}
 	if len(subscriptions) > 0 {
-		runCtx, runCancel := context.WithCancel(context.Background())
+		parent := context.Background()
+		if s.Tasks != nil {
+			parent = s.Tasks.Context()
+		}
+		runCtx, runCancel := context.WithCancel(parent)
 		s.registerRunCancel(run.ID, runCancel)
-		go func() {
+		task := func(context.Context) {
 			defer s.releaseRunCancel(run.ID)
 			defer runCancel()
 			s.processInspectionRun(runCtx, run.ID, owner)
-		}()
+		}
+		if s.Tasks != nil {
+			if err := s.Tasks.Go(task); err != nil {
+				s.releaseRunCancel(run.ID)
+				runCancel()
+				_ = s.Store.ReleaseLock(context.Background(), "inspection", owner)
+				return nil, NewError("SERVICE_STOPPING", "服务正在关闭。")
+			}
+		} else {
+			go task(context.Background())
+		}
 	}
 	return view, nil
 }
@@ -218,7 +232,11 @@ func (s *Service) InspectionTasks(ctx context.Context, runID int64) ([]Inspectio
 }
 
 func (s *Service) ProcessInspectionRun(runID int64, owner string) {
-	ctx, cancel := context.WithCancel(context.Background())
+	parent := context.Background()
+	if s.Tasks != nil {
+		parent = s.Tasks.Context()
+	}
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	if !s.tryRegisterRunCancel(runID, cancel) {
 		return
@@ -273,16 +291,24 @@ func (s *Service) ResumeInspections(ctx context.Context) {
 	}
 	for _, run := range runs {
 		runID := run.ID
-		ctx, cancel := context.WithCancel(context.Background())
+		runCtx, cancel := context.WithCancel(ctx)
 		if !s.tryRegisterRunCancel(runID, cancel) {
 			cancel()
 			continue
 		}
-		go func() {
+		task := func(context.Context) {
 			defer s.releaseRunCancel(runID)
 			defer cancel()
-			s.processInspectionRun(ctx, runID, "")
-		}()
+			s.processInspectionRun(runCtx, runID, "")
+		}
+		if s.Tasks != nil {
+			if err := s.Tasks.Go(task); err != nil {
+				s.releaseRunCancel(runID)
+				cancel()
+			}
+		} else {
+			go task(context.Background())
+		}
 	}
 }
 
