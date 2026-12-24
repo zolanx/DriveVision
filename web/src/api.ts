@@ -4,6 +4,7 @@ export interface Session {
   displayName?: string;
   avatarUrl?: string | null;
   csrf?: string;
+  desktop?: boolean;
 }
 
 export interface Profile {
@@ -19,7 +20,12 @@ export interface Health {
   database: string;
   dialect: string;
   version: string;
+  desktop?: boolean;
   time: string;
+}
+
+export interface DesktopInfo {
+  dataDir: string;
 }
 
 export interface NamingPart {
@@ -760,8 +766,11 @@ export function del<T>(path: string): Promise<T> {
   return request<T>(path, { method: "DELETE" });
 }
 
+let desktopMode = false;
+
 export async function getSession(): Promise<Session> {
   const session = await request<Session>("/api/auth/session");
+  desktopMode = Boolean(session.desktop);
   if (session.csrf) {
     setCSRF(session.csrf);
   }
@@ -782,6 +791,18 @@ export async function login(username: string, secret: string): Promise<Session> 
 export async function logout(): Promise<void> {
   await request("/api/auth/logout", { method: "POST" });
   csrfToken = "";
+}
+
+export const getDesktopInfo = () => get<DesktopInfo>("/api/desktop/info");
+
+export const openDesktopDataDir = () => post<{ ok: boolean }>("/api/desktop/open-data-dir");
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (desktopMode) {
+    await post("/api/desktop/open-url", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
 }
 
 export const getProfile = () => get<Profile>("/api/profile");

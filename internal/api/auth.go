@@ -66,7 +66,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 	session, ok := s.sessionFromRequest(r)
 	if !ok {
-		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false})
+		writeJSON(w, http.StatusOK, map[string]any{"authenticated": false, "desktop": s.Desktop != nil})
 		return
 	}
 	user := s.currentUser(r.Context(), session)
@@ -76,6 +76,7 @@ func (s *Server) handleSession(w http.ResponseWriter, r *http.Request) {
 		"displayName":   auth.DisplayName(user),
 		"avatarUrl":     avatarURL(user),
 		"csrf":          session.CSRF,
+		"desktop":       s.Desktop != nil,
 	})
 }
 

@@ -16,6 +16,7 @@ import {
   installRepositoryPlugin,
   listPlugins,
   listRepositories,
+  openExternalUrl,
   pluginInstallProgress,
   pluginReadme,
   pluginRpc,
@@ -501,7 +502,7 @@ function PluginHomepageDialog({
             <Copy />
             复制地址
           </Button>
-          <Button size="sm" variant="primary" onClick={() => window.open(url, "_blank", "noopener,noreferrer")}>
+          <Button size="sm" variant="primary" onClick={() => void openExternalUrl(url)}>
             <ExternalLink />
             打开主页
           </Button>

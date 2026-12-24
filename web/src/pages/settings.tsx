@@ -6,8 +6,10 @@ import {
   Clock,
   Database,
   FileVideo,
+  FolderOpen,
   FolderTree,
   LoaderCircle,
+  Monitor,
   Plus,
   RefreshCw,
   Save,
@@ -19,8 +21,10 @@ import {
 } from "lucide-react";
 import {
   clearMetadataCache,
+  getDesktopInfo,
   getSettings,
   listPlugins,
+  openDesktopDataDir,
   rebuildStrm,
   saveSettings,
   testProxy,
@@ -30,6 +34,7 @@ import {
   type PluginRow,
   type Settings
 } from "../api";
+import { useAuth } from "../app";
 import { ErrorBox, Loading } from "../ui";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -60,12 +65,13 @@ const tabs = [
   { id: "strm", label: "STRM", icon: FileVideo },
   { id: "resources", label: "资源", icon: Database },
   { id: "notifications", label: "通知", icon: Bell },
-  { id: "metadata", label: "搜索 & 订阅", icon: Tags }
+  { id: "metadata", label: "搜索 & 订阅", icon: Tags },
+  { id: "desktop", label: "桌面端", icon: Monitor }
 ] as const;
 
 type SettingsTab = (typeof tabs)[number]["id"];
 type SaveGroup =
-  | Exclude<SettingsTab, "notifications" | "resources">
+  | Exclude<SettingsTab, "notifications" | "resources" | "desktop">
   | "proxy"
   | "inspectionPreferences"
   | "model"
@@ -155,6 +161,8 @@ function isEnabledResourceSource(plugin: PluginRow) {
 
 export default function SettingsPage() {
   const toast = useToast();
+  const { session } = useAuth();
+  const desktop = Boolean(session.desktop);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [form, setForm] = useState<Settings | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTab>("system");
@@ -167,6 +175,8 @@ export default function SettingsPage() {
   const [pendingPreset, setPendingPreset] = useState<(typeof directoryPresets)[number] | null>(null);
   const [resourcePlugins, setResourcePlugins] = useState<PluginRow[]>([]);
   const [resourceSettingsPlugin, setResourceSettingsPlugin] = useState<PluginRow | null>(null);
+  const [desktopDataDir, setDesktopDataDir] = useState("");
+  const [openingDataDir, setOpeningDataDir] = useState(false);
   const [clearCacheOpen, setClearCacheOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [rebuildingStrm, setRebuildingStrm] = useState(false);
@@ -187,6 +197,15 @@ export default function SettingsPage() {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!desktop) return;
+    getDesktopInfo()
+      .then((info) => {
+        if (mountedRef.current) setDesktopDataDir(info.dataDir);
+      })
+      .catch(() => undefined);
+  }, [desktop]);
 
   async function load() {
     setLoading(true);
@@ -222,6 +241,17 @@ export default function SettingsPage() {
       if (mountedRef.current) {
         toast.error(caught instanceof Error ? caught.message : "资源来源加载失败");
       }
+    }
+  }
+
+  async function openDataDir() {
+    setOpeningDataDir(true);
+    try {
+      await openDesktopDataDir();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "打开数据目录失败。");
+    } finally {
+      setOpeningDataDir(false);
     }
   }
 
@@ -463,7 +493,7 @@ export default function SettingsPage() {
         }}
       >
         <TabsList className="sticky top-14 z-20 flex h-auto w-fit max-w-full flex-wrap">
-          {tabs.map((tab) => {
+          {tabs.filter((tab) => tab.id !== "desktop" || desktop).map((tab) => {
             const Icon = tab.icon;
             return (
               <TabsTrigger key={tab.id} value={tab.id} disabled={pendingGroup !== null}>
@@ -1082,6 +1112,23 @@ export default function SettingsPage() {
             </div>
           </div>
         </TabsContent>
+        {desktop ? (
+          <TabsContent value="desktop" className="space-y-4">
+            <Card className="p-4">
+              <h2 className="m-0 text-[15px] font-semibold">数据目录</h2>
+              <p className="mb-4 mt-1 text-xs text-ink-muted">桌面端固定使用本机数据目录。</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <code className="min-w-0 flex-1 break-all rounded-control border border-line bg-surface-inset px-3 py-2 font-mono text-xs text-ink-secondary">
+                  {desktopDataDir || "-"}
+                </code>
+                <Button size="sm" variant="primary" onClick={() => void openDataDir()} disabled={openingDataDir}>
+                  <FolderOpen />
+                  打开数据目录
+                </Button>
+              </div>
+            </Card>
+          </TabsContent>
+        ) : null}
       </Tabs>
 
       {resourceSettingsPlugin ? (

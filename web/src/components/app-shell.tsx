@@ -290,15 +290,19 @@ export function AppShell({
                   <Info />
                   关于
                 </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-danger focus:bg-danger/10 focus:text-danger"
-                  disabled={signingOut}
-                  onSelect={() => void signOut()}
-                >
-                  <LogOut />
-                  {signingOut ? "正在退出" : "退出登录"}
-                </DropdownMenuItem>
+                {session.desktop ? null : (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="text-danger focus:bg-danger/10 focus:text-danger"
+                      disabled={signingOut}
+                      onSelect={() => void signOut()}
+                    >
+                      <LogOut />
+                      {signingOut ? "正在退出" : "退出登录"}
+                    </DropdownMenuItem>
+                  </>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

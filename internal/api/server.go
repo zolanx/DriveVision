@@ -60,6 +60,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	if s.Desktop != nil {
 		mux.HandleFunc("GET /desktop/bootstrap", s.handleDesktopBootstrap)
+		mux.HandleFunc("GET /api/desktop/info", s.handleDesktopInfo)
+		mux.HandleFunc("POST /api/desktop/open-data-dir", s.handleDesktopOpenDataDir)
+		mux.HandleFunc("POST /api/desktop/open-url", s.handleDesktopOpenURL)
 	}
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
@@ -215,6 +218,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"database": database,
 		"dialect":  s.store.Dialect,
 		"version":  version.Version,
+		"desktop":  s.Desktop != nil,
 		"time":     time.Now().UTC(),
 	})
 }

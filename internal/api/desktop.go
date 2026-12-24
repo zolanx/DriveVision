@@ -14,7 +14,9 @@ type BootstrapRedeemer interface {
 
 // DesktopMode enables the Windows desktop security boundary on a Server.
 type DesktopMode struct {
-	Bootstrap BootstrapRedeemer
+	Bootstrap   BootstrapRedeemer
+	OpenDataDir func(path string) error
+	OpenURL     func(rawURL string) error
 }
 
 func (s *Server) desktopGuard(next http.Handler) http.Handler {
@@ -63,4 +65,63 @@ func (s *Server) handleDesktopBootstrap(w http.ResponseWriter, r *http.Request) 
 	}
 	s.setSessionCookies(w, token, session.CSRF)
 	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (s *Server) handleDesktopInfo(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireSession(w, r); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"dataDir": s.cfg.DataDir})
+}
+
+func (s *Server) handleDesktopOpenDataDir(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireCSRF(w, r, session) {
+		return
+	}
+	open := s.Desktop.OpenDataDir
+	if open == nil {
+		open = openLocalPath
+	}
+	if err := open(s.cfg.DataDir); err != nil {
+		writeError(w, http.StatusInternalServerError, "DESKTOP_OPEN_FAILED", "无法打开数据目录。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+type desktopOpenURLRequest struct {
+	URL string `json:"url"`
+}
+
+func (s *Server) handleDesktopOpenURL(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireCSRF(w, r, session) {
+		return
+	}
+	var input desktopOpenURLRequest
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无效。")
+		return
+	}
+	parsed, err := url.Parse(strings.TrimSpace(input.URL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "只允许打开 http 或 https 链接。")
+		return
+	}
+	open := s.Desktop.OpenURL
+	if open == nil {
+		open = openExternalURL
+	}
+	if err := open(parsed.String()); err != nil {
+		writeError(w, http.StatusInternalServerError, "DESKTOP_OPEN_FAILED", "无法打开链接。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

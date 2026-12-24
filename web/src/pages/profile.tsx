@@ -74,6 +74,7 @@ export default function ProfilePage() {
   const navigate = useNavigate();
   const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const desktop = Boolean(session.desktop);
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [form, setForm] = useState<ProfileForm>({ username: "", nickname: "", email: "" });
@@ -277,10 +278,12 @@ export default function ProfilePage() {
               <UserRound className="size-4" />
               基本资料
             </TabsTrigger>
-            <TabsTrigger value="security" disabled={saving}>
-              <ShieldCheck className="size-4" />
-              安全
-            </TabsTrigger>
+            {desktop ? null : (
+              <TabsTrigger value="security" disabled={saving}>
+                <ShieldCheck className="size-4" />
+                安全
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="profile">
@@ -380,7 +383,8 @@ export default function ProfilePage() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="security">
+          {desktop ? null : (
+            <TabsContent value="security">
             <Card className="max-w-2xl p-5">
               <h2 className="m-0 text-[15px] font-semibold">修改密码</h2>
               <p className="mb-4 mt-1 text-xs text-ink-muted">修改成功后，所有已登录会话都需要重新登录。</p>
@@ -453,7 +457,8 @@ export default function ProfilePage() {
                 ) : null}
               </form>
             </Card>
-          </TabsContent>
+            </TabsContent>
+          )}
         </Tabs>
       ) : null}
     </section>

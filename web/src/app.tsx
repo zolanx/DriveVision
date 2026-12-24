@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import {
   getSession,
   logout,
+  openExternalUrl,
   setCSRF,
   type Session
 } from "./api";
@@ -44,6 +45,7 @@ export function useAuth() {
 export default function App() {
   const [session, setSession] = useState<Session>({ authenticated: false });
   const [loading, setLoading] = useState(true);
+  const desktop = Boolean(session.desktop);
 
   useEffect(() => {
     getSession()
@@ -57,6 +59,28 @@ export default function App() {
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => {
+    if (!desktop) return;
+    const handleClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const anchor = (event.target as Element | null)?.closest?.("a[href]");
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      const href = anchor.getAttribute("href") ?? "";
+      if (!/^https?:\/\//i.test(href)) return;
+      try {
+        if (new URL(href).origin === window.location.origin) return;
+      } catch {
+        return;
+      }
+      event.preventDefault();
+      void openExternalUrl(href).catch(() => undefined);
+    };
+    document.addEventListener("click", handleClick, true);
+    return () => document.removeEventListener("click", handleClick, true);
+  }, [desktop]);
+
   const signOut = async () => {
     await logout();
     setSession({ authenticated: false });
@@ -69,7 +93,20 @@ export default function App() {
   return (
     <AuthContext.Provider value={{ session, setSession, signOut }}>
       <Routes>
-        <Route path="/login" element={session.authenticated ? <Navigate to="/discover" replace /> : <LoginPage />} />
+        <Route
+          path="/login"
+          element={
+            session.authenticated ? (
+              <Navigate to="/discover" replace />
+            ) : desktop ? (
+              <div className="grid min-h-screen place-items-center bg-canvas p-4 text-center text-[13px] text-ink-muted">
+                桌面端会话已失效，请重新启动盘影。
+              </div>
+            ) : (
+              <LoginPage />
+            )
+          }
+        />
         <Route
           path="/*"
           element={

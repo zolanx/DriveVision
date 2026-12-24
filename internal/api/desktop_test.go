@@ -14,18 +14,49 @@ import (
 	"github.com/zolanx/drivevision/internal/desktop"
 )
 
-func testDesktopServer(t *testing.T) (*httptest.Server, *config.Config, *desktop.Bootstrap) {
+func testDesktopServer(t *testing.T, options ...func(*DesktopMode)) (*httptest.Server, *config.Config, *desktop.Bootstrap) {
 	t.Helper()
 	bootstrap, err := desktop.NewBootstrap(time.Minute)
 	if err != nil {
 		t.Fatalf("new bootstrap: %v", err)
 	}
+	mode := &DesktopMode{Bootstrap: bootstrap}
+	for _, option := range options {
+		option(mode)
+	}
 	server, cfg, _ := testServerWithOptions(t, func(s *Server) {
-		s.Desktop = &DesktopMode{Bootstrap: bootstrap}
+		s.Desktop = mode
 	})
 	cfg.Addr = strings.TrimPrefix(server.URL, "http://")
 	cfg.APIToken = ""
 	return server, cfg, bootstrap
+}
+
+func bootstrapSessionCookies(t *testing.T, server *httptest.Server, bootstrap *desktop.Bootstrap) (*http.Cookie, *http.Cookie) {
+	t.Helper()
+	client := server.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := client.Get(server.URL + "/desktop/bootstrap?code=" + bootstrap.Code())
+	if err != nil {
+		t.Fatalf("bootstrap request: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusFound {
+		t.Fatalf("bootstrap status = %d, want 302", response.StatusCode)
+	}
+	var sessionCookie, csrfCookie *http.Cookie
+	for _, cookie := range response.Cookies() {
+		switch cookie.Name {
+		case auth.SessionCookie:
+			sessionCookie = cookie
+		case auth.CSRFCookie:
+			csrfCookie = cookie
+		}
+	}
+	if sessionCookie == nil || csrfCookie == nil {
+		t.Fatal("bootstrap did not set session and CSRF cookies")
+	}
+	return sessionCookie, csrfCookie
 }
 
 func TestDesktopLoginIsDisabled(t *testing.T) {
@@ -81,6 +112,7 @@ func TestDesktopBootstrapSetsSessionOnce(t *testing.T) {
 	var payload struct {
 		Authenticated bool   `json:"authenticated"`
 		Username      string `json:"username"`
+		Desktop       bool   `json:"desktop"`
 	}
 	if err := json.NewDecoder(sessionResponse.Body).Decode(&payload); err != nil {
 		t.Fatalf("decode session: %v", err)
@@ -88,6 +120,9 @@ func TestDesktopBootstrapSetsSessionOnce(t *testing.T) {
 	sessionResponse.Body.Close()
 	if !payload.Authenticated || payload.Username != testAdminUsername {
 		t.Fatalf("session = %+v, want authenticated %s", payload, testAdminUsername)
+	}
+	if !payload.Desktop {
+		t.Fatal("desktop session payload does not flag desktop mode")
 	}
 
 	reuse, err := client.Get(server.URL + "/desktop/bootstrap?code=" + code)
@@ -135,5 +170,146 @@ func TestDesktopGuardRejectsForeignHostAndOrigin(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		t.Fatalf("local origin status = %d, want 200", response.StatusCode)
+	}
+}
+
+func desktopRequest(
+	t *testing.T,
+	client *http.Client,
+	method string,
+	url string,
+	body string,
+	session *http.Cookie,
+	csrf *http.Cookie,
+	withCSRF bool,
+) *http.Response {
+	t.Helper()
+	request, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("build request: %v", err)
+	}
+	if body != "" {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	request.AddCookie(session)
+	request.AddCookie(csrf)
+	if withCSRF {
+		request.Header.Set("X-CSRF-Token", csrf.Value)
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	return response
+}
+
+func TestDesktopHealthReportsDesktopMode(t *testing.T) {
+	server, _, _ := testDesktopServer(t)
+	response, err := server.Client().Get(server.URL + "/api/health")
+	if err != nil {
+		t.Fatalf("health request: %v", err)
+	}
+	defer response.Body.Close()
+	var payload struct {
+		Desktop bool `json:"desktop"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode health: %v", err)
+	}
+	if !payload.Desktop {
+		t.Fatal("desktop health payload does not flag desktop mode")
+	}
+}
+
+func TestDesktopInfoRequiresSession(t *testing.T) {
+	server, cfg, bootstrap := testDesktopServer(t)
+	client := server.Client()
+
+	anonymous, err := client.Get(server.URL + "/api/desktop/info")
+	if err != nil {
+		t.Fatalf("anonymous info request: %v", err)
+	}
+	anonymous.Body.Close()
+	if anonymous.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("anonymous info status = %d, want 401", anonymous.StatusCode)
+	}
+
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+	response := desktopRequest(t, client, http.MethodGet, server.URL+"/api/desktop/info", "", session, csrf, false)
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("info status = %d, want 200", response.StatusCode)
+	}
+	var payload struct {
+		DataDir string `json:"dataDir"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode info: %v", err)
+	}
+	if payload.DataDir != cfg.DataDir {
+		t.Fatalf("dataDir = %q, want %q", payload.DataDir, cfg.DataDir)
+	}
+}
+
+func TestDesktopOpenDataDir(t *testing.T) {
+	var opened string
+	server, cfg, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.OpenDataDir = func(path string) error {
+			opened = path
+			return nil
+		}
+	})
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+
+	withoutCSRF := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/open-data-dir", "", session, csrf, false)
+	withoutCSRF.Body.Close()
+	if withoutCSRF.StatusCode != http.StatusForbidden {
+		t.Fatalf("open-data-dir without CSRF = %d, want 403", withoutCSRF.StatusCode)
+	}
+
+	response := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/open-data-dir", "", session, csrf, true)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("open-data-dir status = %d, want 200", response.StatusCode)
+	}
+	if opened != cfg.DataDir {
+		t.Fatalf("opened path = %q, want %q", opened, cfg.DataDir)
+	}
+}
+
+func TestDesktopOpenURLValidatesScheme(t *testing.T) {
+	var opened []string
+	server, _, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.OpenURL = func(rawURL string) error {
+			opened = append(opened, rawURL)
+			return nil
+		}
+	})
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+
+	for _, bad := range []string{"file:///C:/Windows/win.ini", "javascript:alert(1)", "not a url"} {
+		body := fmt.Sprintf(`{"url":%q}`, bad)
+		response := desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/open-url", body, session, csrf, true)
+		response.Body.Close()
+		if response.StatusCode != http.StatusBadRequest {
+			t.Fatalf("url %q status = %d, want 400", bad, response.StatusCode)
+		}
+	}
+	if len(opened) != 0 {
+		t.Fatalf("opener called for invalid urls: %v", opened)
+	}
+
+	response := desktopRequest(
+		t, client, http.MethodPost, server.URL+"/api/desktop/open-url",
+		`{"url":"https://github.com/zolanx/DriveVision/releases"}`, session, csrf, true,
+	)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("open-url status = %d, want 200", response.StatusCode)
+	}
+	if len(opened) != 1 || opened[0] != "https://github.com/zolanx/DriveVision/releases" {
+		t.Fatalf("opened urls = %v", opened)
 	}
 }
