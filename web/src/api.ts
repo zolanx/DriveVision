@@ -26,6 +26,20 @@ export interface Health {
 
 export interface DesktopInfo {
   dataDir: string;
+  port: number;
+  appBaseUrl: string;
+}
+
+export interface DesktopPortResult {
+  ok: boolean;
+  port: number;
+  appBaseUrl: string;
+  strm: {
+    generated?: number;
+    failed?: number;
+    unsupported?: number;
+    skipped?: number;
+  };
 }
 
 export interface NamingPart {
@@ -796,6 +810,8 @@ export async function logout(): Promise<void> {
 export const getDesktopInfo = () => get<DesktopInfo>("/api/desktop/info");
 
 export const openDesktopDataDir = () => post<{ ok: boolean }>("/api/desktop/open-data-dir");
+
+export const changeDesktopPort = (port: number) => post<DesktopPortResult>("/api/desktop/port", { port });
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {

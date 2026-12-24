@@ -80,16 +80,25 @@ func Load() (*Config, error) {
 // DesktopAddr is the fixed loopback address of the Windows desktop app.
 const DesktopAddr = "127.0.0.1:18480"
 
+// DesktopDataDir returns the fixed desktop data directory: %LOCALAPPDATA%\DriveVision.
+func DesktopDataDir() (string, error) {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve local app data: %w", err)
+	}
+	return filepath.Join(base, "DriveVision"), nil
+}
+
 // LoadDesktop returns the fixed desktop configuration: data under
 // %LOCALAPPDATA%\DriveVision unless dataDir is set, loopback port 18480,
 // local SQLite, and no long-lived API token.
 func LoadDesktop(dataDir string) (*Config, error) {
 	if strings.TrimSpace(dataDir) == "" {
-		base, err := os.UserCacheDir()
+		resolved, err := DesktopDataDir()
 		if err != nil {
-			return nil, fmt.Errorf("resolve local app data: %w", err)
+			return nil, err
 		}
-		dataDir = filepath.Join(base, "DriveVision")
+		dataDir = resolved
 	}
 	cfg := &Config{
 		Addr:         DesktopAddr,

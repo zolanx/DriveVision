@@ -265,3 +265,11 @@ func (s *Service) StrmFile(ctx context.Context, id int64) (*store.CloudFile, *st
 func (s *Service) RebuildAllStrm(ctx context.Context) (map[string]any, error) {
 	return s.GenerateStrmForFiles(ctx, nil)
 }
+
+// UpdateAppBaseURL saves appBaseUrl and rebuilds all STRM files so they point at the new address.
+func (s *Service) UpdateAppBaseURL(ctx context.Context, baseURL string) (map[string]any, error) {
+	if _, err := s.SaveSettings(ctx, map[string]any{"appBaseUrl": baseURL}); err != nil {
+		return nil, err
+	}
+	return s.RebuildAllStrm(ctx)
+}

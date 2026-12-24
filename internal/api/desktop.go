@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/zolanx/drivevision/internal/desktop"
 )
 
 // BootstrapRedeemer validates and consumes a one-time desktop bootstrap code.
@@ -14,9 +16,10 @@ type BootstrapRedeemer interface {
 
 // DesktopMode enables the Windows desktop security boundary on a Server.
 type DesktopMode struct {
-	Bootstrap   BootstrapRedeemer
-	OpenDataDir func(path string) error
-	OpenURL     func(rawURL string) error
+	Bootstrap     BootstrapRedeemer
+	OpenDataDir   func(path string) error
+	OpenURL       func(rawURL string) error
+	OnPortChanged func(port int)
 }
 
 func (s *Server) desktopGuard(next http.Handler) http.Handler {
@@ -71,7 +74,63 @@ func (s *Server) handleDesktopInfo(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.requireSession(w, r); !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"dataDir": s.cfg.DataDir})
+	port, _ := desktop.PortFromAddr(s.cfg.Addr)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dataDir":    s.cfg.DataDir,
+		"port":       port,
+		"appBaseUrl": desktop.BaseURL(port),
+	})
+}
+
+type desktopSetPortRequest struct {
+	Port int `json:"port"`
+}
+
+func (s *Server) handleDesktopSetPort(w http.ResponseWriter, r *http.Request) {
+	session, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if !s.requireCSRF(w, r, session) {
+		return
+	}
+	var input desktopSetPortRequest
+	if err := decodeJSON(r, &input); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无效。")
+		return
+	}
+	if err := desktop.ValidatePort(input.Port); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	current, _ := desktop.PortFromAddr(s.cfg.Addr)
+	if input.Port == current {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "端口未变化。")
+		return
+	}
+	if !desktop.PortAvailable(input.Port) {
+		writeError(w, http.StatusConflict, "PORT_IN_USE", "端口已被占用，请更换端口。")
+		return
+	}
+	if err := desktop.SavePort(s.cfg.DataDir, input.Port); err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "保存端口失败。")
+		return
+	}
+	baseURL := desktop.BaseURL(input.Port)
+	summary, err := s.service.UpdateAppBaseURL(r.Context(), baseURL)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "更新 STRM 失败。")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"port":       input.Port,
+		"appBaseUrl": baseURL,
+		"strm":       summary,
+	})
+	if s.Desktop.OnPortChanged != nil {
+		go s.Desktop.OnPortChanged(input.Port)
+	}
 }
 
 func (s *Server) handleDesktopOpenDataDir(w http.ResponseWriter, r *http.Request) {

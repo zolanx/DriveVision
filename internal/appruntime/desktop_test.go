@@ -3,6 +3,7 @@ package appruntime
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -60,5 +61,42 @@ func TestDesktopRuntimeHidesGeneratedAdminPassword(t *testing.T) {
 	response.Body.Close()
 	if response.StatusCode != http.StatusFound {
 		t.Fatalf("bootstrap status = %d, want 302", response.StatusCode)
+	}
+}
+
+func TestDesktopRuntimeDerivesAppBaseURLFromPort(t *testing.T) {
+	cfg, err := config.LoadDesktop(t.TempDir())
+	if err != nil {
+		t.Fatalf("load desktop config: %v", err)
+	}
+	cfg.Addr = "127.0.0.1:0"
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	bootstrap, err := desktop.NewBootstrap(time.Minute)
+	if err != nil {
+		t.Fatalf("new bootstrap: %v", err)
+	}
+	runtime := New(Options{
+		Config:  cfg,
+		Logger:  logger,
+		Desktop: &api.DesktopMode{Bootstrap: bootstrap},
+	})
+	startCtx, startCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer startCancel()
+	if err := runtime.Start(startCtx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer shutdownCancel()
+		_ = runtime.Shutdown(shutdownCtx)
+	}()
+
+	settings, err := runtime.Service().GetSettings(context.Background())
+	if err != nil {
+		t.Fatalf("get settings: %v", err)
+	}
+	want := "http://" + runtime.Addr()
+	if settings.AppBaseURL != want {
+		t.Fatalf("appBaseUrl = %q, want %q", settings.AppBaseURL, want)
 	}
 }

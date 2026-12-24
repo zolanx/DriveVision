@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -121,6 +122,7 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 	}
 	if r.desktop != nil {
 		r.cfg.Addr = listener.Addr().String()
+		r.syncDesktopBaseURL(ctx)
 	}
 
 	done := make(chan struct{})
@@ -296,6 +298,32 @@ func (r *Runtime) Addr() string {
 		return ""
 	}
 	return r.cfg.Addr
+}
+
+// Service returns the initialized domain service.
+func (r *Runtime) Service() *domain.Service {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.service
+}
+
+func (r *Runtime) syncDesktopBaseURL(ctx context.Context) {
+	service := r.Service()
+	if service == nil {
+		return
+	}
+	baseURL := "http://" + r.cfg.Addr
+	settings, err := service.GetSettings(ctx)
+	if err != nil {
+		r.logger.Warn("load settings for desktop base url", "error", err)
+		return
+	}
+	if strings.TrimRight(settings.AppBaseURL, "/") == baseURL {
+		return
+	}
+	if _, err := service.UpdateAppBaseURL(ctx, baseURL); err != nil {
+		r.logger.Warn("update desktop base url", "error", err)
+	}
 }
 
 func (r *Runtime) BaseURL() string {

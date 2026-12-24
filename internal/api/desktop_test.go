@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -311,5 +312,134 @@ func TestDesktopOpenURLValidatesScheme(t *testing.T) {
 	}
 	if len(opened) != 1 || opened[0] != "https://github.com/zolanx/DriveVision/releases" {
 		t.Fatalf("opened urls = %v", opened)
+	}
+}
+
+func TestDesktopInfoReportsPortAndBaseURL(t *testing.T) {
+	server, cfg, bootstrap := testDesktopServer(t)
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+	response := desktopRequest(t, server.Client(), http.MethodGet, server.URL+"/api/desktop/info", "", session, csrf, false)
+	defer response.Body.Close()
+	var payload struct {
+		DataDir    string `json:"dataDir"`
+		Port       int    `json:"port"`
+		AppBaseURL string `json:"appBaseUrl"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode info: %v", err)
+	}
+	port, err := desktop.PortFromAddr(cfg.Addr)
+	if err != nil {
+		t.Fatalf("port from addr: %v", err)
+	}
+	if payload.Port != port {
+		t.Fatalf("port = %d, want %d", payload.Port, port)
+	}
+	if payload.AppBaseURL != "http://"+cfg.Addr {
+		t.Fatalf("appBaseUrl = %q, want http://%s", payload.AppBaseURL, cfg.Addr)
+	}
+}
+
+func TestDesktopSetPortPersistsAndUpdatesBaseURL(t *testing.T) {
+	changed := make(chan int, 1)
+	server, cfg, bootstrap := testDesktopServer(t, func(mode *DesktopMode) {
+		mode.OnPortChanged = func(port int) { changed <- port }
+	})
+	client := server.Client()
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+	post := func(body string) *http.Response {
+		return desktopRequest(t, client, http.MethodPost, server.URL+"/api/desktop/port", body, session, csrf, true)
+	}
+
+	invalid := post(`{"port":70000}`)
+	invalid.Body.Close()
+	if invalid.StatusCode != http.StatusBadRequest {
+		t.Fatalf("invalid port status = %d, want 400", invalid.StatusCode)
+	}
+
+	current, _ := desktop.PortFromAddr(cfg.Addr)
+	same := post(fmt.Sprintf(`{"port":%d}`, current))
+	same.Body.Close()
+	if same.StatusCode != http.StatusBadRequest {
+		t.Fatalf("same port status = %d, want 400", same.StatusCode)
+	}
+
+	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("occupy port: %v", err)
+	}
+	defer occupied.Close()
+	occupiedPort := occupied.Addr().(*net.TCPAddr).Port
+	conflict := post(fmt.Sprintf(`{"port":%d}`, occupiedPort))
+	conflict.Body.Close()
+	if conflict.StatusCode != http.StatusConflict {
+		t.Fatalf("occupied port status = %d, want 409", conflict.StatusCode)
+	}
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve free port: %v", err)
+	}
+	freePort := free.Addr().(*net.TCPAddr).Port
+	_ = free.Close()
+
+	response := post(fmt.Sprintf(`{"port":%d}`, freePort))
+	var payload struct {
+		OK         bool   `json:"ok"`
+		Port       int    `json:"port"`
+		AppBaseURL string `json:"appBaseUrl"`
+	}
+	if err := json.NewDecoder(response.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode set port: %v", err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || !payload.OK || payload.Port != freePort {
+		t.Fatalf("set port response = %d %+v", response.StatusCode, payload)
+	}
+	wantBaseURL := fmt.Sprintf("http://127.0.0.1:%d", freePort)
+	if payload.AppBaseURL != wantBaseURL {
+		t.Fatalf("appBaseUrl = %q, want %q", payload.AppBaseURL, wantBaseURL)
+	}
+
+	saved, err := desktop.LoadConfig(cfg.DataDir)
+	if err != nil {
+		t.Fatalf("load desktop config: %v", err)
+	}
+	if saved.Port != freePort {
+		t.Fatalf("persisted port = %d, want %d", saved.Port, freePort)
+	}
+
+	settingsResponse := desktopRequest(t, client, http.MethodGet, server.URL+"/api/settings", "", session, csrf, false)
+	var settings struct {
+		AppBaseURL string `json:"appBaseUrl"`
+	}
+	if err := json.NewDecoder(settingsResponse.Body).Decode(&settings); err != nil {
+		t.Fatalf("decode settings: %v", err)
+	}
+	settingsResponse.Body.Close()
+	if settings.AppBaseURL != wantBaseURL {
+		t.Fatalf("settings appBaseUrl = %q, want %q", settings.AppBaseURL, wantBaseURL)
+	}
+
+	select {
+	case port := <-changed:
+		if port != freePort {
+			t.Fatalf("OnPortChanged port = %d, want %d", port, freePort)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("OnPortChanged was not called")
+	}
+}
+
+func TestDesktopRejectsAppBaseUrlChange(t *testing.T) {
+	server, _, bootstrap := testDesktopServer(t)
+	session, csrf := bootstrapSessionCookies(t, server, bootstrap)
+	response := desktopRequest(
+		t, server.Client(), http.MethodPut, server.URL+"/api/settings",
+		`{"appBaseUrl":"http://example.com:8080"}`, session, csrf, true,
+	)
+	response.Body.Close()
+	if response.StatusCode != http.StatusBadRequest {
+		t.Fatalf("appBaseUrl change status = %d, want 400", response.StatusCode)
 	}
 }

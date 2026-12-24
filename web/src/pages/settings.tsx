@@ -20,6 +20,7 @@ import {
   X
 } from "lucide-react";
 import {
+  changeDesktopPort,
   clearMetadataCache,
   getDesktopInfo,
   getSettings,
@@ -177,6 +178,11 @@ export default function SettingsPage() {
   const [resourceSettingsPlugin, setResourceSettingsPlugin] = useState<PluginRow | null>(null);
   const [desktopDataDir, setDesktopDataDir] = useState("");
   const [openingDataDir, setOpeningDataDir] = useState(false);
+  const [desktopPort, setDesktopPort] = useState(0);
+  const [portDraft, setPortDraft] = useState("");
+  const [portDialogOpen, setPortDialogOpen] = useState(false);
+  const [changingPort, setChangingPort] = useState(false);
+  const [portError, setPortError] = useState("");
   const [clearCacheOpen, setClearCacheOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [rebuildingStrm, setRebuildingStrm] = useState(false);
@@ -202,7 +208,11 @@ export default function SettingsPage() {
     if (!desktop) return;
     getDesktopInfo()
       .then((info) => {
-        if (mountedRef.current) setDesktopDataDir(info.dataDir);
+        if (mountedRef.current) {
+          setDesktopDataDir(info.dataDir);
+          setDesktopPort(info.port);
+          setPortDraft(String(info.port));
+        }
       })
       .catch(() => undefined);
   }, [desktop]);
@@ -252,6 +262,30 @@ export default function SettingsPage() {
       toast.error(caught instanceof Error ? caught.message : "打开数据目录失败。");
     } finally {
       setOpeningDataDir(false);
+    }
+  }
+
+  async function changePort() {
+    const port = Number(portDraft.trim());
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setPortError("端口必须在 1–65535 之间。");
+      return;
+    }
+    if (port === desktopPort) {
+      setPortError("端口未变化。");
+      return;
+    }
+    setChangingPort(true);
+    setPortError("");
+    try {
+      const result = await changeDesktopPort(port);
+      setDesktopPort(result.port);
+      setPortDialogOpen(false);
+      toast.success(`端口已修改为 ${result.port}，正在切换…`);
+    } catch (caught) {
+      setPortError(caught instanceof Error ? caught.message : "修改端口失败。");
+    } finally {
+      setChangingPort(false);
     }
   }
 
@@ -311,9 +345,7 @@ export default function SettingsPage() {
     if (!form) return {};
     switch (group) {
       case "system":
-        return {
-          appBaseUrl: form.appBaseUrl
-        };
+        return desktop ? {} : { appBaseUrl: form.appBaseUrl };
       case "proxy": {
         const customGlobal = globalProxyMode === "custom";
         return {
@@ -514,22 +546,31 @@ export default function SettingsPage() {
                 id="app-base-url"
                 type="url"
                 value={form.appBaseUrl}
-                onChange={(event) => update("appBaseUrl", event.target.value)}
+                readOnly={desktop}
+                onChange={(event) => {
+                  if (!desktop) update("appBaseUrl", event.target.value);
+                }}
                 placeholder="http://192.168.1.10:3000"
               />
               <span className="text-[11px] text-ink-muted">
-                外部通知里的“查看详情”和 .strm 播放地址都会使用这个地址，需填写外部设备可访问的盘影 http(s) 地址。
+                {desktop
+                  ? "桌面端访问地址由本地端口决定，只读；修改端口请到「桌面端」页签。"
+                  : "外部通知里的“查看详情”和 .strm 播放地址都会使用这个地址，需填写外部设备可访问的盘影 http(s) 地址。"}
               </span>
             </div>
-            <div className="mt-4 rounded-control border border-line bg-surface-inset p-3 text-xs text-ink-muted">
-              保存修改后，STRM 已启用时会自动重建全部 .strm 文件。
-            </div>
-            <div className="mt-4 flex items-center gap-2">
-              <Button variant="primary" size="sm" onClick={() => saveGroup("system")} disabled={pendingGroup !== null}>
-                {pendingGroup === "system" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
-                保存
-              </Button>
-            </div>
+            {desktop ? null : (
+              <>
+                <div className="mt-4 rounded-control border border-line bg-surface-inset p-3 text-xs text-ink-muted">
+                  保存修改后，STRM 已启用时会自动重建全部 .strm 文件。
+                </div>
+                <div className="mt-4 flex items-center gap-2">
+                  <Button variant="primary" size="sm" onClick={() => saveGroup("system")} disabled={pendingGroup !== null}>
+                    {pendingGroup === "system" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                    保存
+                  </Button>
+                </div>
+              </>
+            )}
           </Card>
           <Card className="p-4">
             <h3 className="m-0 text-[15px] font-semibold">代理</h3>
@@ -1115,6 +1156,39 @@ export default function SettingsPage() {
         {desktop ? (
           <TabsContent value="desktop" className="space-y-4">
             <Card className="p-4">
+              <h2 className="m-0 text-[15px] font-semibold">本地端口</h2>
+              <p className="mb-4 mt-1 text-xs text-ink-muted">
+                桌面端只监听 127.0.0.1 的本地端口，默认 18480；访问地址随端口派生且只读。修改端口需要重新生成全部 STRM 文件。
+              </p>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="desktop-port">端口</Label>
+                  <Input
+                    id="desktop-port"
+                    inputMode="numeric"
+                    className="w-32"
+                    value={portDraft}
+                    onChange={(event) => {
+                      setPortDraft(event.target.value);
+                      setPortError("");
+                    }}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => {
+                    setPortError("");
+                    setPortDialogOpen(true);
+                  }}
+                  disabled={changingPort}
+                >
+                  修改端口
+                </Button>
+                <span className="text-xs text-ink-muted">当前端口：{desktopPort || "-"}</span>
+              </div>
+            </Card>
+            <Card className="p-4">
               <h2 className="m-0 text-[15px] font-semibold">数据目录</h2>
               <p className="mb-4 mt-1 text-xs text-ink-muted">桌面端固定使用本机数据目录。</p>
               <div className="flex flex-wrap items-center gap-3">
@@ -1180,6 +1254,36 @@ export default function SettingsPage() {
             <Button variant="danger" onClick={clearCache} disabled={clearingCache}>
               {clearingCache ? <LoaderCircle className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
               清理缓存
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={portDialogOpen}
+        onOpenChange={(open) => {
+          if (!changingPort) setPortDialogOpen(open);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>修改本地端口？</DialogTitle>
+            <DialogDescription>
+              将本地端口修改为 {portDraft.trim() || "-"} 后，需要重新生成全部 STRM 文件，旧 .strm 将指向新地址。确定继续吗？
+            </DialogDescription>
+          </DialogHeader>
+          {portError ? (
+            <p className="mb-3 rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-body text-danger" role="alert">
+              {portError}
+            </p>
+          ) : null}
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setPortDialogOpen(false)} disabled={changingPort}>
+              取消
+            </Button>
+            <Button variant="primary" onClick={() => void changePort()} disabled={changingPort}>
+              {changingPort ? <LoaderCircle className="size-4 animate-spin" /> : null}
+              修改并重建 STRM
             </Button>
           </DialogFooter>
         </DialogContent>

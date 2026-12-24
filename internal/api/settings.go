@@ -32,6 +32,12 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "设置内容无效。")
 		return
 	}
+	if s.Desktop != nil {
+		if _, ok := input["appBaseUrl"]; ok {
+			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "桌面端访问地址由本地端口决定，不能修改。")
+			return
+		}
+	}
 	settings, err := s.service.SaveSettings(r.Context(), input)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())

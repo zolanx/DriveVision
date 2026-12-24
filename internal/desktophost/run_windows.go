@@ -4,12 +4,19 @@ package desktophost
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
+	"os/exec"
+	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/zolanx/drivevision/internal/api"
 	"github.com/zolanx/drivevision/internal/appruntime"
@@ -22,59 +29,104 @@ const (
 	singleInstanceID = "com.zolanx.drivevision.desktop"
 )
 
+type host struct {
+	app       *application.App
+	dataDir   string
+	bootstrap *desktop.Bootstrap
+	desktop   *api.DesktopMode
+
+	mu           sync.Mutex
+	window       *application.WebviewWindow
+	runtime      *appruntime.Runtime
+	cfg          *config.Config
+	logger       *slog.Logger
+	pendingFocus bool
+}
+
 func Run() error {
-	cfg, err := config.LoadDesktop("")
+	dataDir, err := config.DesktopDataDir()
 	if err != nil {
 		return err
 	}
-	logger, logFile, err := newLogger(cfg)
+	desktopCfg, err := desktop.LoadConfig(dataDir)
+	if err != nil {
+		desktopCfg = desktop.DefaultConfig()
+	}
+	cfg, err := config.LoadDesktop(dataDir)
 	if err != nil {
 		return err
 	}
+	cfg.Addr = desktop.Addr(desktopCfg.Port)
 	bootstrap, err := desktop.NewBootstrap(desktop.BootstrapTTL)
 	if err != nil {
-		_ = logFile.Close()
 		return err
 	}
 
-	var (
-		mu           sync.Mutex
-		window       *application.WebviewWindow
-		pendingFocus bool
-		runtime      *appruntime.Runtime
-	)
+	h := &host{dataDir: dataDir, cfg: cfg, bootstrap: bootstrap}
+	h.desktop = &api.DesktopMode{
+		Bootstrap:     bootstrap,
+		OnPortChanged: h.rebind,
+	}
 
 	app := application.New(application.Options{
 		Name:        "DriveVision",
 		Description: "盘影 DriveVision",
-		Logger:      logger,
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: singleInstanceID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				mu.Lock()
-				w := window
-				if w == nil {
-					pendingFocus = true
-					mu.Unlock()
-					return
-				}
-				mu.Unlock()
-				w.Restore()
-				w.Show()
-				w.Focus()
+				h.focusWindow()
 			},
 			ExitCode: 0,
 		},
 		OnShutdown: func() {
-			shutdown(runtime, logger)
+			h.shutdown()
 		},
 	})
+	h.app = app
 
-	runtime = appruntime.New(appruntime.Options{
-		Config:  cfg,
+	startErr := h.startRuntime(h.addr())
+	if startErr == nil {
+		h.openMainWindow()
+	} else if isAddrInUse(startErr) {
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			go h.showPortConflictDialog()
+		})
+	} else {
+		return startErr
+	}
+
+	runErr := app.Run()
+	h.shutdown()
+	return runErr
+}
+
+func (h *host) addr() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cfg.Addr
+}
+
+func (h *host) setAddr(addr string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cfg.Addr = addr
+}
+
+func (h *host) startRuntime(addr string) error {
+	h.mu.Lock()
+	cfg := *h.cfg
+	h.mu.Unlock()
+	cfg.Addr = addr
+
+	logger, logFile, err := newLogger(&cfg)
+	if err != nil {
+		return err
+	}
+	runtime := appruntime.New(appruntime.Options{
+		Config:  &cfg,
 		Logger:  logger,
 		LogFile: logFile,
-		Desktop: &api.DesktopMode{Bootstrap: bootstrap},
+		Desktop: h.desktop,
 	})
 	startCtx, startCancel := context.WithTimeout(context.Background(), 30*time.Second)
 	err = runtime.Start(startCtx)
@@ -86,19 +138,76 @@ func Run() error {
 	err = runtime.Ready(readyCtx)
 	readyCancel()
 	if err != nil {
-		shutdown(runtime, logger)
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = runtime.Shutdown(shutdownCtx)
+		shutdownCancel()
 		return err
 	}
+
+	h.mu.Lock()
+	h.runtime = runtime
+	h.cfg = &cfg
+	h.logger = logger
+	h.mu.Unlock()
 
 	go func() {
 		if waitErr := runtime.Wait(context.Background()); waitErr != nil {
 			logger.Error("desktop runtime stopped", "error", waitErr)
-			app.Quit()
+			h.app.Quit()
 		}
 	}()
+	return nil
+}
 
-	bootstrapURL := runtime.BaseURL() + "/desktop/bootstrap?code=" + url.QueryEscape(bootstrap.Code())
-	created := app.Window.NewWithOptions(application.WebviewWindowOptions{
+func (h *host) stopRuntime() {
+	h.mu.Lock()
+	runtime := h.runtime
+	h.runtime = nil
+	logger := h.logger
+	h.mu.Unlock()
+	if runtime == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := runtime.Shutdown(ctx); err != nil && logger != nil {
+		logger.Error("shutdown desktop runtime", "error", err)
+	}
+}
+
+func (h *host) shutdown() {
+	h.stopRuntime()
+}
+
+func (h *host) rebind(port int) {
+	h.stopRuntime()
+	if err := h.startRuntime(desktop.Addr(port)); err != nil {
+		h.mu.Lock()
+		logger := h.logger
+		h.mu.Unlock()
+		if logger != nil {
+			logger.Error("rebind desktop runtime", "port", port, "error", err)
+		}
+		h.showErrorDialog("盘影无法切换端口", err.Error())
+		return
+	}
+	h.mu.Lock()
+	window := h.window
+	h.mu.Unlock()
+	if window != nil {
+		window.SetURL(desktop.BaseURL(port) + "/")
+	}
+}
+
+func (h *host) openMainWindow() {
+	h.mu.Lock()
+	runtime := h.runtime
+	h.mu.Unlock()
+	if runtime == nil {
+		return
+	}
+	bootstrapURL := runtime.BaseURL() + "/desktop/bootstrap?code=" + url.QueryEscape(h.bootstrap.Code())
+	created := h.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:      "main",
 		Title:     appTitle,
 		Width:     1280,
@@ -107,29 +216,148 @@ func Run() error {
 		MinHeight: 640,
 		URL:       bootstrapURL,
 	})
-
-	mu.Lock()
-	window = created
-	focus := pendingFocus
-	pendingFocus = false
-	mu.Unlock()
+	h.mu.Lock()
+	h.window = created
+	focus := h.pendingFocus
+	h.pendingFocus = false
+	h.mu.Unlock()
 	if focus {
 		created.Show()
 		created.Focus()
 	}
-
-	runErr := app.Run()
-	shutdown(runtime, logger)
-	return runErr
 }
 
-func shutdown(runtime *appruntime.Runtime, logger *slog.Logger) {
-	if runtime == nil {
+func (h *host) focusWindow() {
+	h.mu.Lock()
+	window := h.window
+	if window == nil {
+		h.pendingFocus = true
+		h.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if err := runtime.Shutdown(ctx); err != nil {
-		logger.Error("shutdown desktop runtime", "error", err)
+	h.mu.Unlock()
+	window.Restore()
+	window.Show()
+	window.Focus()
+}
+
+func (h *host) retryStart() {
+	if cfg, err := desktop.LoadConfig(h.dataDir); err == nil {
+		h.setAddr(desktop.Addr(cfg.Port))
 	}
+	if err := h.startRuntime(h.addr()); err != nil {
+		if isAddrInUse(err) {
+			h.showPortConflictDialog()
+			return
+		}
+		h.showErrorDialog("盘影无法启动", err.Error())
+		return
+	}
+	h.openMainWindow()
+}
+
+func (h *host) showPortConflictDialog() {
+	port, _ := desktop.PortFromAddr(h.addr())
+	message := fmt.Sprintf(
+		"本地端口 %d 已被其他程序占用，盘影无法启动。\n\n关闭占用该端口的程序后点击“重试”，或修改盘影的本地端口。",
+		port,
+	)
+	dialog := h.app.Dialog.Question().SetTitle("盘影无法启动").SetMessage(message)
+	retry := dialog.AddButton("重试")
+	change := dialog.AddButton("修改端口")
+	quit := dialog.AddButton("退出")
+	dialog.SetDefaultButton(retry)
+	dialog.SetCancelButton(quit)
+	retry.OnClick(func() { go h.retryStart() })
+	change.OnClick(func() { go h.changePortFromDialog() })
+	quit.OnClick(func() { go h.app.Quit() })
+	dialog.Show()
+}
+
+func (h *host) changePortFromDialog() {
+	current, _ := desktop.PortFromAddr(h.addr())
+	text, ok := promptPort(current)
+	if !ok {
+		h.showPortConflictDialog()
+		return
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil || desktop.ValidatePort(port) != nil {
+		h.showErrorDialog("端口无效", "请输入 1–65535 之间的端口号。")
+		h.showPortConflictDialog()
+		return
+	}
+	if port == current {
+		h.showErrorDialog("端口未变化", "请输入一个不同的端口号。")
+		h.showPortConflictDialog()
+		return
+	}
+	if !desktop.PortAvailable(port) {
+		h.showErrorDialog("端口被占用", fmt.Sprintf("端口 %d 已被占用，请换一个端口。", port))
+		h.showPortConflictDialog()
+		return
+	}
+	if !h.confirmPortChange(port) {
+		h.showPortConflictDialog()
+		return
+	}
+	if err := desktop.SavePort(h.dataDir, port); err != nil {
+		h.showErrorDialog("保存端口失败", err.Error())
+		h.showPortConflictDialog()
+		return
+	}
+	h.setAddr(desktop.Addr(port))
+	h.retryStart()
+}
+
+func (h *host) confirmPortChange(port int) bool {
+	result := make(chan bool, 1)
+	message := fmt.Sprintf(
+		"将本地端口修改为 %d 后，需要重新生成全部 STRM 文件，旧 .strm 将指向新地址。\n\n是否继续？",
+		port,
+	)
+	dialog := h.app.Dialog.Question().SetTitle("修改端口").SetMessage(message)
+	confirm := dialog.AddButton("修改并重建 STRM")
+	cancel := dialog.AddButton("取消")
+	dialog.SetDefaultButton(confirm)
+	dialog.SetCancelButton(cancel)
+	confirm.OnClick(func() { result <- true })
+	cancel.OnClick(func() { result <- false })
+	dialog.Show()
+	select {
+	case value := <-result:
+		return value
+	default:
+		return false
+	}
+}
+
+func (h *host) showErrorDialog(title, message string) {
+	h.app.Dialog.Error().SetTitle(title).SetMessage(message).Show()
+}
+
+func promptPort(current int) (string, bool) {
+	script := fmt.Sprintf(
+		"Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.Interaction]::InputBox('请输入新的本地端口（1-65535）','修改端口','%d')",
+		current,
+	)
+	command := exec.Command("powershell.exe", "-NoProfile", "-STA", "-Command", script)
+	output, err := command.Output()
+	if err != nil {
+		return "", false
+	}
+	text := strings.TrimSpace(string(output))
+	if text == "" {
+		return "", false
+	}
+	return text, true
+}
+
+func isAddrInUse(err error) bool {
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "only one usage of each socket address") ||
+		strings.Contains(text, "address already in use")
 }
