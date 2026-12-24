@@ -42,6 +42,10 @@ func testServer(t *testing.T) (*httptest.Server, *config.Config) {
 }
 
 func testServerWithManager(t *testing.T) (*httptest.Server, *config.Config, *plugins.Manager) {
+	return testServerWithOptions(t, nil)
+}
+
+func testServerWithOptions(t *testing.T, configure func(*Server)) (*httptest.Server, *config.Config, *plugins.Manager) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
@@ -74,7 +78,11 @@ func testServerWithManager(t *testing.T) (*httptest.Server, *config.Config, *plu
 	}
 	manager := plugins.NewManager(cfg, db, runtime, service, logger)
 	service.PluginNotification = manager.DeliverNotification
-	httpServer := httptest.NewServer(New(cfg, db, service, manager, logger).Handler())
+	apiServer := New(cfg, db, service, manager, logger)
+	if configure != nil {
+		configure(apiServer)
+	}
+	httpServer := httptest.NewServer(apiServer.Handler())
 	t.Cleanup(httpServer.Close)
 	return httpServer, cfg, manager
 }

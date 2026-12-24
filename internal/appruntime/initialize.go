@@ -61,7 +61,9 @@ func (r *Runtime) initialize(ctx context.Context) error {
 	}
 	if created {
 		if generatedPassword != "" {
-			logger.Warn("initialized admin user", "username", adminUser.Username, "PASS"+"WORD", generatedPassword)
+			if r.desktop == nil {
+				logger.Warn("initialized admin user", "username", adminUser.Username, "PASS"+"WORD", generatedPassword)
+			}
 		} else {
 			logger.Info("initialized admin user from environment", "username", adminUser.Username)
 		}
@@ -205,6 +207,7 @@ func (r *Runtime) initialize(ctx context.Context) error {
 
 	server := api.New(cfg, db, service, manager, logger)
 	server.Tasks = r.tasks
+	server.Desktop = r.desktop
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           server.Handler(),

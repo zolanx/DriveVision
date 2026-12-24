@@ -74,6 +74,33 @@ func Load() (*Config, error) {
 	cfg.BootstrapAdminPasswordSet = cfg.BootstrapAdminPassword != ""
 	cfg.LegacyCredentialEncryptionKey = strings.TrimSpace(os.Getenv("CREDENTIAL_ENCRYPTION_KEY"))
 
+	return finalize(cfg, true)
+}
+
+// DesktopAddr is the fixed loopback address of the Windows desktop app.
+const DesktopAddr = "127.0.0.1:18480"
+
+// LoadDesktop returns the fixed desktop configuration: data under
+// %LOCALAPPDATA%\DriveVision unless dataDir is set, loopback port 18480,
+// local SQLite, and no long-lived API token.
+func LoadDesktop(dataDir string) (*Config, error) {
+	if strings.TrimSpace(dataDir) == "" {
+		base, err := os.UserCacheDir()
+		if err != nil {
+			return nil, fmt.Errorf("resolve local app data: %w", err)
+		}
+		dataDir = filepath.Join(base, "DriveVision")
+	}
+	cfg := &Config{
+		Addr:         DesktopAddr,
+		DataDir:      dataDir,
+		SessionTTL:   168 * time.Hour,
+		TimeZoneName: "Asia/Shanghai",
+	}
+	return finalize(cfg, false)
+}
+
+func finalize(cfg *Config, generateAPIToken bool) (*Config, error) {
 	absolute, err := filepath.Abs(cfg.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve data dir: %w", err)
@@ -115,21 +142,23 @@ func Load() (*Config, error) {
 	}
 	cfg.CredentialEncryptionKey = secretKey
 	cfg.GeneratedKey = generated
-	if strings.TrimSpace(cfg.APIToken) == "" {
-		tokenPath := filepath.Join(cfg.DataDir, "api-token")
-		if body, err := os.ReadFile(tokenPath); err == nil {
-			cfg.APIToken = strings.TrimSpace(string(body))
-		}
-		if cfg.APIToken == "" {
-			generated, err := randomHex(32)
-			if err != nil {
-				return nil, fmt.Errorf("generate api token: %w", err)
+	if generateAPIToken {
+		if strings.TrimSpace(cfg.APIToken) == "" {
+			tokenPath := filepath.Join(cfg.DataDir, "api-token")
+			if body, err := os.ReadFile(tokenPath); err == nil {
+				cfg.APIToken = strings.TrimSpace(string(body))
 			}
-			if err := os.WriteFile(tokenPath, []byte(generated+"\n"), 0o600); err != nil {
-				return nil, fmt.Errorf("write api token: %w", err)
+			if cfg.APIToken == "" {
+				generated, err := randomHex(32)
+				if err != nil {
+					return nil, fmt.Errorf("generate api token: %w", err)
+				}
+				if err := os.WriteFile(tokenPath, []byte(generated+"\n"), 0o600); err != nil {
+					return nil, fmt.Errorf("write api token: %w", err)
+				}
+				cfg.APIToken = generated
+				cfg.GeneratedAPIToken = true
 			}
-			cfg.APIToken = generated
-			cfg.GeneratedAPIToken = true
 		}
 	}
 	return cfg, nil

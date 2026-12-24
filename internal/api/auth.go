@@ -28,6 +28,10 @@ func (l *loginRequest) UnmarshalJSON(data []byte) error {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if s.Desktop != nil {
+		writeError(w, http.StatusForbidden, "DESKTOP_MODE", "桌面端无需登录。")
+		return
+	}
 	var input loginRequest
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无效。")

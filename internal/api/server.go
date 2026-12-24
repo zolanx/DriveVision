@@ -28,6 +28,7 @@ type Server struct {
 	logs     *applog.Writer
 	installs installRegistry
 	Tasks    *taskgroup.Group
+	Desktop  *DesktopMode
 }
 
 func New(cfg *config.Config, db *store.Store, service *domain.Service, manager *plugins.Manager, logger *slog.Logger) *Server {
@@ -57,6 +58,9 @@ func New(cfg *config.Config, db *store.Store, service *domain.Service, manager *
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/health", s.handleHealth)
+	if s.Desktop != nil {
+		mux.HandleFunc("GET /desktop/bootstrap", s.handleDesktopBootstrap)
+	}
 	mux.HandleFunc("POST /api/auth/login", s.handleLogin)
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("GET /api/auth/session", s.handleSession)
@@ -170,7 +174,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/plugins/", s.handlePluginRouter)
 	mux.Handle("/", s.handleStatic())
 
-	return recoverMiddleware(s.logger, securityHeaders(mux))
+	handler := recoverMiddleware(s.logger, securityHeaders(mux))
+	if s.Desktop != nil {
+		handler = s.desktopGuard(handler)
+	}
+	return handler
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zolanx/drivevision/internal/api"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/instance"
@@ -30,12 +31,14 @@ type Options struct {
 	Config  *config.Config
 	Logger  *slog.Logger
 	LogFile io.Closer
+	Desktop *api.DesktopMode
 }
 
 type Runtime struct {
 	cfg     *config.Config
 	logger  *slog.Logger
 	logFile io.Closer
+	desktop *api.DesktopMode
 
 	lifecycleMu  sync.Mutex
 	mu           sync.Mutex
@@ -65,6 +68,7 @@ func New(opts Options) *Runtime {
 		cfg:     opts.Config,
 		logger:  logger,
 		logFile: opts.LogFile,
+		desktop: opts.Desktop,
 	}
 }
 
@@ -114,6 +118,9 @@ func (r *Runtime) Start(ctx context.Context) (err error) {
 	listener, err := net.Listen("tcp", r.cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", r.cfg.Addr, err)
+	}
+	if r.desktop != nil {
+		r.cfg.Addr = listener.Addr().String()
 	}
 
 	done := make(chan struct{})
