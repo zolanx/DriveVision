@@ -46,7 +46,11 @@ func (r *Runtime) initialize(ctx context.Context) error {
 
 	initCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := db.Migrate(initCtx); err != nil {
+	if r.desktop != nil {
+		if err := r.migrateDesktopDatabase(ctx, cfg, db); err != nil {
+			return err
+		}
+	} else if err := db.Migrate(initCtx); err != nil {
 		return fmt.Errorf("migrate: %w", err)
 	}
 	if err := db.ClearLegacyResourceSettings(initCtx); err != nil {

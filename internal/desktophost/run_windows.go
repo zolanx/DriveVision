@@ -147,7 +147,12 @@ func Run() error {
 			go h.showPortConflictDialog()
 		})
 	} else {
-		return startErr
+		app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			go func() {
+				h.showErrorDialog("盘影无法启动", startErr.Error())
+				h.app.Quit()
+			}()
+		})
 	}
 
 	runErr := app.Run()
@@ -188,7 +193,7 @@ func (h *host) startRuntime(addr string) error {
 			go h.handleNotification(view)
 		},
 	})
-	startCtx, startCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	startCtx, startCancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	err = runtime.Start(startCtx)
 	startCancel()
 	if err != nil {
