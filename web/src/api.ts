@@ -63,6 +63,15 @@ export interface DesktopDiagnosticsResult {
   createdAt: string;
 }
 
+export interface DesktopUpdateResult {
+  currentVersion: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  releaseName?: string;
+  releaseUrl?: string;
+  checkedAt: string;
+}
+
 export interface DesktopPortResult {
   ok: boolean;
   port: number;
@@ -883,6 +892,8 @@ export const pickDesktopDiagnosticDestination = () =>
 
 export const exportDesktopDiagnostics = (path: string) =>
   post<DesktopDiagnosticsResult>("/api/desktop/diagnostics", { path });
+
+export const checkDesktopUpdate = () => post<DesktopUpdateResult>("/api/desktop/check-update");
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (desktopMode) {

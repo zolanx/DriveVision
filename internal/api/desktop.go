@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -8,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/zolanx/drivevision/internal/desktop"
+	"github.com/zolanx/drivevision/internal/update"
 )
 
 // BootstrapRedeemer validates and consumes a one-time desktop bootstrap code.
@@ -33,6 +35,7 @@ type DesktopMode struct {
 	ApplyRestore              func(stagedDir string)
 	PickDiagnosticDestination func() (string, error)
 	DiagnosticSecrets         func() []string
+	CheckUpdate               func(ctx context.Context) (update.Result, error)
 
 	backupMu sync.Mutex
 }

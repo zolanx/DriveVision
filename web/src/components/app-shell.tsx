@@ -10,16 +10,27 @@ import {
   Info,
   LayoutGrid,
   ListChecks,
+  LoaderCircle,
   LogOut,
   Menu,
   Palette,
+  RefreshCw,
   ScrollText,
   Search,
   Settings,
   UserRound,
   X
 } from "lucide-react";
-import { getHealth, logout, setCSRF, type Health, type Session } from "@/api";
+import {
+  checkDesktopUpdate,
+  getHealth,
+  logout,
+  openExternalUrl,
+  setCSRF,
+  type DesktopUpdateResult,
+  type Health,
+  type Session
+} from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -93,6 +104,9 @@ export function AppShell({
   const [healthError, setHealthError] = useState("");
   const [keyword, setKeyword] = useState("");
   const [signingOut, setSigningOut] = useState(false);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateResult, setUpdateResult] = useState<DesktopUpdateResult | null>(null);
+  const [updateError, setUpdateError] = useState("");
 
   useEffect(() => {
     setMenuOpen(false);
@@ -115,10 +129,30 @@ export function AppShell({
     setHealth(null);
     setHealthError("");
     setHealthLoading(true);
+    setUpdateChecking(false);
+    setUpdateResult(null);
+    setUpdateError("");
     getHealth()
       .then(setHealth)
       .catch(() => setHealthError("无法读取服务信息。"))
       .finally(() => setHealthLoading(false));
+  };
+
+  const checkForUpdate = async () => {
+    setUpdateChecking(true);
+    setUpdateError("");
+    setUpdateResult(null);
+    try {
+      const result = await checkDesktopUpdate();
+      setUpdateResult(result);
+      if (result.updateAvailable && result.releaseUrl) {
+        await openExternalUrl(result.releaseUrl);
+      }
+    } catch (caught) {
+      setUpdateError(caught instanceof Error ? caught.message : "检查更新失败，请稍后重试。");
+    } finally {
+      setUpdateChecking(false);
+    }
   };
 
   const signOut = async () => {
@@ -336,6 +370,46 @@ export function AppShell({
           {session.desktop ? (
             <div className="mt-4 flex justify-end">
               <DiagnosticsExportButton size="sm" />
+            </div>
+          ) : null}
+          {session.desktop ? (
+            <div className="mt-4 rounded-panel border border-line bg-surface-inset p-4 text-[13px]">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="font-medium">检查更新</div>
+                  <div className="mt-0.5 text-xs text-ink-muted">
+                    只在点击时查询 GitHub Releases 的稳定版本，不自动下载或安装。
+                  </div>
+                </div>
+                <Button size="sm" onClick={() => void checkForUpdate()} disabled={updateChecking}>
+                  {updateChecking ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
+                  {updateChecking ? "正在检查…" : "检查更新"}
+                </Button>
+              </div>
+              {updateError ? (
+                <p className="mb-0 mt-2 text-xs text-danger" role="alert">
+                  {updateError}
+                </p>
+              ) : null}
+              {updateResult ? (
+                updateResult.updateAvailable && updateResult.releaseUrl ? (
+                  <p className="mb-0 mt-2 text-xs text-ink-secondary">
+                    发现新版本 {updateResult.latestVersion}，已用系统浏览器打开下载页。
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="ml-1 align-baseline"
+                      onClick={() => void openExternalUrl(updateResult.releaseUrl ?? "")}
+                    >
+                      再次打开下载页
+                    </Button>
+                  </p>
+                ) : (
+                  <p className="mb-0 mt-2 text-xs text-ink-muted">
+                    已是最新版本（{updateResult.currentVersion}）。
+                  </p>
+                )
+              ) : null}
             </div>
           ) : null}
         </DialogContent>
