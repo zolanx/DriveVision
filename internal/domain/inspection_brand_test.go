@@ -205,6 +205,13 @@ func TestInspectionUsesNextAccountWhenCurrentAccountFails(t *testing.T) {
 	if file.CloudAccountID != second.ID {
 		t.Fatalf("recorded account = %d, want %d", file.CloudAccountID, second.ID)
 	}
+	var transfers []store.TransferTask
+	if err := db.DB.Where("inspection_task_id = ?", task.ID).Order("id").Find(&transfers).Error; err != nil {
+		t.Fatalf("load transfer tasks: %v", err)
+	}
+	if len(transfers) != 2 || transfers[0].Status != "failed" || transfers[1].Status != "succeeded" {
+		t.Fatalf("unexpected transfer task lifecycle: %+v", transfers)
+	}
 }
 
 func TestInspectionDoesNotSwitchBrandWhenTargetAccountHasNoCandidates(t *testing.T) {

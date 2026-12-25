@@ -624,7 +624,7 @@ func (s *Service) processInspectionBrand(ctx context.Context, task store.Inspect
 			if !ok {
 				return inspectionTransferOutcome{Message: "当前网盘品牌已没有可用账号。", Remaining: missing}
 			}
-			outcome, transferErr := s.transferInspectionCandidate(ctx, task, subscription, account, candidate, missing)
+			outcome, transferErr := s.transferInspectionCandidate(ctx, task, subscription, account, settings, candidate, missing)
 			if transferErr != nil {
 				s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选转存失败。",
 					"cloudClientId="+brand, "accountId="+strconv.FormatInt(account.ID, 10),
@@ -828,6 +828,7 @@ func activeAgentModel(settings *Settings) (AgentModelConfig, bool) {
 }
 
 func (s *Service) enabledCloudClientIDs(ctx context.Context) ([]string, error) {
+	RefreshCloudClientDefinitions(ctx, s.Store)
 	rows, err := s.Store.ListPluginInstallations(ctx)
 	if err != nil {
 		return nil, err
@@ -967,7 +968,7 @@ func isShareInvalidError(err error) bool {
 	return false
 }
 
-func (s *Service) transferInspectionCandidate(ctx context.Context, task store.InspectionTask, subscription store.Subscription, account store.CloudAccount, candidate inspectionCandidate, missing []int) (inspectionTransferOutcome, error) {
+func (s *Service) transferInspectionCandidate(ctx context.Context, task store.InspectionTask, subscription store.Subscription, account store.CloudAccount, settings *Settings, candidate inspectionCandidate, missing []int) (inspectionTransferOutcome, error) {
 	outcome := inspectionTransferOutcome{Remaining: missing, Message: "候选未产生可验证的入库文件。"}
 	if subscription.MediaType == "tv" &&
 		!EpisodeRangeMatches(candidate.Raw.EpisodeRange, missing, subscription.SeasonNumber) {
@@ -976,29 +977,59 @@ func (s *Service) transferInspectionCandidate(ctx context.Context, task store.In
 		return outcome, nil
 	}
 	targetPath := s.mediaTargetPath(ctx, subscription, account.ID)
-	result, err := s.CloudTransfer(ctx, account.ID, candidate.Raw.ShareURL, deref(candidate.Raw.AccessCode), targetPath)
+	adoptedIDs, remaining, adoptedCovered, err := s.adoptExistingInspectionVideos(ctx, subscription, account, targetPath, missing)
 	if err != nil {
+		return outcome, err
+	}
+	if len(adoptedIDs) > 0 {
+		outcome.FileIDs = append(outcome.FileIDs, adoptedIDs...)
+		outcome.Recorded += len(adoptedIDs)
+		outcome.RecordedAired += s.countAiredRecordedFiles(ctx, subscription, adoptedIDs, missing)
+		outcome.TargetFiles = len(adoptedIDs)
+		outcome.Message = fmt.Sprintf("正式目录已有 %d 个缺失视频，已直接补登记。", len(adoptedIDs))
+	}
+	if adoptedCovered {
+		outcome.Remaining = remaining
+		outcome.Covered = true
+		return outcome, nil
+	}
+	missing = remaining
+	var result map[string]any
+	stagingPath := ""
+	transferPath := targetPath
+	if s.inspectionTransferCanStage(ctx, account, settings) {
+		stagingPath = inspectionStagingPath(settings, task.ID, candidate.ID, account.ID)
+		transferPath = stagingPath
+	}
+	transfer, err := s.beginInspectionTransfer(ctx, task, candidate, account, transferPath, targetPath)
+	if err != nil {
+		return outcome, err
+	}
+	if stagingPath != "" {
+		result, err = s.transferInspectionViaStaging(ctx, task, subscription, account, settings, candidate, missing, stagingPath, targetPath)
+	} else {
+		result, err = s.CloudTransfer(ctx, account.ID, candidate.Raw.ShareURL, deref(candidate.Raw.AccessCode), targetPath)
+	}
+	if err != nil {
+		s.finishInspectionTransfer(transfer.ID, "failed", err, result)
 		return outcome, err
 	}
 	now := time.Now().UTC()
 	outcome.StagedFiles = len(arrayValue(result["files"]))
-	outcome.TargetFiles = outcome.StagedFiles
-	transfer := store.TransferTask{
-		InspectionTaskID: task.ID, CandidateID: candidate.ID, CloudAccountID: account.ID,
-		StagingPath: targetPath, TargetPath: targetPath, Status: "succeeded",
-		TransferredFileIDs: store.JSONString(result), CreatedAt: now, UpdatedAt: now,
-	}
-	_ = s.Store.DB.WithContext(ctx).Create(&transfer).Error
+	outcome.TargetFiles += outcome.StagedFiles
+	_ = s.Store.DB.WithContext(ctx).Model(&store.TransferTask{}).Where("id = ?", transfer.ID).
+		Updates(map[string]any{"status": "verifying", "updated_at": now}).Error
 	fileIDs, recordErr := s.recordTransferredFiles(ctx, subscription, account, targetPath, result)
 	if recordErr != nil {
+		s.finishInspectionTransfer(transfer.ID, "failed", recordErr, result)
 		return outcome, nil
 	}
-	outcome.FileIDs = fileIDs
-	outcome.Recorded = len(fileIDs)
+	outcome.FileIDs = append(outcome.FileIDs, fileIDs...)
+	outcome.Recorded += len(fileIDs)
 	if item, itemErr := s.ensureSubscriptionMediaItem(ctx, subscription); itemErr == nil {
 		_, _ = s.scanItem(ctx, *item)
 	}
-	outcome.RecordedAired = s.countAiredRecordedFiles(ctx, subscription, fileIDs, missing)
+	outcome.RecordedAired += s.countAiredRecordedFiles(ctx, subscription, fileIDs, missing)
 	if outcome.RecordedAired > 0 {
 		outcome.Message = fmt.Sprintf("已验证 %d 个文件入库。", outcome.RecordedAired)
 	}
@@ -1011,6 +1042,7 @@ func (s *Service) transferInspectionCandidate(ctx context.Context, task store.In
 			outcome.Covered = outcome.RecordedAired > 0
 		}
 	}
+	s.finishInspectionTransfer(transfer.ID, "succeeded", nil, result)
 	return outcome, nil
 }
 
@@ -1058,10 +1090,7 @@ func (s *Service) recordTransferredFiles(ctx context.Context, subscription store
 		if name == "" || record["isDirectory"] == true {
 			continue
 		}
-		if subscription.MediaType == "tv" && !IsVideoFile(name) && !IsSubtitleFile(name) {
-			continue
-		}
-		if subscription.MediaType == "movie" && !IsVideoFile(name) && !IsSubtitleFile(name) {
+		if !IsVideoFile(name) {
 			continue
 		}
 		seasonNumber := subscription.SeasonNumber

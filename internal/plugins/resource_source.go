@@ -185,6 +185,7 @@ func (l *resourceRateLimiter) wait(ctx context.Context, now func() time.Time, sl
 }
 
 func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSearchRequest) (domain.ResourceSearchResponse, error) {
+	domain.RefreshCloudClientDefinitions(ctx, m.store)
 	response := domain.ResourceSearchResponse{}
 	capabilities, err := m.store.ListPluginCapabilities(ctx, "resource-source")
 	if err != nil {

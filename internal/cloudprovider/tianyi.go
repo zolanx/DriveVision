@@ -380,7 +380,16 @@ func (p *tianyiProvider) Transfer(ctx context.Context, rawCredential, shareURL, 
 	if err := p.pollTask(ctx, credential, taskID, "SHARE_SAVE", targetFolder); err != nil {
 		return nil, err
 	}
-	return &TransferResult{Files: files, ShareID: shareCode, UpdatedCredential: updated}, nil
+	transferred, err := waitForTransferredTargetFiles(ctx, targetFolder, files, 10, func(ctx context.Context, parentID string) ([]File, error) {
+		return p.listFiles(ctx, credential, parentID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(transferred) == 0 {
+		return nil, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "天翼转存后未找到目标文件。")
+	}
+	return &TransferResult{Files: transferred, ShareID: shareCode, UpdatedCredential: updated}, nil
 }
 
 func boolInt(value bool) int {

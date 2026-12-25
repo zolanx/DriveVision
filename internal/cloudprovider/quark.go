@@ -534,84 +534,16 @@ func (p *quarkProvider) Transfer(ctx context.Context, credential, shareURL, acce
 			return nil, err
 		}
 	}
-	transferred, err := p.transferredQuarkFiles(ctx, client, targetFolder, files)
+	transferred, err := waitForTransferredTargetFiles(ctx, targetFolder, files, 5, func(ctx context.Context, parentID string) ([]File, error) {
+		return p.listFiles(ctx, client, parentID)
+	})
 	if err != nil {
 		return nil, err
+	}
+	if len(transferred) == 0 {
+		return nil, fail("CLOUD_CLIENT_UPSTREAM_ERROR", p.config.label+"转存后未找到目标文件。")
 	}
 	return &TransferResult{Files: transferred, ShareID: shareID, AccessToken: token.SToken}, nil
-}
-
-func (p *quarkProvider) transferredQuarkFiles(ctx context.Context, client *httpRequest, targetFolder string, expected []File) ([]File, error) {
-	for attempt := 1; attempt <= 5; attempt++ {
-		files, err := p.matchTransferredQuarkFiles(ctx, client, targetFolder, expected)
-		if err != nil {
-			return nil, err
-		}
-		if len(files) > 0 {
-			return files, nil
-		}
-		if attempt < 5 {
-			sleep(ctx, time.Duration(attempt)*500*time.Millisecond)
-		}
-	}
-	return nil, fail("CLOUD_CLIENT_UPSTREAM_ERROR", p.config.label+"转存后未找到目标文件。")
-}
-
-func (p *quarkProvider) matchTransferredQuarkFiles(ctx context.Context, client *httpRequest, targetFolder string, expected []File) ([]File, error) {
-	type fileKey struct {
-		name  string
-		isDir bool
-	}
-	entries, err := p.listFiles(ctx, client, targetFolder)
-	if err != nil {
-		return nil, err
-	}
-	available := map[fileKey][]File{}
-	for _, entry := range entries {
-		key := fileKey{name: entry.Name, isDir: entry.IsDir}
-		available[key] = append(available[key], entry)
-	}
-	output := []File{}
-	visited := map[string]bool{}
-	var walk func(File) error
-	walk = func(folder File) error {
-		if folder.FID == "" || visited[folder.FID] {
-			return nil
-		}
-		visited[folder.FID] = true
-		children, err := p.listFiles(ctx, client, folder.FID)
-		if err != nil {
-			return err
-		}
-		for _, child := range children {
-			if child.IsDir {
-				if err := walk(child); err != nil {
-					return err
-				}
-				continue
-			}
-			child.ParentID = folder.FID
-			output = append(output, child)
-		}
-		return nil
-	}
-	for _, want := range expected {
-		key := fileKey{name: want.Name, isDir: want.IsDir}
-		matches := available[key]
-		if len(matches) == 0 {
-			continue
-		}
-		matched := matches[0]
-		available[key] = matches[1:]
-		if matched.IsDir {
-			if err := walk(matched); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		output = append(output, matched)
-	}
-	return output, nil
 }
 
 func (p *quarkProvider) waitTask(ctx context.Context, client *httpRequest, taskID string) error {

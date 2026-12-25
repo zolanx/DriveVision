@@ -1249,15 +1249,6 @@ func TestLibraryImportConcurrencyAndCapabilities(t *testing.T) {
 	waitForImport(t, env.service, second.ID)
 
 	guangyaAccount := env.seedAccount(t, "guangya", "光鸭账号")
-	_, err = env.service.CreateLibraryImport(context.Background(), CreateLibraryImportInput{
-		CloudAccountID: guangyaAccount, FolderID: "", MigrateFiles: true,
-	})
-	if err == nil {
-		t.Fatal("guangya move should be rejected")
-	}
-	if appErr := AsAppError(err); appErr == nil || appErr.Code != "IMPORT_UNSUPPORTED" || !strings.Contains(appErr.Message, "光鸭") {
-		t.Fatalf("unexpected guangya capability error: %v", err)
-	}
 	folders, err := env.service.BrowseLibraryImportFolders(context.Background(), guangyaAccount, "", "")
 	if err != nil {
 		t.Fatalf("guangya browse should still work: %v", err)

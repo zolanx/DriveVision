@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const pan123Base = "https://yun.123pan.com/b/api"
+var pan123Base = "https://yun.123pan.com/b/api"
 
 type pan123Provider struct {
 	sessions *sessionStore
@@ -159,23 +159,43 @@ func (p *pan123Provider) MoveFiles(ctx context.Context, credential string, fileI
 	if err != nil {
 		return err
 	}
-	parentID, err := strconv.ParseInt(targetFolder, 10, 64)
-	if err != nil {
-		return fail("VALIDATION_ERROR", "123 目标目录 ID 不合法。")
-	}
-	ids := make([]int64, 0, len(fileIDs))
+	fileList := make([]map[string]any, 0, len(fileIDs))
 	for _, fileID := range fileIDs {
 		parsed, parseErr := strconv.ParseInt(strings.TrimSpace(fileID), 10, 64)
 		if parseErr != nil {
 			return fail("VALIDATION_ERROR", "123 文件 ID 不合法。")
 		}
-		ids = append(ids, parsed)
+		fileList = append(fileList, map[string]any{"FileId": parsed})
 	}
-	if len(ids) == 0 {
+	if len(fileList) == 0 {
 		return nil
 	}
-	_, err = p.call(ctx, client, http.MethodPost, "/file/move", nil, map[string]any{
-		"driveId": 0, "fileIds": ids, "parentFileId": parentID,
+	_, err = p.call(ctx, client, http.MethodPost, "/file/mod_pid", nil, map[string]any{
+		"fileIdList": fileList, "parentFileId": targetFolder,
+	}, false)
+	return err
+}
+
+func (p *pan123Provider) DeleteFiles(ctx context.Context, credential string, files []File) error {
+	fileList := make([]map[string]any, 0, len(files))
+	for _, file := range files {
+		fileID, err := strconv.ParseInt(strings.TrimSpace(file.FID), 10, 64)
+		if err != nil {
+			return fail("VALIDATION_ERROR", "123 文件 ID 不合法。")
+		}
+		fileType := 0
+		if file.IsDir {
+			fileType = 1
+		}
+		fileList = append(fileList, map[string]any{
+			"FileId": fileID, "FileName": file.Name, "Size": file.Size, "Type": fileType, "Etag": file.ETag,
+		})
+	}
+	if len(fileList) == 0 {
+		return nil
+	}
+	_, err := p.call(ctx, p.client(credential), http.MethodPost, "/file/trash", nil, map[string]any{
+		"driveId": 0, "operation": true, "fileTrashInfoList": fileList,
 	}, false)
 	return err
 }
@@ -286,7 +306,16 @@ func (p *pan123Provider) Transfer(ctx context.Context, credential, shareURL, acc
 	}, false); err != nil {
 		return nil, err
 	}
-	return &TransferResult{Files: files, ShareID: shareID}, nil
+	transferred, err := waitForTransferredTargetFiles(ctx, targetFolder, files, 12, func(ctx context.Context, parentID string) ([]File, error) {
+		return p.listFiles(ctx, client, parentID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(transferred) == 0 {
+		return nil, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "123 云盘转存后未找到目标文件。")
+	}
+	return &TransferResult{Files: transferred, ShareID: shareID}, nil
 }
 
 func (p *pan123Provider) Stream(context.Context, string, string) (*StreamSource, error) {

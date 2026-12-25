@@ -30,9 +30,9 @@ type CloudClientDefinition struct {
 	CredentialHints       map[string]CloudCredentialHintView
 }
 
-func CloudClientDefinitions() []CloudClientDefinition {
+func builtinCloudClientDefinitions() []CloudClientDefinition {
 	return []CloudClientDefinition{
-		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": true, "ed2k": true, "subtitleOffline": true, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 115 的完整 Cookie",
+		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": true, "ed2k": true, "subtitleOffline": true, "strm": false}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 115 的完整 Cookie",
 			QRClients: []CloudQRClientView{
 				{ID: "alipaymini", Label: "支付宝小程序（推荐）"},
 				{ID: "wechatmini", Label: "微信小程序"},
@@ -48,10 +48,14 @@ func CloudClientDefinitions() []CloudClientDefinition {
 			}},
 		{ID: "quark", Name: "夸克", Description: "夸克网盘客户端。", Accent: "#5b8cff", Mark: "夸", ShareHosts: []string{"quark.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 pan.quark.cn 的完整 Cookie"},
 		{ID: "uc", Name: "UC", Description: "UC 网盘客户端。", Accent: "#f59e0b", Mark: "UC", ShareHosts: []string{"uc.cn"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 drive.uc.cn 的完整 Cookie"},
-		{ID: "guangya", Name: "光鸭", Description: "光鸭网盘客户端。", Accent: "#8b5cf6", Mark: "光", ShareHosts: []string{"guangyapan.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": false, "copy": false, "delete": false, "rename": false}, FileCapabilityReasons: map[string]string{"move": "光鸭客户端暂不支持文件移动。", "copy": "光鸭客户端暂不支持文件复制。", "delete": "光鸭客户端暂不支持删除文件。", "rename": "光鸭客户端暂不支持文件重命名。"}, CredentialHint: "粘贴光鸭网盘的完整 Cookie"},
-		{ID: "tianyi", Name: "天翼", Description: "天翼云盘客户端。", Accent: "#0ea5e9", Mark: "天", ShareHosts: []string{"cloud.189.cn"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴天翼云盘的完整 Cookie"},
-		{ID: "pan123", Name: "123 云盘", Description: "123 云盘客户端。", Accent: "#10b981", Mark: "123", ShareHosts: []string{"123pan.com", "123684.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": false, "delete": false, "rename": true}, FileCapabilityReasons: map[string]string{"copy": "123 云盘客户端暂不支持文件复制，无法使用迁移。", "delete": "123 云盘客户端暂不支持删除文件。"}, CredentialHint: "粘贴 123 云盘的完整 Cookie"},
+		{ID: "guangya", Name: "光鸭", Description: "光鸭网盘客户端。", Accent: "#8b5cf6", Mark: "光", ShareHosts: []string{"guangyapan.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": true}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴光鸭网盘的完整 Cookie"},
+		{ID: "tianyi", Name: "天翼", Description: "天翼云盘客户端。", Accent: "#0ea5e9", Mark: "天", ShareHosts: []string{"cloud.189.cn"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": false}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴天翼云盘的完整 Cookie"},
+		{ID: "pan123", Name: "123 云盘", Description: "123 云盘客户端。", Accent: "#10b981", Mark: "123", ShareHosts: []string{"123pan.com", "123684.com"}, LoginMethods: []string{"cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": false, "strm": false}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": false, "delete": true, "rename": true}, FileCapabilityReasons: map[string]string{"copy": "123 云盘客户端暂不支持文件复制，无法使用迁移。"}, CredentialHint: "粘贴 123 云盘的完整 Cookie"},
 	}
+}
+
+func CloudClientDefinitions() []CloudClientDefinition {
+	return mergedCloudClientDefinitions(builtinCloudClientDefinitions())
 }
 
 func FindCloudClient(id string) *CloudClientDefinition {
@@ -65,6 +69,7 @@ func FindCloudClient(id string) *CloudClientDefinition {
 }
 
 func (s *Service) ListCloudClients(ctx context.Context) ([]CloudClientView, error) {
+	RefreshCloudClientDefinitions(ctx, s.Store)
 	rows, err := s.Store.ListPluginInstallations(ctx)
 	if err != nil {
 		return nil, err
@@ -106,6 +111,7 @@ func (s *Service) ListCloudClients(ctx context.Context) ([]CloudClientView, erro
 }
 
 func (s *Service) ListCloudAccounts(ctx context.Context) ([]CloudAccountView, error) {
+	RefreshCloudClientDefinitions(ctx, s.Store)
 	var rows []store.CloudAccount
 	if err := s.Store.DB.WithContext(ctx).Where("status <> ?", "disabled").Order("id").Find(&rows).Error; err != nil {
 		return nil, err
@@ -203,6 +209,7 @@ func maskAccountID(value string) string {
 }
 
 func (s *Service) SaveCloudAccount(ctx context.Context, cloudClientID, credential, credentialType, displayName string, reconnectID *int64) (*CloudAccountView, error) {
+	RefreshCloudClientDefinitions(ctx, s.Store)
 	definition := FindCloudClient(cloudClientID)
 	if definition == nil {
 		return nil, NewError("VALIDATION_ERROR", "不支持的网盘客户端。")
@@ -440,6 +447,7 @@ func (s *Service) DefaultInspectionAccount(ctx context.Context) (store.CloudAcco
 }
 
 func (s *Service) orderedInspectionAccounts(ctx context.Context) ([]store.CloudAccount, error) {
+	RefreshCloudClientDefinitions(ctx, s.Store)
 	var accounts []store.CloudAccount
 	if err := s.Store.DB.WithContext(ctx).Where("status = ?", "connected").Find(&accounts).Error; err != nil {
 		return nil, err
@@ -507,6 +515,7 @@ func cloudClientOrderRank(clientID string, order map[string]int, orderedCount in
 }
 
 func (s *Service) SetCloudClientEnabled(ctx context.Context, pluginID string, enabled bool) error {
+	RefreshCloudClientDefinitions(ctx, s.Store)
 	if FindCloudClient(pluginID) == nil {
 		return NewError("CLOUD_CLIENT_NOT_SUPPORTED", "不支持的网盘客户端。")
 	}
@@ -518,6 +527,7 @@ func (s *Service) SetCloudClientEnabled(ctx context.Context, pluginID string, en
 }
 
 func (s *Service) AccountCompatible(ctx context.Context, accountID int64) (store.CloudAccount, bool, error) {
+	RefreshCloudClientDefinitions(ctx, s.Store)
 	var account store.CloudAccount
 	if err := s.Store.DB.WithContext(ctx).First(&account, accountID).Error; err != nil {
 		return account, false, NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。")

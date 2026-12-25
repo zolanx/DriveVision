@@ -158,9 +158,31 @@ func (s *Service) GenerateStrmForFiles(ctx context.Context, ids []int64) (map[st
 	if err := query.Find(&files).Error; err != nil {
 		return nil, err
 	}
-	generated, failed, skipped := 0, 0, 0
+	generated, failed, unsupported, skipped := 0, 0, 0, 0
 	var failures []string
 	for _, file := range files {
+		name := file.RemotePath
+		if index := strings.LastIndexAny(name, `/\`); index >= 0 {
+			name = name[index+1:]
+		}
+		if !IsVideoFile(name) {
+			skipped++
+			continue
+		}
+		var account store.CloudAccount
+		if err := s.Store.DB.WithContext(ctx).First(&account, file.CloudAccountID).Error; err != nil {
+			failed++
+			failures = append(failures, "网盘账号不存在")
+			continue
+		}
+		definition := FindCloudClient(account.CloudClientID)
+		if definition == nil || !definition.Capabilities["strm"] {
+			unsupported++
+			_ = s.Store.DB.WithContext(ctx).Model(&file).Updates(map[string]any{
+				"strm_state": "unsupported", "strm_error": "当前网盘不支持 STRM 播放。", "updated_at": time.Now().UTC(),
+			}).Error
+			continue
+		}
 		var item store.MediaItem
 		if err := s.Store.DB.WithContext(ctx).First(&item, file.MediaItemID).Error; err != nil {
 			skipped++
@@ -196,6 +218,7 @@ func (s *Service) GenerateStrmForFiles(ctx context.Context, ids []int64) (map[st
 	}
 	summary["generated"] = generated
 	summary["failed"] = failed
+	summary["unsupported"] = unsupported
 	summary["skipped"] = summary["skipped"].(int) + skipped
 	if len(failures) > 0 {
 		summary["errors"] = failures

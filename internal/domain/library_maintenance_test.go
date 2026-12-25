@@ -418,6 +418,11 @@ func TestRenameItemSkipsUnknownEpisodes(t *testing.T) {
 func TestRenameUsesRealRenameSuffixAndRefreshesStrm(t *testing.T) {
 	env := newImportTestEnv(t)
 	ctx := context.Background()
+	seedInspectionCloudPlugin(t, env.db, "quark", true)
+	if err := env.db.DB.Model(&store.CloudAccount{}).Where("id = ?", env.account).
+		Update("cloud_client_id", "quark").Error; err != nil {
+		t.Fatalf("switch account to quark: %v", err)
+	}
 	strmRoot := t.TempDir()
 	if _, err := env.service.SaveSettings(ctx, map[string]any{
 		"strmEnabled": true, "strmRoot": strmRoot, "appBaseUrl": "http://localhost:8080",

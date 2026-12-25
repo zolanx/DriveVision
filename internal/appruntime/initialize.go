@@ -105,6 +105,7 @@ func (r *Runtime) initialize(ctx context.Context) error {
 	if err := manager.SeedBuiltins(initCtx); err != nil {
 		return fmt.Errorf("seed builtin plugins: %w", err)
 	}
+	domain.RefreshCloudClientDefinitions(initCtx, db)
 	service.ResourceSearch = manager.SearchResources
 	service.CloudTransfer = func(callCtx context.Context, accountID int64, shareURL, accessCode, targetPath string) (map[string]any, error) {
 		account, credential, err := service.CloudAccountCredential(callCtx, accountID)
@@ -175,7 +176,7 @@ func (r *Runtime) initialize(ctx context.Context) error {
 		}
 		cloudFiles := make([]cloudprovider.File, 0, len(files))
 		for _, file := range files {
-			cloudFiles = append(cloudFiles, cloudprovider.File{FID: file.ID, Name: file.Name, Size: file.Size})
+			cloudFiles = append(cloudFiles, cloudprovider.File{FID: file.ID, Name: file.Name, IsDir: file.IsDir, Size: file.Size})
 		}
 		_, err = manager.Invoke(callCtx, account.CloudClientID, "cloud.copy", map[string]any{
 			"accountId": accountID, "files": cloudFiles, "targetPath": targetPath,
@@ -189,7 +190,7 @@ func (r *Runtime) initialize(ctx context.Context) error {
 		}
 		cloudFiles := make([]cloudprovider.File, 0, len(files))
 		for _, file := range files {
-			cloudFiles = append(cloudFiles, cloudprovider.File{FID: file.ID, Name: file.Name, Size: file.Size})
+			cloudFiles = append(cloudFiles, cloudprovider.File{FID: file.ID, Name: file.Name, IsDir: file.IsDir, Size: file.Size})
 		}
 		_, err = manager.Invoke(callCtx, account.CloudClientID, "cloud.delete", map[string]any{
 			"accountId": accountID, "files": cloudFiles,

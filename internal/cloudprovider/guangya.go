@@ -13,9 +13,10 @@ import (
 
 const (
 	guangyaAuthHost = "https://account.guangyapan.com"
-	guangyaAPIHost  = "https://api.guangyapan.com"
 	guangyaClientID = "aMe-8VSlkrbQXpUR"
 )
+
+var guangyaAPIHost = "https://api.guangyapan.com"
 
 type guangyaProvider struct {
 	sessions *sessionStore
@@ -280,7 +281,16 @@ func (p *guangyaProvider) Transfer(ctx context.Context, rawCredential, shareURL,
 			return nil, err
 		}
 	}
-	return &TransferResult{Files: files, ShareID: shareID, AccessToken: accessToken, UpdatedCredential: updated}, nil
+	transferred, err := waitForTransferredTargetFiles(ctx, targetFolder, files, 10, func(ctx context.Context, parentID string) ([]File, error) {
+		return p.listFiles(ctx, credential, parentID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(transferred) == 0 {
+		return nil, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "光鸭转存后未找到目标文件。")
+	}
+	return &TransferResult{Files: transferred, ShareID: shareID, AccessToken: accessToken, UpdatedCredential: updated}, nil
 }
 
 func (p *guangyaProvider) waitTask(ctx context.Context, credential *guangyaCredential, taskID string) error {
@@ -301,8 +311,117 @@ func (p *guangyaProvider) waitTask(ctx context.Context, credential *guangyaCrede
 	return fail("CLOUD_CLIENT_UPSTREAM_ERROR", "光鸭任务轮询超时。")
 }
 
-func (p *guangyaProvider) Stream(context.Context, string, string) (*StreamSource, error) {
-	return nil, fail("CLOUD_CLIENT_NOT_SUPPORTED", "光鸭暂不支持 STRM 播放。")
+func (p *guangyaProvider) waitTaskIfNeeded(ctx context.Context, credential *guangyaCredential, data map[string]any) error {
+	taskID := firstString(data["taskId"], data["task_id"])
+	if taskID == "" {
+		return nil
+	}
+	return p.waitTask(ctx, credential, taskID)
+}
+
+func (p *guangyaProvider) MoveFiles(ctx context.Context, rawCredential string, fileIDs []string, targetPath string) error {
+	credential := parseGuangyaCredential(rawCredential)
+	if credential == nil {
+		return fail("CLOUD_CLIENT_AUTH_EXPIRED", "光鸭登录已失效，请重新登录。")
+	}
+	targetFolder, err := p.ensureFolder(ctx, credential, targetPath)
+	if err != nil {
+		return err
+	}
+	data, _, err := p.call(ctx, credential, "/userres/v1/file/move_file", map[string]any{
+		"fileIds": fileIDs, "parentId": targetFolder,
+	}, false)
+	if err != nil {
+		return err
+	}
+	return p.waitTaskIfNeeded(ctx, credential, data)
+}
+
+func (p *guangyaProvider) CopyFiles(ctx context.Context, rawCredential string, files []File, targetPath string) error {
+	credential := parseGuangyaCredential(rawCredential)
+	if credential == nil {
+		return fail("CLOUD_CLIENT_AUTH_EXPIRED", "光鸭登录已失效，请重新登录。")
+	}
+	targetFolder, err := p.ensureFolder(ctx, credential, targetPath)
+	if err != nil {
+		return err
+	}
+	fileIDs := make([]string, 0, len(files))
+	for _, file := range files {
+		if strings.TrimSpace(file.FID) != "" {
+			fileIDs = append(fileIDs, file.FID)
+		}
+	}
+	if len(fileIDs) == 0 {
+		return nil
+	}
+	data, _, err := p.call(ctx, credential, "/userres/v1/file/copy_file", map[string]any{
+		"fileIds": fileIDs, "parentId": targetFolder,
+	}, false)
+	if err != nil {
+		return err
+	}
+	return p.waitTaskIfNeeded(ctx, credential, data)
+}
+
+func (p *guangyaProvider) DeleteFiles(ctx context.Context, rawCredential string, files []File) error {
+	credential := parseGuangyaCredential(rawCredential)
+	if credential == nil {
+		return fail("CLOUD_CLIENT_AUTH_EXPIRED", "光鸭登录已失效，请重新登录。")
+	}
+	fileIDs := make([]string, 0, len(files))
+	for _, file := range files {
+		if strings.TrimSpace(file.FID) != "" {
+			fileIDs = append(fileIDs, file.FID)
+		}
+	}
+	if len(fileIDs) == 0 {
+		return nil
+	}
+	data, _, err := p.call(ctx, credential, "/userres/v1/file/delete_file", map[string]any{"fileIds": fileIDs}, false)
+	if err != nil {
+		return err
+	}
+	return p.waitTaskIfNeeded(ctx, credential, data)
+}
+
+func (p *guangyaProvider) RenameFile(ctx context.Context, rawCredential, fileID, newName string) error {
+	credential := parseGuangyaCredential(rawCredential)
+	if credential == nil {
+		return fail("CLOUD_CLIENT_AUTH_EXPIRED", "光鸭登录已失效，请重新登录。")
+	}
+	if strings.TrimSpace(fileID) == "" || strings.TrimSpace(newName) == "" {
+		return fail("VALIDATION_ERROR", "光鸭重命名参数不合法。")
+	}
+	data, _, err := p.call(ctx, credential, "/userres/v1/file/rename", map[string]any{
+		"fileId": fileID, "newName": newName,
+	}, false)
+	if err != nil {
+		return err
+	}
+	return p.waitTaskIfNeeded(ctx, credential, data)
+}
+
+func (p *guangyaProvider) Stream(ctx context.Context, rawCredential, fileID string) (*StreamSource, error) {
+	credential := parseGuangyaCredential(rawCredential)
+	if credential == nil {
+		return nil, fail("CLOUD_CLIENT_AUTH_EXPIRED", "光鸭登录已失效，请重新登录。")
+	}
+	data, _, err := p.call(ctx, credential, "/userres/v1/get_res_download_url", map[string]any{"fileId": fileID}, false)
+	if err != nil {
+		return nil, err
+	}
+	address := firstString(data["signedURL"], data["signedUrl"], data["downloadUrl"], data["url"])
+	if address == "" {
+		return nil, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "光鸭未返回播放地址。")
+	}
+	return &StreamSource{
+		URL: address,
+		Headers: map[string]string{
+			"Referer":    "https://www.guangyapan.com/",
+			"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+		},
+	}, nil
 }
 
 func (p *guangyaProvider) Validate(ctx context.Context, rawCredential string) (*Quota, error) {

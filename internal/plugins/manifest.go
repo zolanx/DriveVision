@@ -58,27 +58,39 @@ type UIConfig struct {
 }
 
 type Manifest struct {
-	SchemaVersion     int           `json:"schemaVersion"`
-	ID                string        `json:"id"`
-	Name              string        `json:"name"`
-	Description       string        `json:"description"`
-	Version           string        `json:"version"`
-	Author            string        `json:"author"`
-	Icon              string        `json:"icon"`
-	APIVersion        string        `json:"apiVersion"`
-	Runtime           string        `json:"runtime"`
-	Activation        string        `json:"activation"`
-	Type              string        `json:"type"`
-	Entry             string        `json:"entry"`
-	Capabilities      []string      `json:"capabilities"`
-	Permissions       Permissions   `json:"permissions"`
-	ConfigFields      []ConfigField `json:"configFields"`
-	UI                UIConfig      `json:"ui"`
-	DataRetentionDays int           `json:"dataRetentionDays"`
-	DataView          bool          `json:"dataView"`
-	Purge             bool          `json:"purge"`
-	Reset             bool          `json:"reset"`
-	Homepage          string        `json:"homepage"`
+	SchemaVersion     int                  `json:"schemaVersion"`
+	ID                string               `json:"id"`
+	Name              string               `json:"name"`
+	Description       string               `json:"description"`
+	Version           string               `json:"version"`
+	Author            string               `json:"author"`
+	Icon              string               `json:"icon"`
+	APIVersion        string               `json:"apiVersion"`
+	Runtime           string               `json:"runtime"`
+	Activation        string               `json:"activation"`
+	Type              string               `json:"type"`
+	Entry             string               `json:"entry"`
+	Capabilities      []string             `json:"capabilities"`
+	Permissions       Permissions          `json:"permissions"`
+	CloudClient       *CloudClientManifest `json:"cloudClient,omitempty"`
+	ConfigFields      []ConfigField        `json:"configFields"`
+	UI                UIConfig             `json:"ui"`
+	DataRetentionDays int                  `json:"dataRetentionDays"`
+	DataView          bool                 `json:"dataView"`
+	Purge             bool                 `json:"purge"`
+	Reset             bool                 `json:"reset"`
+	Homepage          string               `json:"homepage"`
+}
+
+type CloudClientManifest struct {
+	Available        bool            `json:"available"`
+	LoginMethods     []string        `json:"loginMethods"`
+	CredentialTypes  []string        `json:"credentialTypes"`
+	ShareHosts       []string        `json:"shareHosts"`
+	Capabilities     map[string]bool `json:"capabilities"`
+	FileCapabilities map[string]bool `json:"fileCapabilities,omitempty"`
+	Mark             string          `json:"mark"`
+	Accent           string          `json:"accent"`
 }
 
 func (m Manifest) Validate() error {
@@ -111,6 +123,12 @@ func (m Manifest) Validate() error {
 	}
 	if m.Type == "resource-source" && !m.HasCapability("resource-source") {
 		return errors.New("manifest.type resource-source requires capability resource-source")
+	}
+	if m.Type == "cloud-client" && (!m.Permissions.CloudClient || m.CloudClient == nil || !m.CloudClient.Available) {
+		return errors.New("manifest.type cloud-client requires permissions.cloudClient and an available cloudClient descriptor")
+	}
+	if m.CloudClient != nil && !m.Permissions.CloudClient {
+		return errors.New("manifest cloudClient requires permissions.cloudClient")
 	}
 	if m.HasCapability("resource-source") && m.Type != "resource-source" {
 		return errors.New("manifest capability resource-source requires type resource-source")
