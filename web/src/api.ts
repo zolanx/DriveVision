@@ -1263,10 +1263,44 @@ export const importPluginData = (id: string, data: unknown) =>
     data
   );
 
-export const listRepositories = () =>
-  get<{ repositories: Array<Record<string, unknown>> }>("/api/plugins/repositories");
-export const addRepository = (url: string) => post("/api/plugins/repositories", { url });
-export const refreshRepository = (id: number) => post(`/api/plugins/repositories/${id}`);
+export interface RepositoryPluginEntry {
+  name: string;
+  version: string;
+  release: boolean;
+  description: string;
+  author?: string;
+}
+
+export interface RepositoryRow {
+  id: number;
+  owner: string;
+  repo: string;
+  label: string;
+  url: string;
+  official: boolean;
+  pluginCount: number;
+  fetchedAt: string | null;
+  failedAt: string | null;
+  error: string | null;
+  plugins: Record<string, RepositoryPluginEntry>;
+  cached?: boolean;
+  persisted?: boolean;
+}
+
+export interface RepositoryList {
+  repositories: RepositoryRow[];
+  cacheTTLHours: number;
+}
+
+export const listRepositories = () => get<RepositoryList>("/api/plugins/repositories");
+export const addRepository = (url: string) =>
+  post<RepositoryRow>("/api/plugins/repositories", { url });
+export const fetchRepositoryPlugins = (id: number, refresh = false) =>
+  post<RepositoryRow>(
+    `/api/plugins/repositories/${id}${refresh ? "?refresh=true" : ""}`
+  );
+export const saveMarketSettings = (cacheTTLHours: number) =>
+  put<{ cacheTTLHours: number }>("/api/plugins/market-settings", { cacheTTLHours });
 export const deleteRepository = (id: number) => del(`/api/plugins/repositories/${id}`);
 
 export interface PluginInstallProgress {

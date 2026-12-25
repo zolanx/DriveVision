@@ -512,6 +512,7 @@ type PluginRepository struct {
 	IndexJSON  *string    `gorm:"column:index_json"`
 	FetchedAt  *time.Time `gorm:"column:fetched_at"`
 	FetchError *string    `gorm:"column:fetch_error"`
+	FailedAt   *time.Time `gorm:"column:failed_at"`
 	CreatedAt  time.Time  `gorm:"column:created_at"`
 	UpdatedAt  time.Time  `gorm:"column:updated_at"`
 }

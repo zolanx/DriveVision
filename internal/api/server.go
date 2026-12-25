@@ -19,16 +19,17 @@ import (
 )
 
 type Server struct {
-	cfg      *config.Config
-	store    *store.Store
-	sessions *auth.Manager
-	plugins  *plugins.Manager
-	service  *domain.Service
-	logger   *slog.Logger
-	logs     *applog.Writer
-	installs installRegistry
-	Tasks    *taskgroup.Group
-	Desktop  *DesktopMode
+	cfg            *config.Config
+	store          *store.Store
+	sessions       *auth.Manager
+	plugins        *plugins.Manager
+	service        *domain.Service
+	logger         *slog.Logger
+	logs           *applog.Writer
+	installs       installRegistry
+	pluginIndexURL func(owner, repo string) string
+	Tasks          *taskgroup.Group
+	Desktop        *DesktopMode
 }
 
 func New(cfg *config.Config, db *store.Store, service *domain.Service, manager *plugins.Manager, logger *slog.Logger) *Server {
@@ -183,10 +184,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/plugins/developer-mode", s.handleDeveloperMode)
 	mux.HandleFunc("PATCH /api/plugins/developer-mode", s.handleDeveloperMode)
 	mux.HandleFunc("GET /api/plugins/repositories", s.handleListRepositories)
+	mux.HandleFunc("PUT /api/plugins/market-settings", s.handleUpdateMarketSettings)
 	mux.HandleFunc("POST /api/plugins/repositories", s.handleAddRepository)
 	mux.HandleFunc("POST /api/plugins/repositories/install", s.handleInstallRepositoryPlugin)
 	mux.HandleFunc("GET /api/plugins/install-progress", s.handlePluginInstallProgress)
-	mux.HandleFunc("POST /api/plugins/repositories/{id}", s.handleRefreshRepository)
+	mux.HandleFunc("POST /api/plugins/repositories/{id}", s.handleFetchRepositoryPlugins)
 	mux.HandleFunc("DELETE /api/plugins/repositories/{id}", s.handleDeleteRepository)
 	mux.HandleFunc("GET /api/plugins/repositories/{id}/icon", s.handleRepositoryIcon)
 	mux.HandleFunc("/api/plugins/", s.handlePluginRouter)

@@ -293,6 +293,14 @@ func (s *Store) ListPluginRepositories(ctx context.Context) ([]PluginRepository,
 	return rows, nil
 }
 
+func (s *Store) GetPluginRepository(ctx context.Context, id int64) (*PluginRepository, error) {
+	var row PluginRepository
+	if err := s.DB.WithContext(ctx).Where("id = ?", id).First(&row).Error; err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
 func (s *Store) SavePluginRepository(ctx context.Context, row *PluginRepository) error {
 	now := time.Now().UTC()
 	if row.ID == 0 {
@@ -307,6 +315,38 @@ func (s *Store) SavePluginRepository(ctx context.Context, row *PluginRepository)
 
 func (s *Store) DeletePluginRepository(ctx context.Context, id int64) error {
 	return s.DB.WithContext(ctx).Where("id = ?", id).Delete(&PluginRepository{}).Error
+}
+
+func (s *Store) SetPluginRepositoryFetchSuccess(ctx context.Context, id int64, indexJSON string, fetchedAt time.Time) error {
+	return s.DB.WithContext(ctx).Model(&PluginRepository{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"index_json": indexJSON, "fetched_at": fetchedAt, "fetch_error": nil, "failed_at": nil, "updated_at": fetchedAt,
+		}).Error
+}
+
+func (s *Store) SetPluginRepositoryFetchUncached(ctx context.Context, id int64, fetchedAt time.Time) error {
+	return s.DB.WithContext(ctx).Model(&PluginRepository{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"index_json": nil, "fetched_at": nil, "fetch_error": nil, "failed_at": nil, "updated_at": fetchedAt,
+		}).Error
+}
+
+func (s *Store) SetPluginRepositoryFetchFailure(ctx context.Context, id int64, message string, failedAt time.Time) error {
+	return s.DB.WithContext(ctx).Model(&PluginRepository{}).
+		Where("id = ?", id).
+		Updates(map[string]any{
+			"index_json": nil, "fetched_at": nil, "fetch_error": message, "failed_at": failedAt, "updated_at": failedAt,
+		}).Error
+}
+
+func (s *Store) ClearPluginRepositoryCaches(ctx context.Context) error {
+	return s.DB.WithContext(ctx).Model(&PluginRepository{}).
+		Where("1 = 1").
+		Updates(map[string]any{
+			"index_json": nil, "fetched_at": nil,
+		}).Error
 }
 
 func JSONString(value any) string {

@@ -13,6 +13,7 @@ import {
 import {
   addRepository,
   deleteRepository,
+  fetchRepositoryPlugins,
   installRepositoryPlugin,
   listPlugins,
   listRepositories,
@@ -21,13 +22,15 @@ import {
   pluginReadme,
   pluginRpc,
   purgePlugin,
-  refreshRepository,
   resetPluginConfig,
   runPlugin,
+  saveMarketSettings,
   setPluginEnabled,
   uninstallPlugin,
   type PluginInstallProgress,
-  type PluginRow
+  type PluginRow,
+  type RepositoryPluginEntry,
+  type RepositoryRow
 } from "../api";
 import { ErrorBox, Loading, formatDate } from "../ui";
 import { Button } from "@/components/ui/button";
@@ -53,25 +56,6 @@ import { PluginSettingsDialog } from "@/components/plugin-settings-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-
-interface RepositoryPluginEntry {
-  name: string;
-  version: string;
-  release: boolean;
-  description: string;
-  author?: string;
-}
-
-interface RepositoryRow {
-  id: number;
-  label: string;
-  url: string;
-  official: boolean;
-  pluginCount: number;
-  fetchedAt: string | null;
-  error: string | null;
-  plugins: Record<string, RepositoryPluginEntry>;
-}
 
 interface MarketPlugin extends RepositoryPluginEntry {
   id: string;
@@ -790,16 +774,31 @@ function RepositorySettingsDialog({
   open,
   onOpenChange,
   repositories,
-  onChanged
+  cacheTTLHours,
+  fetchingRepositoryIds,
+  onAdd,
+  onDelete,
+  onSaveCacheTTL
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   repositories: RepositoryRow[];
-  onChanged: () => Promise<void>;
+  cacheTTLHours: number;
+  fetchingRepositoryIds: Set<number>;
+  onAdd: (url: string) => Promise<void>;
+  onDelete: (repository: RepositoryRow) => Promise<void>;
+  onSaveCacheTTL: (hours: number) => Promise<void>;
 }) {
   const toast = useToast();
   const [repositoryUrl, setRepositoryUrl] = useState("");
-  const [pendingAction, setPendingAction] = useState<string | null>(null);
+  const [cacheHours, setCacheHours] = useState(String(cacheTTLHours));
+  const [adding, setAdding] = useState(false);
+  const [savingCache, setSavingCache] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (open) setCacheHours(String(cacheTTLHours));
+  }, [open, cacheTTLHours]);
 
   const add = async (event: FormEvent) => {
     event.preventDefault();
@@ -808,43 +807,51 @@ function RepositorySettingsDialog({
       toast.error("请输入仓库地址。");
       return;
     }
-    setPendingAction("add");
+    setAdding(true);
     try {
-      await addRepository(url);
+      await onAdd(url);
       setRepositoryUrl("");
-      toast.success("仓库已添加");
-      await onChanged();
+      toast.success("仓库已添加，正在获取插件列表");
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "添加失败");
     } finally {
-      setPendingAction(null);
-    }
-  };
-
-  const refresh = async (repository: RepositoryRow) => {
-    setPendingAction(`refresh-${repository.id}`);
-    try {
-      await refreshRepository(repository.id);
-      await onChanged();
-      toast.success(`已刷新 ${repository.label}`);
-    } catch (caught) {
-      toast.error(caught instanceof Error ? caught.message : "刷新失败");
-    } finally {
-      setPendingAction(null);
+      setAdding(false);
     }
   };
 
   const remove = async (repository: RepositoryRow) => {
     if (!confirm(`删除仓库 ${repository.label}？`)) return;
-    setPendingAction(`delete-${repository.id}`);
+    setDeletingId(repository.id);
     try {
-      await deleteRepository(repository.id);
-      await onChanged();
+      await onDelete(repository);
       toast.success("仓库已删除");
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "删除失败");
     } finally {
-      setPendingAction(null);
+      setDeletingId(null);
+    }
+  };
+
+  const saveCache = async (event: FormEvent) => {
+    event.preventDefault();
+    const trimmed = cacheHours.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      toast.error("缓存有效期必须是 0 到 24 之间的整数小时。");
+      return;
+    }
+    const hours = Number(trimmed);
+    if (!Number.isInteger(hours) || hours < 0 || hours > 24) {
+      toast.error("缓存有效期必须是 0 到 24 之间的整数小时。");
+      return;
+    }
+    setSavingCache(true);
+    try {
+      await onSaveCacheTTL(hours);
+      toast.success("市场缓存设置已保存");
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "保存失败");
+    } finally {
+      setSavingCache(false);
     }
   };
 
@@ -859,10 +866,34 @@ function RepositorySettingsDialog({
       <DialogContent className="max-h-[85vh] w-[min(640px,calc(100vw-32px))] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>仓库设置</DialogTitle>
-          <DialogDescription>管理插件市场使用的 GitHub 仓库地址。</DialogDescription>
+          <DialogDescription>管理插件市场使用的 GitHub 仓库地址和缓存有效期。</DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
+          <form className="rounded-panel border border-line bg-surface-inset p-3" onSubmit={saveCache}>
+            <Label htmlFor="plugin-market-cache-hours">市场缓存有效期（小时）</Label>
+            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+              <Input
+                id="plugin-market-cache-hours"
+                type="number"
+                min={0}
+                max={24}
+                step={1}
+                className="w-28"
+                value={cacheHours}
+                onChange={(event) => setCacheHours(event.target.value)}
+                disabled={savingCache}
+              />
+              <Button size="sm" variant="primary" type="submit" disabled={savingCache}>
+                {savingCache ? <LoaderCircle className="animate-spin" /> : null}
+                保存
+              </Button>
+            </div>
+            <p className="mb-0 mt-1.5 text-[11px] text-ink-muted">
+              默认 1 小时，可设置 0–24 小时；0 表示不缓存，进入市场或安装时重新获取。
+            </p>
+          </form>
+
           <div>
             <div className="mb-2 flex items-center justify-between gap-2">
               <h3 className="m-0 text-[13px] font-semibold">已添加的仓库</h3>
@@ -875,8 +906,8 @@ function RepositorySettingsDialog({
             ) : (
               <div className="space-y-2">
                 {repositories.map((repository) => {
-                  const refreshing = pendingAction === `refresh-${repository.id}`;
-                  const deleting = pendingAction === `delete-${repository.id}`;
+                  const fetching = fetchingRepositoryIds.has(repository.id);
+                  const deleting = deletingId === repository.id;
                   return (
                     <div
                       className="flex items-start gap-3 rounded-control border border-line bg-surface-inset p-3"
@@ -892,23 +923,22 @@ function RepositorySettingsDialog({
                           ) : null}
                         </div>
                         <p className="mb-0 mt-1 break-all text-[11px] text-ink-muted">{repository.url}</p>
-                        <p className="mb-0 mt-1 text-[11px] text-ink-muted">
-                          {repository.pluginCount} 个插件 · 更新于 {formatDate(repository.fetchedAt)}
-                          {repository.error ? ` · ${repository.error}` : ""}
-                        </p>
+                        {fetching ? (
+                          <p className="mb-0 mt-1 flex items-center gap-1 text-[11px] text-accent">
+                            <LoaderCircle className="size-3 animate-spin" />
+                            获取中…
+                          </p>
+                        ) : repository.error ? (
+                          <p className="mb-0 mt-1 break-words text-[11px] text-danger">
+                            获取失败：{repository.error}
+                          </p>
+                        ) : (
+                          <p className="mb-0 mt-1 text-[11px] text-ink-muted">
+                            {repository.pluginCount} 个插件 · 更新于 {formatDate(repository.fetchedAt)}
+                          </p>
+                        )}
                       </div>
                       <div className="flex shrink-0 gap-1">
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          title="刷新仓库"
-                          aria-label={`刷新 ${repository.label}`}
-                          disabled={pendingAction !== null}
-                          onClick={() => void refresh(repository)}
-                        >
-                          {refreshing ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}
-                        </Button>
                         <Button
                           type="button"
                           size="icon-sm"
@@ -916,7 +946,7 @@ function RepositorySettingsDialog({
                           className="text-danger hover:bg-danger/10 hover:text-danger"
                           title="删除仓库"
                           aria-label={`删除 ${repository.label}`}
-                          disabled={pendingAction !== null}
+                          disabled={deleting}
                           onClick={() => void remove(repository)}
                         >
                           {deleting ? <LoaderCircle className="animate-spin" /> : <Trash2 />}
@@ -939,14 +969,16 @@ function RepositorySettingsDialog({
                 onChange={(event) => setRepositoryUrl(event.target.value)}
                 placeholder="https://github.com/owner/repo"
                 aria-label="插件仓库地址"
-                disabled={pendingAction !== null}
+                disabled={adding}
               />
-              <Button variant="primary" size="sm" type="submit" disabled={pendingAction !== null}>
-                {pendingAction === "add" ? <LoaderCircle className="animate-spin" /> : <Plus />}
+              <Button variant="primary" size="sm" type="submit" disabled={adding}>
+                {adding ? <LoaderCircle className="animate-spin" /> : <Plus />}
                 添加
               </Button>
             </div>
-            <p className="mb-0 mt-1.5 text-[11px] text-ink-muted">填写 GitHub 仓库地址，添加后会立即刷新插件列表。</p>
+            <p className="mb-0 mt-1.5 text-[11px] text-ink-muted">
+              填写 GitHub 仓库地址，添加后会立即保存并在后台获取插件列表。
+            </p>
           </form>
         </div>
       </DialogContent>
@@ -972,6 +1004,22 @@ function collectMarketPlugins(repositories: RepositoryRow[], installedPluginIds:
   return Array.from(plugins.values());
 }
 
+function isRepositoryCacheValid(repository: RepositoryRow, ttlHours: number, now = Date.now()) {
+  if (!Number.isFinite(ttlHours) || ttlHours <= 0 || !repository.fetchedAt || repository.persisted === false) return false;
+  const fetchedAt = Date.parse(repository.fetchedAt);
+  if (Number.isNaN(fetchedAt)) return false;
+  return now - fetchedAt < ttlHours * 60 * 60 * 1000;
+}
+
+const REPOSITORY_FAILURE_COOLDOWN_MS = 10 * 60 * 1000;
+
+function isRepositoryCoolingDown(repository: RepositoryRow, now = Date.now()) {
+  if (!repository.failedAt) return false;
+  const failedAt = Date.parse(repository.failedAt);
+  if (Number.isNaN(failedAt)) return false;
+  return now - failedAt < REPOSITORY_FAILURE_COOLDOWN_MS;
+}
+
 export default function PluginsPage() {
   const [plugins, setPlugins] = useState<PluginRow[]>([]);
   const [repositories, setRepositories] = useState<RepositoryRow[]>([]);
@@ -979,43 +1027,284 @@ export default function PluginsPage() {
   const [tab, setTab] = useState("builtin");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [cacheTTLHours, setCacheTTLHours] = useState(1);
+  const [fetchingRepositoryIds, setFetchingRepositoryIds] = useState<Set<number>>(new Set());
+  const mountedRef = useRef(true);
+  const repositoriesRef = useRef<RepositoryRow[]>([]);
+  const repositoriesLoadedRef = useRef(false);
+  const repositoriesLoadingRef = useRef<Promise<RepositoryRow[] | null> | null>(null);
+  const cacheTTLRef = useRef(1);
+  const tabRef = useRef("builtin");
+  const fetchingRef = useRef<Set<number>>(new Set());
+  const pendingReevaluateRef = useRef(false);
+  const marketBatchActiveRef = useRef(false);
   const builtinPlugins = plugins.filter((plugin) => plugin.source === "builtin");
   const installedPlugins = plugins.filter((plugin) => plugin.source !== "builtin");
   const installedPluginIds = new Set(plugins.map((plugin) => plugin.id));
   const marketPlugins = collectMarketPlugins(repositories, installedPluginIds);
+  const marketLoading = fetchingRepositoryIds.size > 0;
+  const hasRepositoryFailure = repositories.some((repository) => Boolean(repository.error));
 
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const [pluginRows, repositoryRows] = await Promise.all([listPlugins(), listRepositories()]);
-      setPlugins(pluginRows);
-      setRepositories((repositoryRows.repositories ?? []) as unknown as RepositoryRow[]);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "加载失败");
-    } finally {
-      setLoading(false);
-    }
+  const commitRepositories = (updater: (current: RepositoryRow[]) => RepositoryRow[]) => {
+    const next = updater(repositoriesRef.current);
+    repositoriesRef.current = next;
+    if (mountedRef.current) setRepositories(next);
   };
 
+  const setRepositoryFetching = (id: number, active: boolean) => {
+    if (active) fetchingRef.current.add(id);
+    else fetchingRef.current.delete(id);
+    if (mountedRef.current) setFetchingRepositoryIds(new Set(fetchingRef.current));
+  };
+
+  async function loadPlugins(showLoading = true) {
+    if (showLoading) {
+      setLoading(true);
+      setError("");
+    }
+    try {
+      const pluginRows = await listPlugins();
+      if (!mountedRef.current) return;
+      setPlugins(pluginRows);
+    } catch (caught) {
+      if (mountedRef.current) {
+        setError(caught instanceof Error ? caught.message : "加载失败");
+      }
+    } finally {
+      if (showLoading && mountedRef.current) setLoading(false);
+    }
+  }
+
+  async function loadRepositories(): Promise<RepositoryRow[] | null> {
+    if (repositoriesLoadingRef.current) return repositoriesLoadingRef.current;
+    const request = (async () => {
+      try {
+        const payload = await listRepositories();
+        const rows = payload.repositories ?? [];
+        const ttlHours = Number.isFinite(payload.cacheTTLHours) ? payload.cacheTTLHours : 1;
+        repositoriesRef.current = rows;
+        repositoriesLoadedRef.current = true;
+        cacheTTLRef.current = ttlHours;
+        if (mountedRef.current) {
+          setRepositories(rows);
+          setCacheTTLHours(ttlHours);
+        }
+        return rows;
+      } catch (caught) {
+        if (mountedRef.current) {
+          setError(caught instanceof Error ? caught.message : "读取插件仓库失败");
+        }
+        return null;
+      }
+    })();
+    repositoriesLoadingRef.current = request;
+    try {
+      return await request;
+    } finally {
+      if (repositoriesLoadingRef.current === request) repositoriesLoadingRef.current = null;
+    }
+  }
+
+  function maybeApplyPendingTTL() {
+    if (!pendingReevaluateRef.current || fetchingRef.current.size > 0) return;
+    pendingReevaluateRef.current = false;
+    reconcileCachesForTTL(cacheTTLRef.current);
+  }
+
+  async function fetchRepositories(ids: number[], refresh: boolean) {
+    const targets = Array.from(new Set(ids)).filter((id) => !fetchingRef.current.has(id));
+    if (targets.length === 0) return;
+    targets.forEach((id) => setRepositoryFetching(id, true));
+    await Promise.allSettled(
+      targets.map(async (id) => {
+        try {
+          const fetched = await fetchRepositoryPlugins(id, refresh);
+          if (!mountedRef.current) return;
+          commitRepositories((current) =>
+            current.map((repository) =>
+              repository.id === id
+                ? {
+                    ...repository,
+                    ...fetched,
+                    plugins: fetched.plugins ?? {},
+                    error: fetched.error ?? null,
+                    failedAt: fetched.failedAt ?? null,
+                    cached: undefined,
+                    persisted: fetched.persisted ?? true
+                  }
+                : repository
+            )
+          );
+        } catch (caught) {
+          if (!mountedRef.current) return;
+          const message = caught instanceof Error ? caught.message : "获取插件失败";
+          commitRepositories((current) =>
+            current.map((repository) =>
+              repository.id === id
+                ? {
+                    ...repository,
+                    plugins: {},
+                    pluginCount: 0,
+                    fetchedAt: null,
+                    failedAt: new Date().toISOString(),
+                    error: message,
+                    persisted: false
+                  }
+                : repository
+            )
+          );
+        } finally {
+          setRepositoryFetching(id, false);
+        }
+      })
+    );
+  }
+
+  async function runMarketBatch(ids: number[], refresh: boolean) {
+    if (marketBatchActiveRef.current) return;
+    marketBatchActiveRef.current = true;
+    try {
+      await fetchRepositories(ids, refresh);
+    } finally {
+      marketBatchActiveRef.current = false;
+      if (mountedRef.current) maybeApplyPendingTTL();
+    }
+  }
+
+  function reconcileCachesForTTL(ttl: number) {
+    const now = Date.now();
+    const invalidIds: number[] = [];
+    commitRepositories((current) =>
+      current.map((repository) => {
+        if (isRepositoryCacheValid(repository, ttl, now)) return repository;
+        if (!isRepositoryCoolingDown(repository, now)) invalidIds.push(repository.id);
+        return { ...repository, plugins: {}, pluginCount: 0, fetchedAt: null };
+      })
+    );
+    if (tabRef.current === "market" && invalidIds.length > 0) {
+      void runMarketBatch(invalidIds, false);
+    }
+  }
+
+  async function activateMarket() {
+    if (!repositoriesLoadedRef.current) {
+      const loaded = await loadRepositories();
+      if (!loaded) return;
+    }
+    if (marketBatchActiveRef.current) return;
+    reconcileCachesForTTL(cacheTTLRef.current);
+  }
+
+  async function manualRefreshMarket() {
+    if (marketBatchActiveRef.current || fetchingRef.current.size > 0) return;
+    if (!repositoriesLoadedRef.current) {
+      const loaded = await loadRepositories();
+      if (!loaded) return;
+    }
+    const ids = repositoriesRef.current.map((repository) => repository.id);
+    if (ids.length === 0) return;
+    commitRepositories((current) =>
+      current.map((repository) => ({
+        ...repository,
+        plugins: {},
+        pluginCount: 0,
+        fetchedAt: null,
+        failedAt: null,
+        error: null,
+        persisted: undefined
+      }))
+    );
+    void runMarketBatch(ids, true);
+  }
+
+  async function addRepositoryFromSettings(url: string) {
+    const added = await addRepository(url);
+    commitRepositories((current) => [added, ...current.filter((repository) => repository.id !== added.id)]);
+    void fetchRepositories([added.id], false).finally(() => {
+      if (mountedRef.current) maybeApplyPendingTTL();
+    });
+  }
+
+  async function deleteRepositoryFromSettings(repository: RepositoryRow) {
+    await deleteRepository(repository.id);
+    commitRepositories((current) => current.filter((row) => row.id !== repository.id));
+  }
+
+  async function saveMarketCacheTTL(hours: number) {
+    await saveMarketSettings(hours);
+    if (!mountedRef.current) return;
+    cacheTTLRef.current = hours;
+    setCacheTTLHours(hours);
+    if (fetchingRef.current.size > 0) {
+      pendingReevaluateRef.current = true;
+      return;
+    }
+    reconcileCachesForTTL(hours);
+  }
+
   useEffect(() => {
-    void load();
+    mountedRef.current = true;
+    void loadPlugins();
+    void loadRepositories();
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
+
+  const handleTabChange = (next: string) => {
+    setTab(next);
+    tabRef.current = next;
+    if (next === "market") void activateMarket();
+  };
 
   return (
     <section>
       <ErrorBox message={error} />
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={tab} onValueChange={handleTabChange}>
         <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2">
           <TabsList className="w-fit max-w-full">
             <TabsTrigger value="builtin">内置 {builtinPlugins.length}</TabsTrigger>
             <TabsTrigger value="installed">已安装 {installedPlugins.length}</TabsTrigger>
-            <TabsTrigger value="market">插件市场 {marketPlugins.length}</TabsTrigger>
+            <TabsTrigger
+              value="market"
+              onMouseDown={(event) => {
+                if (!hasRepositoryFailure) return;
+                const target = event.target as HTMLElement;
+                if (!target.closest("[data-repository-failure-banner]")) return;
+                event.preventDefault();
+                event.stopPropagation();
+                setRepositoryDialogOpen(true);
+              }}
+            >
+              插件市场 {marketPlugins.length}
+              {hasRepositoryFailure ? (
+                <span
+                  data-repository-failure-banner
+                  title="查看获取失败的仓库"
+                  className="text-[11px] font-normal text-danger hover:underline"
+                >
+                  有仓库获取插件失败
+                </span>
+              ) : null}
+            </TabsTrigger>
           </TabsList>
-          <Button size="sm" className="ml-auto" onClick={() => setRepositoryDialogOpen(true)}>
-            <Settings2 />
-            仓库设置
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            {tab === "market" ? (
+              <>
+                {marketLoading ? (
+                  <span className="text-[11px] text-ink-muted">市场加载中</span>
+                ) : null}
+                <Button size="sm" disabled={marketLoading} onClick={() => void manualRefreshMarket()}>
+                  <RefreshCw />
+                  刷新
+                </Button>
+              </>
+            ) : null}
+            <Button size="sm" onClick={() => setRepositoryDialogOpen(true)}>
+              <Settings2 />
+              仓库设置
+            </Button>
+          </div>
         </div>
         <TabsContent value="builtin">
           {loading ? (
@@ -1027,7 +1316,7 @@ export default function PluginsPage() {
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
               {builtinPlugins.map((plugin) => (
-                <PluginCard key={plugin.id} plugin={plugin} onChanged={load} />
+                <PluginCard key={plugin.id} plugin={plugin} onChanged={() => loadPlugins(false)} />
               ))}
             </div>
           )}
@@ -1042,24 +1331,30 @@ export default function PluginsPage() {
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
               {installedPlugins.map((plugin) => (
-                <PluginCard key={plugin.id} plugin={plugin} onChanged={load} />
+                <PluginCard key={plugin.id} plugin={plugin} onChanged={() => loadPlugins(false)} />
               ))}
             </div>
           )}
         </TabsContent>
         <TabsContent value="market">
-          {loading ? (
+          {marketLoading && marketPlugins.length === 0 ? (
             <Loading />
           ) : marketPlugins.length === 0 ? (
             <div className="flex min-h-44 items-center rounded-panel border border-dashed border-line-strong bg-surface/60 p-6 text-[13px] text-ink-muted">
               {repositories.length === 0
                 ? "还没有添加插件仓库。点击右上角“仓库设置”添加仓库。"
-                : "插件市场暂无可安装插件。"}
+                : hasRepositoryFailure
+                  ? "获取插件失败。"
+                  : "插件市场暂无可安装插件。"}
             </div>
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
               {marketPlugins.map((plugin) => (
-                <MarketPluginCard key={plugin.id} plugin={plugin} onInstalled={load} />
+                <MarketPluginCard
+                  key={plugin.id}
+                  plugin={plugin}
+                  onInstalled={() => loadPlugins(false)}
+                />
               ))}
             </div>
           )}
@@ -1069,7 +1364,11 @@ export default function PluginsPage() {
         open={repositoryDialogOpen}
         onOpenChange={setRepositoryDialogOpen}
         repositories={repositories}
-        onChanged={load}
+        cacheTTLHours={cacheTTLHours}
+        fetchingRepositoryIds={fetchingRepositoryIds}
+        onAdd={addRepositoryFromSettings}
+        onDelete={deleteRepositoryFromSettings}
+        onSaveCacheTTL={saveMarketCacheTTL}
       />
     </section>
   );

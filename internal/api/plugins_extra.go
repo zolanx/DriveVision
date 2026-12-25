@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -615,6 +616,31 @@ func (s *Server) handleDeveloperMode(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled})
 }
 
+const (
+	pluginMarketCacheHoursKey     = "pluginMarketCacheHours"
+	pluginMarketCacheDefaultHours = 1
+	pluginMarketFailureCooldown   = 10 * time.Minute
+	pluginRepositoryIndexTimeout  = 60 * time.Second
+)
+
+func (s *Server) pluginMarketCacheTTL(ctx context.Context) int {
+	raw, err := s.store.GetSetting(ctx, pluginMarketCacheHoursKey)
+	if err != nil {
+		return pluginMarketCacheDefaultHours
+	}
+	var hours int
+	if err := json.Unmarshal([]byte(raw), &hours); err != nil {
+		return pluginMarketCacheDefaultHours
+	}
+	if hours < 0 {
+		return 0
+	}
+	if hours > 24 {
+		return 24
+	}
+	return hours
+}
+
 type repositoryEntry struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -646,23 +672,76 @@ func (s *Server) handleListRepositories(w http.ResponseWriter, r *http.Request) 
 	}
 	output := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		if row.FetchedAt == nil || time.Since(*row.FetchedAt) > 10*time.Minute {
-			if refreshed, err := s.refreshRepository(r.Context(), row); err == nil {
-				row = *refreshed
-			}
-		}
-		index := repositoryIndex{}
-		if row.IndexJSON != nil {
-			_ = json.Unmarshal([]byte(*row.IndexJSON), &index)
-		}
-		output = append(output, map[string]any{
-			"id": row.ID, "owner": row.Owner, "repo": row.Repo, "url": row.URL,
-			"label": row.Owner + "/" + row.Repo, "pluginCount": len(index.Plugins),
-			"official": isOfficialPluginRepository(row.Owner, row.Repo),
-			"plugins":  index.Plugins, "fetchedAt": row.FetchedAt, "error": row.FetchError,
-		})
+		output = append(output, s.repositoryView(row))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"repositories": output})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"repositories":  output,
+		"cacheTTLHours": s.pluginMarketCacheTTL(r.Context()),
+	})
+}
+
+func (s *Server) handleUpdateMarketSettings(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticateMutation(w, r) {
+		return
+	}
+	var input struct {
+		CacheTTLHours *int `json:"cacheTTLHours"`
+	}
+	if err := decodeJSON(r, &input); err != nil || input.CacheTTLHours == nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "市场缓存设置不合法。")
+		return
+	}
+	hours := *input.CacheTTLHours
+	if hours < 0 || hours > 24 {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "市场缓存有效期必须是 0 到 24 之间的整数小时。")
+		return
+	}
+	if err := s.store.PutSettingValue(r.Context(), pluginMarketCacheHoursKey, hours); err != nil {
+		writeAppError(w, err)
+		return
+	}
+	if hours == 0 {
+		if err := s.store.ClearPluginRepositoryCaches(r.Context()); err != nil {
+			writeAppError(w, err)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cacheTTLHours": hours})
+}
+
+func (s *Server) repositoryView(row store.PluginRepository) map[string]any {
+	index := repositoryIndex{Plugins: map[string]repositoryEntry{}}
+	if row.IndexJSON != nil {
+		var parsed repositoryIndex
+		if err := json.Unmarshal([]byte(*row.IndexJSON), &parsed); err == nil && parsed.Plugins != nil {
+			index = parsed
+		}
+	}
+	return map[string]any{
+		"id": row.ID, "owner": row.Owner, "repo": row.Repo, "url": row.URL,
+		"label": row.Owner + "/" + row.Repo, "pluginCount": len(index.Plugins),
+		"official": isOfficialPluginRepository(row.Owner, row.Repo),
+		"plugins":  index.Plugins, "fetchedAt": row.FetchedAt, "failedAt": row.FailedAt, "error": row.FetchError,
+	}
+}
+
+func (s *Server) repositoryIndexView(row store.PluginRepository, index repositoryIndex, fetchedAt time.Time) map[string]any {
+	if index.Plugins == nil {
+		index.Plugins = map[string]repositoryEntry{}
+	}
+	return map[string]any{
+		"id": row.ID, "owner": row.Owner, "repo": row.Repo, "url": row.URL,
+		"label": row.Owner + "/" + row.Repo, "pluginCount": len(index.Plugins),
+		"official": isOfficialPluginRepository(row.Owner, row.Repo),
+		"plugins":  index.Plugins, "fetchedAt": fetchedAt, "failedAt": nil, "error": nil,
+	}
+}
+
+func pluginRepositoryCacheValid(row store.PluginRepository, ttlHours int, now time.Time) bool {
+	if ttlHours <= 0 || row.IndexJSON == nil || row.FetchedAt == nil {
+		return false
+	}
+	return now.Sub(*row.FetchedAt) < time.Duration(ttlHours)*time.Hour
 }
 
 func (s *Server) handleAddRepository(w http.ResponseWriter, r *http.Request) {
@@ -693,22 +772,14 @@ func (s *Server) handleAddRepository(w http.ResponseWriter, r *http.Request) {
 		writeAppError(w, err)
 		return
 	}
-	refreshed, err := s.refreshRepository(r.Context(), *row)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "PLUGIN_REPOSITORY_INVALID", err.Error())
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id": refreshed.ID, "label": owner + "/" + repo, "url": refreshed.URL,
-		"official": isOfficialPluginRepository(owner, repo),
-	})
+	writeJSON(w, http.StatusOK, s.repositoryView(*row))
 }
 
 func isOfficialPluginRepository(owner, repo string) bool {
 	return strings.EqualFold(owner, "zolanx") && strings.EqualFold(repo, "DriveVision-Plugins")
 }
 
-func (s *Server) handleRefreshRepository(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleFetchRepositoryPlugins(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticateMutation(w, r) {
 		return
 	}
@@ -717,19 +788,40 @@ func (s *Server) handleRefreshRepository(w http.ResponseWriter, r *http.Request)
 		writeAppError(w, err)
 		return
 	}
-	row, err := s.repositoryByID(r, id)
+	row, err := s.repositoryByID(r.Context(), id)
 	if err != nil {
 		writeAppError(w, err)
 		return
 	}
-	refreshed, err := s.refreshRepository(r.Context(), *row)
+	force := boolParam(r, "refresh")
+	ttl := s.pluginMarketCacheTTL(r.Context())
+	now := time.Now().UTC()
+	if !force {
+		if pluginRepositoryCacheValid(*row, ttl, now) {
+			view := s.repositoryView(*row)
+			view["cached"] = true
+			view["persisted"] = true
+			writeJSON(w, http.StatusOK, view)
+			return
+		}
+		if row.FailedAt != nil && now.Sub(*row.FailedAt) < pluginMarketFailureCooldown {
+			message := "获取插件失败。"
+			if row.FetchError != nil && strings.TrimSpace(*row.FetchError) != "" {
+				message = *row.FetchError
+			}
+			writeError(w, http.StatusBadGateway, "PLUGIN_REPOSITORY_INVALID", message)
+			return
+		}
+	}
+	index, fetchedAt, persisted, err := s.refreshRepositoryIndex(r.Context(), *row)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "PLUGIN_REPOSITORY_INVALID", err.Error())
+		writeError(w, http.StatusBadGateway, "PLUGIN_REPOSITORY_INVALID", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id": refreshed.ID, "label": refreshed.Owner + "/" + refreshed.Repo, "fetchedAt": refreshed.FetchedAt,
-	})
+	view := s.repositoryIndexView(*row, index, fetchedAt)
+	view["cached"] = false
+	view["persisted"] = persisted
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *Server) handleDeleteRepository(w http.ResponseWriter, r *http.Request) {
@@ -760,19 +852,36 @@ func (s *Server) handleInstallRepositoryPlugin(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求参数不合法。")
 		return
 	}
-	row, err := s.repositoryByID(r, input.RepositoryID)
+	row, err := s.repositoryByID(r.Context(), input.RepositoryID)
 	if err != nil {
 		writeAppError(w, err)
 		return
 	}
-	index := repositoryIndex{}
-	if row.IndexJSON == nil {
-		writeError(w, http.StatusBadRequest, "PLUGIN_REPOSITORY_INVALID", "仓库索引不可用。")
-		return
-	}
-	if err := json.Unmarshal([]byte(*row.IndexJSON), &index); err != nil {
-		writeError(w, http.StatusBadRequest, "PLUGIN_REPOSITORY_INVALID", "仓库索引不可用。")
-		return
+	ttl := s.pluginMarketCacheTTL(r.Context())
+	index := repositoryIndex{Plugins: map[string]repositoryEntry{}}
+	switch {
+	case pluginRepositoryCacheValid(*row, ttl, time.Now().UTC()):
+		if err := json.Unmarshal([]byte(*row.IndexJSON), &index); err != nil {
+			writeError(w, http.StatusBadRequest, "PLUGIN_REPOSITORY_INVALID", "仓库索引不可用。")
+			return
+		}
+		if index.Plugins == nil {
+			index.Plugins = map[string]repositoryEntry{}
+		}
+	case ttl > 0:
+		fetched, _, _, err := s.refreshRepositoryIndex(r.Context(), *row)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "PLUGIN_REPOSITORY_INVALID", "获取插件失败。")
+			return
+		}
+		index = fetched
+	default:
+		fetched, err := s.downloadRepositoryIndex(r.Context(), row.Owner, row.Repo)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "PLUGIN_REPOSITORY_INVALID", "获取插件失败，无法安装。")
+			return
+		}
+		index = fetched
 	}
 	entry, ok := index.Plugins[input.PluginID]
 	if !ok || !entry.Release || entry.ReleaseTag == "" || entry.Asset == "" {
@@ -809,7 +918,7 @@ func (s *Server) handleRepositoryIcon(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "缺少图标路径。")
 		return
 	}
-	row, err := s.repositoryByID(r, id)
+	row, err := s.repositoryByID(r.Context(), id)
 	if err != nil {
 		writeAppError(w, err)
 		return
@@ -832,49 +941,65 @@ func (s *Server) handleRepositoryIcon(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-func (s *Server) repositoryByID(r *http.Request, id int64) (*store.PluginRepository, error) {
-	rows, err := s.store.ListPluginRepositories(r.Context())
+func (s *Server) repositoryByID(ctx context.Context, id int64) (*store.PluginRepository, error) {
+	row, err := s.store.GetPluginRepository(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, domain.NewError("PLUGIN_REPOSITORY_INVALID", "插件仓库不存在。")
 	}
-	for index := range rows {
-		if rows[index].ID == id {
-			return &rows[index], nil
-		}
-	}
-	return nil, domain.NewError("PLUGIN_REPOSITORY_INVALID", "插件仓库不存在。")
+	return row, nil
 }
 
-func (s *Server) refreshRepository(ctx context.Context, row store.PluginRepository) (*store.PluginRepository, error) {
-	indexURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/HEAD/plugins.json",
-		url.PathEscape(row.Owner), url.PathEscape(row.Repo))
-	body, err := downloadContext(ctx, indexURL, 2<<20)
+func (s *Server) refreshRepositoryIndex(ctx context.Context, row store.PluginRepository) (repositoryIndex, time.Time, bool, error) {
+	index, err := s.downloadRepositoryIndex(ctx, row.Owner, row.Repo)
 	now := time.Now().UTC()
+	persistCtx := context.WithoutCancel(ctx)
 	if err != nil {
-		message := err.Error()
-		row.FetchError = &message
-		row.UpdatedAt = now
-		_ = s.store.SavePluginRepository(ctx, &row)
-		return &row, err
+		message := repositoryFetchErrorMessage(err)
+		_ = s.store.SetPluginRepositoryFetchFailure(persistCtx, row.ID, message, now)
+		return repositoryIndex{}, now, false, errors.New(message)
+	}
+	if s.pluginMarketCacheTTL(persistCtx) > 0 {
+		normalized, _ := json.Marshal(index)
+		if err := s.store.SetPluginRepositoryFetchSuccess(persistCtx, row.ID, string(normalized), now); err != nil {
+			return repositoryIndex{}, now, false, err
+		}
+		return index, now, true, nil
+	}
+	if err := s.store.SetPluginRepositoryFetchUncached(persistCtx, row.ID, now); err != nil {
+		return repositoryIndex{}, now, false, err
+	}
+	return index, now, false, nil
+}
+
+func (s *Server) downloadRepositoryIndex(ctx context.Context, owner, repo string) (repositoryIndex, error) {
+	indexURL := fmt.Sprintf("https://raw.githubusercontent.com/%s/%s/HEAD/plugins.json",
+		url.PathEscape(owner), url.PathEscape(repo))
+	if s.pluginIndexURL != nil {
+		indexURL = s.pluginIndexURL(owner, repo)
+	}
+	body, err := downloadContextWithTimeout(ctx, indexURL, 2<<20, pluginRepositoryIndexTimeout)
+	if err != nil {
+		return repositoryIndex{}, err
 	}
 	index := repositoryIndex{}
 	if err := json.Unmarshal(body, &index); err != nil || index.SchemaVersion != 1 {
-		message := "plugins.json 不合法"
-		row.FetchError = &message
-		row.UpdatedAt = now
-		_ = s.store.SavePluginRepository(ctx, &row)
-		return &row, errors.New(message)
+		return repositoryIndex{}, errors.New("plugins.json 不合法")
 	}
-	normalized, _ := json.Marshal(index)
-	content := string(normalized)
-	row.IndexJSON = &content
-	row.FetchedAt = &now
-	row.FetchError = nil
-	row.UpdatedAt = now
-	if err := s.store.SavePluginRepository(ctx, &row); err != nil {
-		return &row, err
+	if index.Plugins == nil {
+		index.Plugins = map[string]repositoryEntry{}
 	}
-	return &row, nil
+	return index, nil
+}
+
+func repositoryFetchErrorMessage(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "获取插件超时。"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "获取插件超时。"
+	}
+	return err.Error()
 }
 
 func parseGitHubRepository(input string) (string, string, error) {
@@ -905,7 +1030,7 @@ func (s *Server) handlePluginRouter(w http.ResponseWriter, r *http.Request) {
 			s.handleInstallRepositoryPlugin(w, r)
 		case len(segments) == 2 && r.Method == http.MethodPost:
 			r.SetPathValue("id", segments[1])
-			s.handleRefreshRepository(w, r)
+			s.handleFetchRepositoryPlugins(w, r)
 		case len(segments) == 2 && r.Method == http.MethodDelete:
 			r.SetPathValue("id", segments[1])
 			s.handleDeleteRepository(w, r)
@@ -981,7 +1106,11 @@ func (s *Server) handlePluginRouter(w http.ResponseWriter, r *http.Request) {
 }
 
 func downloadContext(ctx context.Context, address string, limit int64) ([]byte, error) {
-	requestCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	return downloadContextWithTimeout(ctx, address, limit, 20*time.Second)
+}
+
+func downloadContextWithTimeout(ctx context.Context, address string, limit int64, timeout time.Duration) ([]byte, error) {
+	requestCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(requestCtx, http.MethodGet, address, nil)
 	if err != nil {

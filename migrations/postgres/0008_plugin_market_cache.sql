@@ -1,0 +1,1 @@
+ALTER TABLE plugin_repository ADD COLUMN IF NOT EXISTS failed_at TIMESTAMPTZ;
