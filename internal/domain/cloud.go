@@ -429,12 +429,23 @@ func (s *Service) GlobalDriveOrder(ctx context.Context) map[string]any {
 }
 
 func (s *Service) DefaultInspectionAccount(ctx context.Context) (store.CloudAccount, bool, error) {
-	var accounts []store.CloudAccount
-	if err := s.Store.DB.WithContext(ctx).Where("status = ?", "connected").Find(&accounts).Error; err != nil {
+	accounts, err := s.orderedInspectionAccounts(ctx)
+	if err != nil {
 		return store.CloudAccount{}, false, err
 	}
 	if len(accounts) == 0 {
 		return store.CloudAccount{}, false, nil
+	}
+	return accounts[0], true, nil
+}
+
+func (s *Service) orderedInspectionAccounts(ctx context.Context) ([]store.CloudAccount, error) {
+	var accounts []store.CloudAccount
+	if err := s.Store.DB.WithContext(ctx).Where("status = ?", "connected").Find(&accounts).Error; err != nil {
+		return nil, err
+	}
+	if len(accounts) == 0 {
+		return nil, nil
 	}
 
 	order := s.GlobalDriveOrder(ctx)
@@ -470,16 +481,17 @@ func (s *Service) DefaultInspectionAccount(ctx context.Context) (store.CloudAcco
 		return accounts[left].ID < accounts[right].ID
 	})
 
+	output := make([]store.CloudAccount, 0, len(accounts))
 	for _, account := range accounts {
 		if err := ctx.Err(); err != nil {
-			return store.CloudAccount{}, false, err
+			return nil, err
 		}
 		resolved, compatible, err := s.AccountCompatible(ctx, account.ID)
 		if err == nil && compatible {
-			return resolved, true, nil
+			output = append(output, resolved)
 		}
 	}
-	return store.CloudAccount{}, false, nil
+	return output, nil
 }
 
 func cloudClientOrderRank(clientID string, order map[string]int, orderedCount int) int {

@@ -429,25 +429,37 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 		return
 	}
 	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "缺集判定完成。", "missing="+formatIntList(missing))
-	account, accountErr := s.resolveInspectionAccount(ctx, subscription)
-	if accountErr != nil {
-		if appErr := AsAppError(accountErr); appErr != nil {
-			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, appErr.Message)
-			s.failInspectionTask(ctx, task, appErr.Code, appErr.Message, false)
-			return
-		}
-		s.TaskLog(applog.LevelError, "inspection", task.RunID, "解析巡检网盘账号失败。", "error="+quoteLogValue(accountErr.Error()))
-		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", accountErr.Error(), true)
-		return
-	}
-	if subscription.TargetCloudAccountID == nil {
-		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "订阅未指定目标账号，已按全局巡检顺序选择网盘账号。",
-			"accountId="+strconv.FormatInt(account.ID, 10), "cloudClientId="+account.CloudClientID)
-	}
 	if s.CloudTransfer == nil {
 		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "当前没有可用的转存实现。")
 		s.failInspectionTask(ctx, task, "CLOUD_CLIENT_NOT_SUPPORTED", "当前没有可用的转存实现。", false)
 		return
+	}
+	plans, planErr := s.inspectionBrandPlans(ctx, subscription)
+	if planErr != nil {
+		if appErr := AsAppError(planErr); appErr != nil {
+			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, appErr.Message)
+			s.failInspectionTask(ctx, task, appErr.Code, appErr.Message, false)
+			return
+		}
+		s.TaskLog(applog.LevelError, "inspection", task.RunID, "解析巡检网盘账号失败。", "error="+quoteLogValue(planErr.Error()))
+		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", planErr.Error(), true)
+		return
+	}
+	if subscription.TargetCloudAccountID != nil {
+		account := plans[0].Accounts[0]
+		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "订阅已指定目标账号，仅使用该账号所属网盘。",
+			"accountId="+strconv.FormatInt(account.ID, 10), "cloudClientId="+account.CloudClientID)
+	} else {
+		brandIDs := make([]string, 0, len(plans))
+		accountIDs := make([]string, 0, len(plans))
+		for _, plan := range plans {
+			brandIDs = append(brandIDs, plan.CloudClientID)
+			for _, account := range plan.Accounts {
+				accountIDs = append(accountIDs, strconv.FormatInt(account.ID, 10))
+			}
+		}
+		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "订阅未指定目标账号，将按全局巡检顺序依次尝试网盘品牌和账号。",
+			"cloudClientOrder="+strings.Join(brandIDs, ","), "accountOrder="+strings.Join(accountIDs, ","))
 	}
 
 	detail := s.inspectionMetadataDetail(ctx, subscription)
@@ -461,37 +473,145 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 	}
 	queries := BuildMediaSearchQueries(subscription.Title, titles[1:], subscription.MediaType,
 		subscription.SeasonNumber, numberOfSeasons, subscription.Year, missing)
-	cloudClientIDs, clientErr := s.enabledCloudClientIDs(ctx)
-	if clientErr != nil {
-		s.TaskLog(applog.LevelError, "inspection", task.RunID, "读取已启用的网盘客户端失败。", "error="+quoteLogValue(clientErr.Error()))
-		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", clientErr.Error(), true)
+
+	var producedFileIDs []int64
+	for index, plan := range plans {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, done, _, coverageErr := s.inspectionCoverage(ctx, subscription); coverageErr == nil && done {
+			s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
+			return
+		}
+		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "开始尝试网盘品牌。",
+			"cloudClientId="+plan.CloudClientID, "brandIndex="+strconv.Itoa(index+1),
+			"brandCount="+strconv.Itoa(len(plans)), "accounts="+strconv.Itoa(len(plan.Accounts)))
+		result := s.processInspectionBrand(ctx, task, subscription, settings, plan, titles, queries, numberOfSeasons, missing)
+		producedFileIDs = append(producedFileIDs, result.FileIDs...)
+		if result.Status == "covered" {
+			s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
+			return
+		}
+		if result.Status == "failed" {
+			s.failInspectionTask(ctx, task, result.ErrorCode, result.Message, result.Retry)
+			return
+		}
+		missing = result.Remaining
+		if index+1 < len(plans) {
+			s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "当前网盘品牌未补齐，切换下一个网盘品牌。",
+				"cloudClientId="+plan.CloudClientID, "nextCloudClientId="+plans[index+1].CloudClientID,
+				"remaining="+formatIntList(missing))
+		}
+	}
+	if _, done, _, _ := s.inspectionCoverage(ctx, subscription); done {
+		s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
 		return
 	}
+	s.failInspectionTask(ctx, task, "SEARCH_NO_RESULT", "本次巡检未补齐全部缺集。", false)
+}
+
+type inspectionBrandPlan struct {
+	CloudClientID string
+	Accounts      []store.CloudAccount
+}
+
+type inspectionBrandResult struct {
+	Status    string
+	ErrorCode string
+	Message   string
+	Retry     bool
+	Remaining []int
+	FileIDs   []int64
+}
+
+func (s *Service) inspectionBrandPlans(ctx context.Context, subscription store.Subscription) ([]inspectionBrandPlan, error) {
+	if subscription.TargetCloudAccountID != nil {
+		account, compatible, err := s.AccountCompatible(ctx, *subscription.TargetCloudAccountID)
+		if err != nil {
+			return nil, err
+		}
+		if !compatible {
+			return nil, NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。")
+		}
+		return []inspectionBrandPlan{{
+			CloudClientID: account.CloudClientID,
+			Accounts:      []store.CloudAccount{account},
+		}}, nil
+	}
+	accounts, err := s.orderedInspectionAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(accounts) == 0 {
+		return nil, NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "没有可用的网盘账号。")
+	}
+	plans := make([]inspectionBrandPlan, 0, len(accounts))
+	for _, account := range accounts {
+		if count := len(plans); count > 0 && plans[count-1].CloudClientID == account.CloudClientID {
+			plans[count-1].Accounts = append(plans[count-1].Accounts, account)
+			continue
+		}
+		plans = append(plans, inspectionBrandPlan{
+			CloudClientID: account.CloudClientID,
+			Accounts:      []store.CloudAccount{account},
+		})
+	}
+	return plans, nil
+}
+
+func isAccountFailoverError(err error) bool {
+	appErr := AsAppError(err)
+	if appErr == nil {
+		return false
+	}
+	switch appErr.Code {
+	case "CLOUD_CLIENT_AUTH_EXPIRED", "CLOUD_CLIENT_UPSTREAM_ERROR", "RATE_LIMITED",
+		"QUOTA_EXCEEDED", "NO_COMPATIBLE_CLOUD_ACCOUNT", "CLOUD_CLIENT_NOT_SUPPORTED":
+		return true
+	}
+	return false
+}
+
+func (s *Service) processInspectionBrand(ctx context.Context, task store.InspectionTask, subscription store.Subscription, settings *Settings, plan inspectionBrandPlan, titles, queries []string, numberOfSeasons int, missing []int) inspectionBrandResult {
+	brand := plan.CloudClientID
 	searchRequest := ResourceSearchRequest{
-		CloudClientIDs: cloudClientIDs,
+		CloudClientIDs: []string{brand},
 		MediaType:      subscription.MediaType,
 		SeasonNumber:   subscription.SeasonNumber,
 		EpisodeNumbers: append([]int(nil), missing...),
 	}
 	rawCandidates, searchErr := s.searchCandidateQueries(ctx, task.RunID, searchRequest, queries, 2)
 	if searchErr != nil && len(rawCandidates) == 0 {
-		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选资源搜索失败。", "error="+quoteLogValue(searchErr.Error()))
-		s.failInspectionTask(ctx, task, "SEARCH_UPSTREAM_ERROR", searchErr.Error(), true)
-		return
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "网盘品牌资源搜索失败，跳过该品牌。",
+			"cloudClientId="+brand, "error="+quoteLogValue(searchErr.Error()))
+		return inspectionBrandResult{Status: "incomplete", Remaining: missing}
 	}
-	rawCandidates = filterCandidatesForCloudClient(rawCandidates, account.CloudClientID)
+	rawCandidates = filterCandidatesForCloudClient(rawCandidates, brand)
 	pool := s.selectCandidatePool(ctx, rawCandidates, titles, settings.SourcePreferences, subscription.SeasonNumber, 12)
 	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "候选资源搜索完成。",
-		"queries="+strconv.Itoa(len(queries)), "candidates="+strconv.Itoa(len(rawCandidates)), "matched="+strconv.Itoa(len(pool)))
+		"cloudClientId="+brand, "queries="+strconv.Itoa(len(queries)),
+		"candidates="+strconv.Itoa(len(rawCandidates)), "matched="+strconv.Itoa(len(pool)))
 	if len(pool) == 0 {
-		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "没有找到匹配的分享。")
-		s.failInspectionTask(ctx, task, "SEARCH_NO_RESULT", "没有找到匹配的分享。", false)
-		return
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "该网盘品牌没有找到匹配的分享。", "cloudClientId="+brand)
+		return inspectionBrandResult{Status: "incomplete", Remaining: missing}
 	}
 	stored := s.storeInspectionCandidates(ctx, task.ID, pool)
 	if len(stored) == 0 {
-		s.failInspectionTask(ctx, task, "SEARCH_NO_RESULT", "候选资源无法写入任务。", true)
-		return
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选资源无法写入任务。", "cloudClientId="+brand)
+		return inspectionBrandResult{Status: "incomplete", Remaining: missing}
+	}
+
+	accountIndex := 0
+	failedAccounts := map[int64]bool{}
+	usableAccount := func() (store.CloudAccount, bool) {
+		for accountIndex < len(plan.Accounts) {
+			account := plan.Accounts[accountIndex]
+			if !failedAccounts[account.ID] {
+				return account, true
+			}
+			accountIndex++
+		}
+		return store.CloudAccount{}, false
 	}
 
 	attempted := map[int64]bool{}
@@ -499,43 +619,52 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 	var fatalErr error
 	var producedFileIDs []int64
 	transferCandidate := func(candidate inspectionCandidate) inspectionTransferOutcome {
-		outcome, transferErr := s.transferInspectionCandidate(ctx, task, subscription, account, candidate, missing)
-		if transferErr != nil {
-			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选转存失败。",
-				"candidateId="+strconv.FormatInt(candidate.ID, 10), "message="+quoteLogValue(transferErr.Error()))
-			if isShareInvalidError(transferErr) {
-				s.markCandidateFailed(ctx, candidate, true)
-				return inspectionTransferOutcome{
-					Message: "分享已失效，已记录死链。", Remaining: missing,
+		for {
+			account, ok := usableAccount()
+			if !ok {
+				return inspectionTransferOutcome{Message: "当前网盘品牌已没有可用账号。", Remaining: missing}
+			}
+			outcome, transferErr := s.transferInspectionCandidate(ctx, task, subscription, account, candidate, missing)
+			if transferErr != nil {
+				s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "候选转存失败。",
+					"cloudClientId="+brand, "accountId="+strconv.FormatInt(account.ID, 10),
+					"candidateId="+strconv.FormatInt(candidate.ID, 10), "message="+quoteLogValue(transferErr.Error()))
+				if isAccountFailoverError(transferErr) {
+					failedAccounts[account.ID] = true
+					accountIndex++
+					s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "网盘账号转存失败，切换下一个可用账号。",
+						"cloudClientId="+brand, "failedAccountId="+strconv.FormatInt(account.ID, 10),
+						"message="+quoteLogValue(transferErr.Error()))
+					continue
 				}
+				if isShareInvalidError(transferErr) {
+					s.markCandidateFailed(ctx, candidate, true)
+					return inspectionTransferOutcome{Message: "分享已失效，已记录死链。", Remaining: missing}
+				}
+				if appErr := AsAppError(transferErr); appErr != nil && appErr.Code == "CANDIDATE_REJECTED" {
+					s.markCandidateFailed(ctx, candidate, false)
+					return inspectionTransferOutcome{Message: appErr.Message, Remaining: missing}
+				}
+				fatalErr = transferErr
+				return inspectionTransferOutcome{Message: transferErr.Error(), Remaining: missing}
 			}
-			if appErr := AsAppError(transferErr); appErr != nil && appErr.Code == "CANDIDATE_REJECTED" {
-				s.markCandidateFailed(ctx, candidate, false)
-				return inspectionTransferOutcome{Message: appErr.Message, Remaining: missing}
+			lastTransfer = &AgentTransferSnapshot{
+				StagedFiles: outcome.StagedFiles, TargetFiles: outcome.TargetFiles,
+				Verified: outcome.TargetFiles > 0,
 			}
-			if appErr := AsAppError(transferErr); appErr != nil &&
-				(appErr.Code == "NO_COMPATIBLE_CLOUD_ACCOUNT" || appErr.Code == "CLOUD_CLIENT_NOT_SUPPORTED") {
-				s.markCandidateFailed(ctx, candidate, false)
-				return inspectionTransferOutcome{Message: appErr.Message, Remaining: missing}
+			s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "候选转存完成。",
+				"cloudClientId="+brand, "accountId="+strconv.FormatInt(account.ID, 10),
+				"candidateId="+strconv.FormatInt(candidate.ID, 10),
+				"recorded="+strconv.Itoa(outcome.Recorded), "recordedAired="+strconv.Itoa(outcome.RecordedAired),
+				"remaining="+formatIntList(outcome.Remaining), "message="+quoteLogValue(outcome.Message))
+			if outcome.RecordedAired == 0 {
+				_ = s.Store.DB.WithContext(ctx).Model(&store.Candidate{}).Where("id = ?", candidate.ID).
+					Update("status", "rejected").Error
 			}
-			fatalErr = transferErr
-			return inspectionTransferOutcome{Message: transferErr.Error(), Remaining: missing}
+			producedFileIDs = append(producedFileIDs, outcome.FileIDs...)
+			missing = outcome.Remaining
+			return outcome
 		}
-		lastTransfer = &AgentTransferSnapshot{
-			StagedFiles: outcome.StagedFiles, TargetFiles: outcome.TargetFiles,
-			Verified: outcome.TargetFiles > 0,
-		}
-		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "候选转存完成。",
-			"candidateId="+strconv.FormatInt(candidate.ID, 10),
-			"recorded="+strconv.Itoa(outcome.Recorded), "recordedAired="+strconv.Itoa(outcome.RecordedAired),
-			"remaining="+formatIntList(outcome.Remaining), "message="+quoteLogValue(outcome.Message))
-		if outcome.RecordedAired == 0 {
-			_ = s.Store.DB.WithContext(ctx).Model(&store.Candidate{}).Where("id = ?", candidate.ID).
-				Update("status", "rejected").Error
-		}
-		producedFileIDs = append(producedFileIDs, outcome.FileIDs...)
-		missing = outcome.Remaining
-		return outcome
 	}
 
 	modelConfig, hasModel := activeAgentModel(settings)
@@ -551,13 +680,16 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 				return agentCandidateViews(stored)
 			},
 			SearchCandidates: func(query string) ([]AgentCandidateView, error) {
+				if _, ok := usableAccount(); !ok {
+					return nil, NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "当前网盘品牌已没有可用账号。")
+				}
 				request := searchRequest
 				request.EpisodeNumbers = append([]int(nil), missing...)
 				found, err := s.searchCandidateQueries(ctx, task.RunID, request, []string{query}, 1)
 				if err != nil {
 					return nil, err
 				}
-				found = filterCandidatesForCloudClient(found, account.CloudClientID)
+				found = filterCandidatesForCloudClient(found, brand)
 				found = s.selectCandidatePool(ctx, found, titles, settings.SourcePreferences, subscription.SeasonNumber, 12)
 				known := map[string]bool{}
 				for _, candidate := range stored {
@@ -596,12 +728,10 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 			attempted[id] = true
 		}
 		if agentResult.Outcome == "covered" {
-			s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
-			return
+			return inspectionBrandResult{Status: "covered", FileIDs: producedFileIDs}
 		}
 		if fatalErr != nil {
-			s.failInspectionTask(ctx, task, "CLOUD_CLIENT_UPSTREAM_ERROR", fatalErr.Error(), true)
-			return
+			return inspectionBrandResult{Status: "failed", ErrorCode: "CLOUD_CLIENT_UPSTREAM_ERROR", Message: fatalErr.Error(), Retry: true, FileIDs: producedFileIDs}
 		}
 		if agentResult.Outcome == "error" || agentResult.Outcome == "stopped" {
 			s.Logger.Warn("模型候选流程未完成，回退固定候选顺序",
@@ -616,32 +746,33 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 			continue
 		}
 		if _, done, _, _ := s.inspectionCoverage(ctx, subscription); done {
-			s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
-			return
+			return inspectionBrandResult{Status: "covered", FileIDs: producedFileIDs}
 		}
 		if subscription.MediaType == "tv" &&
 			!EpisodeRangeMatches(candidate.Raw.EpisodeRange, missing, subscription.SeasonNumber) {
 			continue
 		}
+		if _, ok := usableAccount(); !ok {
+			break
+		}
 		outcome := transferCandidate(candidate)
 		attempted[candidate.ID] = true
 		if fatalErr != nil {
-			s.failInspectionTask(ctx, task, "CLOUD_CLIENT_UPSTREAM_ERROR", fatalErr.Error(), true)
-			return
+			return inspectionBrandResult{Status: "failed", ErrorCode: "CLOUD_CLIENT_UPSTREAM_ERROR", Message: fatalErr.Error(), Retry: true, FileIDs: producedFileIDs}
 		}
 		missing = outcome.Remaining
 		if outcome.Covered {
-			s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
-			return
+			return inspectionBrandResult{Status: "covered", FileIDs: producedFileIDs}
 		}
 	}
 	if _, done, _, _ := s.inspectionCoverage(ctx, subscription); done {
-		s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
-		return
+		return inspectionBrandResult{Status: "covered", FileIDs: producedFileIDs}
 	}
-	s.failInspectionTask(ctx, task, "SEARCH_NO_RESULT", "本次巡检未补齐全部缺集。", false)
+	if _, ok := usableAccount(); !ok {
+		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "网盘品牌已没有可用账号。", "cloudClientId="+brand)
+	}
+	return inspectionBrandResult{Status: "incomplete", Remaining: missing, FileIDs: producedFileIDs}
 }
-
 func (s *Service) succeedInspectionTask(ctx context.Context, task store.InspectionTask, subscription store.Subscription, fileIDs []int64) {
 	now := time.Now().UTC()
 	_ = s.Store.DB.WithContext(ctx).Model(&task).Updates(map[string]any{
