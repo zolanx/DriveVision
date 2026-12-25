@@ -77,6 +77,12 @@ func (s *Service) ensureMediaItem(ctx context.Context, identity Identity, detail
 			}
 			updates["genres"] = store.JSONString(ids)
 		}
+		if item.CustomDirectoryPath == nil || strings.TrimSpace(*item.CustomDirectoryPath) == "" {
+			if directory := s.resolveMediaItemDirectory(ctx, detail); directory != "" {
+				updates["custom_directory_path"] = directory
+				item.CustomDirectoryPath = stringPtr(directory)
+			}
+		}
 		_ = s.Store.DB.WithContext(ctx).Model(&item).Updates(updates).Error
 		return &item, nil
 	}
@@ -102,10 +108,25 @@ func (s *Service) ensureMediaItem(ctx context.Context, identity Identity, detail
 	item.CountryCodes = store.JSONString(detail.Countries)
 	item.Certifications = store.JSONString(detail.Certifications)
 	item.IsRestricted = detail.Restricted
+	if directory := s.resolveMediaItemDirectory(ctx, detail); directory != "" {
+		item.CustomDirectoryPath = stringPtr(directory)
+	}
 	if err := s.Store.DB.WithContext(ctx).Create(&item).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
+}
+
+func (s *Service) resolveMediaItemDirectory(ctx context.Context, detail *MetadataDetail) string {
+	settings, err := s.GetSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	resolved, err := ResolveDirectoryPath(settings.CustomDirectoryRules, detail)
+	if err != nil {
+		return ""
+	}
+	return strings.Trim(strings.TrimSpace(resolved), "/")
 }
 
 func (s *Service) saveEpisodes(ctx context.Context, item *store.MediaItem, episodes []MetadataEpisode) error {
