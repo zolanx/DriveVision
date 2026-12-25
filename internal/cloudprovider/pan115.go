@@ -34,16 +34,45 @@ func (p *pan115Provider) ID() string { return "pan115" }
 
 type pan115Envelope struct {
 	State   any             `json:"state"`
-	Errno   json.Number     `json:"errno"`
-	ErrNo   json.Number     `json:"errNo"`
-	ErrCode json.Number     `json:"errcode"`
-	Code    json.Number     `json:"code"`
+	Errno   pan115Number    `json:"errno"`
+	ErrNo   pan115Number    `json:"errNo"`
+	ErrCode pan115Number    `json:"errcode"`
+	Code    pan115Number    `json:"code"`
 	Error   string          `json:"error"`
 	Msg     string          `json:"msg"`
 	Message string          `json:"message"`
 	Data    json.RawMessage `json:"data"`
-	Count   json.Number     `json:"count"`
-	CID     json.Number     `json:"cid"`
+	Count   pan115Number    `json:"count"`
+	CID     pan115Number    `json:"cid"`
+}
+
+// pan115Number accepts numbers, numeric strings, empty strings and null.
+type pan115Number string
+
+func (n *pan115Number) UnmarshalJSON(data []byte) error {
+	text := strings.TrimSpace(string(data))
+	if text == "" || text == "null" {
+		*n = ""
+		return nil
+	}
+	if strings.HasPrefix(text, `"`) {
+		var decoded string
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			return err
+		}
+		*n = pan115Number(strings.TrimSpace(decoded))
+		return nil
+	}
+	*n = pan115Number(text)
+	return nil
+}
+
+func (n pan115Number) Int64() (int64, error) {
+	return json.Number(strings.TrimSpace(string(n))).Int64()
+}
+
+func (n pan115Number) String() string {
+	return strings.TrimSpace(string(n))
 }
 
 func (p *pan115Provider) request(ctx context.Context, credential, method, address string, query, form url.Values, referer string) (*pan115Envelope, error) {
@@ -89,7 +118,7 @@ func (p *pan115Provider) request(ctx context.Context, credential, method, addres
 }
 
 func pan115Code(payload *pan115Envelope) int64 {
-	for _, value := range []json.Number{payload.Errno, payload.ErrNo, payload.ErrCode, payload.Code} {
+	for _, value := range []pan115Number{payload.Errno, payload.ErrNo, payload.ErrCode, payload.Code} {
 		if number, err := value.Int64(); err == nil {
 			return number
 		}
@@ -124,6 +153,14 @@ func pan115Error(code int64, message string) error {
 		message = "115 接口返回错误。"
 	}
 	return fail("CLOUD_CLIENT_UPSTREAM_ERROR", message)
+}
+
+func isPan115AlreadyReceived(err error) bool {
+	if err == nil {
+		return false
+	}
+	message := err.Error()
+	return strings.Contains(message, "无需重复接收") || strings.Contains(message, "已接收")
 }
 
 func (p *pan115Provider) listFiles(ctx context.Context, credential, parentID string) ([]File, error) {
@@ -277,6 +314,79 @@ func (p *pan115Provider) ensureFolder(ctx context.Context, credential, path stri
 	return parent, nil
 }
 
+func (p *pan115Provider) transferredPan115Files(ctx context.Context, credential, targetFolder string, expected []File) ([]File, error) {
+	for attempt := 1; attempt <= 5; attempt++ {
+		files, err := p.matchTransferredPan115Files(ctx, credential, targetFolder, expected)
+		if err != nil {
+			return nil, err
+		}
+		if len(files) > 0 {
+			return files, nil
+		}
+		if attempt < 5 {
+			sleep(ctx, time.Duration(attempt)*500*time.Millisecond)
+		}
+	}
+	return nil, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "115 转存后未找到目标文件。")
+}
+
+func (p *pan115Provider) matchTransferredPan115Files(ctx context.Context, credential, targetFolder string, expected []File) ([]File, error) {
+	type fileKey struct {
+		name  string
+		isDir bool
+	}
+	entries, err := p.listFiles(ctx, credential, targetFolder)
+	if err != nil {
+		return nil, err
+	}
+	available := map[fileKey][]File{}
+	for _, entry := range entries {
+		key := fileKey{name: entry.Name, isDir: entry.IsDir}
+		available[key] = append(available[key], entry)
+	}
+	output := []File{}
+	visited := map[string]bool{}
+	var walk func(File) error
+	walk = func(folder File) error {
+		if folder.FID == "" || visited[folder.FID] {
+			return nil
+		}
+		visited[folder.FID] = true
+		children, err := p.listFiles(ctx, credential, folder.FID)
+		if err != nil {
+			return err
+		}
+		for _, child := range children {
+			if child.IsDir {
+				if err := walk(child); err != nil {
+					return err
+				}
+				continue
+			}
+			child.ParentID = folder.FID
+			output = append(output, child)
+		}
+		return nil
+	}
+	for _, want := range expected {
+		key := fileKey{name: want.Name, isDir: want.IsDir}
+		matches := available[key]
+		if len(matches) == 0 {
+			continue
+		}
+		matched := matches[0]
+		available[key] = matches[1:]
+		if matched.IsDir {
+			if err := walk(matched); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		output = append(output, matched)
+	}
+	return output, nil
+}
+
 func (p *pan115Provider) Transfer(ctx context.Context, credential, shareURL, accessCode, targetPath string) (*TransferResult, error) {
 	shareID, shareCode, err := parseShare(shareURL, []string{"115.com", "115cdn.com", "anxia.com"}, "115")
 	if err != nil {
@@ -332,10 +442,14 @@ func (p *pan115Provider) Transfer(ctx context.Context, credential, shareURL, acc
 	if _, err := p.request(ctx, credential, http.MethodPost, pan115WebBase+"/share/receive", nil, url.Values{
 		"share_code": {shareID}, "receive_code": {accessCode},
 		"file_id": {strings.Join(fileIDs, ",")}, "cid": {targetFolder}, "is_check": {"0"},
-	}, referer); err != nil {
+	}, referer); err != nil && !isPan115AlreadyReceived(err) {
 		return nil, err
 	}
-	return &TransferResult{Files: files, ShareID: shareID}, nil
+	transferred, err := p.transferredPan115Files(ctx, credential, targetFolder, files)
+	if err != nil {
+		return nil, err
+	}
+	return &TransferResult{Files: transferred, ShareID: shareID}, nil
 }
 
 func (p *pan115Provider) Stream(context.Context, string, string) (*StreamSource, error) {

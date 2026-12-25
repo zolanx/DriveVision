@@ -158,3 +158,105 @@ func TestPan115LoginPollSurfacesExchangeMessage(t *testing.T) {
 		t.Fatalf("unexpected error: %#v", err)
 	}
 }
+
+func TestPan115TransferAcceptsEmptyNumericFields(t *testing.T) {
+	provider := newPan115Provider()
+	withPan115TestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/share/snap":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":{"shareinfo":{"receive_code":"abcd"},"list":[{"fid":"f-1","n":"蜘蛛侠.mkv","fc":1,"s":1024}]}}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "0":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[],"count":0}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "3591235607084402389":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[{"fid":"target-f-1","n":"蜘蛛侠.mkv","fc":1,"s":1024}],"count":1}`))
+		case r.URL.Path == "/files/add" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"state":true,"error":"","errno":"","aid":1,"cid":"3591235607084402389","cname":"DriveVision","file_id":"3591235607084402389","file_name":"DriveVision"}`))
+		case r.URL.Path == "/share/receive" && r.Method == http.MethodPost:
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("parse form: %v", err)
+			}
+			if r.PostForm.Get("cid") != "3591235607084402389" || r.PostForm.Get("receive_code") != "abcd" {
+				t.Errorf("unexpected receive form %v", r.PostForm)
+			}
+			_, _ = w.Write([]byte(`{"state":true,"errno":""}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	result, err := provider.Transfer(context.Background(), "UID=1", "https://115.com/s/sw123?pwd=abcd", "abcd", "/DriveVision")
+	if err != nil {
+		t.Fatalf("transfer: %v", err)
+	}
+	if len(result.Files) != 1 || result.Files[0].FID != "target-f-1" {
+		t.Fatalf("unexpected transfer result: %+v", result)
+	}
+}
+
+func TestPan115TransferExpandsSharedDirectoryToTargetFiles(t *testing.T) {
+	provider := newPan115Provider()
+	withPan115TestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/share/snap":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":{"shareinfo":{"receive_code":"abcd"},"list":[{"cid":"share-dir","n":"蜘蛛侠：崭新之日","fc":0,"s":1024}]}}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "0":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[],"count":0}`))
+		case r.URL.Path == "/files/add" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"state":true,"error":"","errno":"","cid":"target-root"}`))
+		case r.URL.Path == "/share/receive" && r.Method == http.MethodPost:
+			if err := r.ParseForm(); err != nil {
+				t.Errorf("parse form: %v", err)
+			}
+			if r.PostForm.Get("file_id") != "share-dir" || r.PostForm.Get("cid") != "target-root" {
+				t.Errorf("unexpected receive form %v", r.PostForm)
+			}
+			_, _ = w.Write([]byte(`{"state":true,"errno":""}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "target-root":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[{"cid":"target-dir","n":"蜘蛛侠：崭新之日","fc":0,"s":1024}],"count":1}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "target-dir":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[{"cid":"target-season","n":"正片","fc":0,"s":1024}],"count":1}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "target-season":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[{"fid":"target-video","n":"蜘蛛侠.mkv","fc":1,"s":2048}],"count":1}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	result, err := provider.Transfer(context.Background(), "UID=1", "https://115.com/s/sw123?pwd=abcd", "abcd", "/DriveVision")
+	if err != nil {
+		t.Fatalf("transfer: %v", err)
+	}
+	if len(result.Files) != 1 || result.Files[0].FID != "target-video" || result.Files[0].IsDir || result.Files[0].Name != "蜘蛛侠.mkv" {
+		t.Fatalf("unexpected transfer result: %+v", result)
+	}
+}
+
+func TestPan115TransferTreatsAlreadyReceivedAsSuccess(t *testing.T) {
+	provider := newPan115Provider()
+	withPan115TestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/share/snap":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":{"shareinfo":{"receive_code":"abcd"},"list":[{"cid":"share-dir","n":"蜘蛛侠：崭新之日","fc":0,"s":1024}]}}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "0":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[],"count":0}`))
+		case r.URL.Path == "/files/add" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"state":true,"error":"","errno":"","cid":"target-root"}`))
+		case r.URL.Path == "/share/receive" && r.Method == http.MethodPost:
+			_, _ = w.Write([]byte(`{"state":false,"errno":"","error":"文件已接收，无需重复接收！"}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "target-root":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[{"cid":"target-dir","n":"蜘蛛侠：崭新之日","fc":0,"s":1024}],"count":1}`))
+		case r.URL.Path == "/files" && r.Method == http.MethodGet && r.URL.Query().Get("cid") == "target-dir":
+			_, _ = w.Write([]byte(`{"state":true,"errno":"","data":[{"fid":"target-video","n":"蜘蛛侠.mkv","fc":1,"s":2048}],"count":1}`))
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	result, err := provider.Transfer(context.Background(), "UID=1", "https://115.com/s/sw123?pwd=abcd", "abcd", "/DriveVision")
+	if err != nil {
+		t.Fatalf("transfer: %v", err)
+	}
+	if len(result.Files) != 1 || result.Files[0].FID != "target-video" {
+		t.Fatalf("unexpected transfer result: %+v", result)
+	}
+}

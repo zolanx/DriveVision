@@ -61,6 +61,7 @@ func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *
 	if logger == nil {
 		logger = slog.Default()
 	}
+	cloudprovider.SetLogger(logger)
 	pluginDir := cfg.PluginDir
 	if pluginDir == "" {
 		pluginDir = filepath.Join(cfg.DataDir, "plugins")

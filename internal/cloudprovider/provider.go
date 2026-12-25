@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -24,6 +25,30 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 func fail(code, message string) error { return &Error{Code: code, Message: message} }
+
+var providerLogger = slog.Default()
+
+// SetLogger overrides the logger used for upstream response diagnostics.
+func SetLogger(logger *slog.Logger) {
+	if logger != nil {
+		providerLogger = logger
+	}
+}
+
+func logDecodeFailure(method, address string, status int, raw []byte, decodeErr error) {
+	target := address
+	if parsed, err := url.Parse(address); err == nil {
+		target = parsed.Scheme + "://" + parsed.Host + parsed.Path
+	}
+	preview := raw
+	if len(preview) > 512 {
+		preview = preview[:512]
+	}
+	body := strings.Join(strings.Fields(strings.ToValidUTF8(string(preview), "")), " ")
+	providerLogger.Warn("上游响应解析失败。", "scope", "cloudprovider",
+		"method", method, "url", target, "status", status,
+		"error", decodeErr.Error(), "body", body)
+}
 
 // File is a cloud file or folder returned by listing or share parsing.
 type File struct {
@@ -315,6 +340,7 @@ func (r *httpRequest) json(ctx context.Context, method, address string, body any
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
 		if err := decoder.Decode(out); err != nil {
+			logDecodeFailure(method, address, response.StatusCode, raw, err)
 			return response.StatusCode, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "上游响应无法解析。")
 		}
 	}
@@ -335,6 +361,7 @@ func (r *httpRequest) form(ctx context.Context, method, address string, values u
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
 		if err := decoder.Decode(out); err != nil {
+			logDecodeFailure(method, address, response.StatusCode, raw, err)
 			return response.StatusCode, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "上游响应无法解析。")
 		}
 	}
@@ -415,6 +442,8 @@ func stringValue(value any) string {
 	switch typed := value.(type) {
 	case string:
 		return typed
+	case pan115Number:
+		return typed.String()
 	case json.Number:
 		return typed.String()
 	case float64:
