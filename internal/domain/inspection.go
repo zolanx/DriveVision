@@ -785,6 +785,65 @@ func (s *Service) succeedInspectionTask(ctx context.Context, task store.Inspecti
 	_, _ = s.Notify(ctx, "inspection.succeeded", "info",
 		"巡检完成", fmt.Sprintf("《%s》第 %d 季已补齐。", subscription.Title, subscription.SeasonNumber),
 		"/subscriptions", fmt.Sprintf("inspection:%d", task.ID), nil)
+	s.completeSubscriptionIfEligible(ctx, subscription)
+}
+
+func (s *Service) completeSubscriptionIfEligible(ctx context.Context, subscription store.Subscription) {
+	if subscription.Status != "active" {
+		return
+	}
+	metadataStatus := ""
+	var releaseDate *string
+	if detail := s.inspectionMetadataDetail(ctx, subscription); detail != nil {
+		metadataStatus = detail.Status
+		releaseDate = detail.ReleaseDate
+	} else {
+		var item store.MediaItem
+		if err := s.Store.DB.WithContext(ctx).
+			Where("metadata_source = ? AND media_type = ? AND external_id = ?",
+				subscription.MetadataSource, subscription.MediaType, subscription.ExternalID).
+			First(&item).Error; err == nil {
+			metadataStatus = item.MetadataStatus
+			releaseDate = item.ReleaseDate
+		}
+	}
+	var episodes []store.Episode
+	if subscription.MediaType == "tv" {
+		if err := s.Store.DB.WithContext(ctx).
+			Where("metadata_source = ? AND external_id = ?", subscription.MetadataSource, subscription.ExternalID).
+			Find(&episodes).Error; err != nil {
+			return
+		}
+	}
+	var coverage []store.CoverageRecord
+	if err := s.Store.DB.WithContext(ctx).
+		Where("metadata_source = ? AND media_type = ? AND external_id = ?",
+			subscription.MetadataSource, subscription.MediaType, subscription.ExternalID).
+		Find(&coverage).Error; err != nil {
+		return
+	}
+	if !subscriptionShouldComplete(subscription.MediaType, releaseDate, metadataStatus, episodes, coverage, subscription.SeasonNumber, todayInZone(s.Config.TimeZone)) {
+		return
+	}
+	now := time.Now().UTC()
+	result := s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
+		Where("id = ? AND status = 'active'", subscription.ID).
+		Updates(map[string]any{"status": "completed", "completion_mode": "automatic", "updated_at": now})
+	if result.Error != nil || result.RowsAffected == 0 {
+		return
+	}
+	scope := ""
+	if subscription.MediaType == "tv" {
+		scope = fmt.Sprintf("第 %d 季", subscription.SeasonNumber)
+	}
+	_, _ = s.Notify(ctx, "subscription.completed", "info", "订阅完成",
+		fmt.Sprintf("《%s》%s已全部入库，订阅已完成。", subscription.Title, scope),
+		"/subscriptions", fmt.Sprintf("subscription:%d:completed", subscription.ID),
+		map[string]any{
+			"subscriptionId": subscription.ID,
+			"mediaType":      subscription.MediaType,
+			"seasonNumber":   subscription.SeasonNumber,
+		})
 }
 
 func agentCandidateViews(candidates []inspectionCandidate) []AgentCandidateView {

@@ -475,6 +475,44 @@ func isAired(airDate *string, today string) bool {
 	return airDate != nil && *airDate != "" && *airDate <= today
 }
 
+func isMovieReleased(releaseDate *string, today string) bool {
+	return releaseDate != nil && *releaseDate != "" && *releaseDate <= today
+}
+
+func subscriptionShouldComplete(mediaType string, releaseDate *string, metadataStatus string, episodes []store.Episode, coverage []store.CoverageRecord, seasonNumber int, today string) bool {
+	if mediaType == "movie" {
+		if !isMovieReleased(releaseDate, today) {
+			return false
+		}
+		for _, record := range coverage {
+			if record.SeasonNumber == 0 && record.EpisodeNumber == 0 && record.State == "present" {
+				return true
+			}
+		}
+		return false
+	}
+	if !isSeriesFinished(metadataStatus) {
+		return false
+	}
+	covered := map[string]bool{}
+	for _, record := range coverage {
+		if record.State == "present" {
+			covered[fmt.Sprintf("%d:%d", record.SeasonNumber, record.EpisodeNumber)] = true
+		}
+	}
+	aired := 0
+	for _, episode := range episodes {
+		if episode.SeasonNumber != seasonNumber || !isAired(episode.AirDate, today) {
+			continue
+		}
+		aired++
+		if !covered[fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber)] {
+			return false
+		}
+	}
+	return aired > 0
+}
+
 func todayInZone(_ *time.Location) string { return time.Now().Format("2006-01-02") }
 
 func (s *Service) Catalog(ctx context.Context, options CatalogQuery) ([]CatalogEntry, error) {

@@ -31,7 +31,7 @@ export default function SubscriptionsPage() {
   const [currentAccountName, setCurrentAccountName] = useState("当前用户");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<SubscriptionFilter>("all");
+  const [filter, setFilter] = useState<SubscriptionFilter>("active");
 
   async function load() {
     setError("");
