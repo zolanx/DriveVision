@@ -1198,8 +1198,29 @@ export const deleteNotifications = (ids: number[] = []) =>
       : "/api/notifications"
   );
 
-export const getCalendar = (month: string) =>
-  get<{ month: string; items: Array<Record<string, unknown>> }>(`/api/calendar?month=${month}`);
+export interface CalendarEvent {
+  date: string;
+  mediaType: "movie" | "tv";
+  metadataSource: string;
+  externalId: string;
+  title: string;
+  year: number | null;
+  seasonNumber: number | null;
+  episodeNumber: number | null;
+  episodeTitle: string | null;
+}
+
+export interface CalendarView {
+  month: string;
+  today: string;
+  activeSubscriptionCount: number;
+  events: CalendarEvent[];
+}
+
+export const getCalendar = (month?: string) =>
+  get<CalendarView>(
+    `/api/calendar${month ? `?month=${encodeURIComponent(month)}` : ""}`
+  );
 
 export const listPlugins = () => get<{ plugins: PluginRow[] }>("/api/plugins").then((body) => body.plugins);
 export const getPlugin = (id: string, section = "") =>

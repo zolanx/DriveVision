@@ -627,12 +627,6 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
   height: 180px;
 }
 
-.calendar-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
-}
-
 .spinner {
   animation: spin 900ms linear infinite;
 }

@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/store"
@@ -114,51 +113,12 @@ func (s *Server) handleCalendar(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticate(w, r) {
 		return
 	}
-	settings, err := s.service.GetSettings(r.Context())
+	view, err := s.service.SubscriptionCalendar(r.Context(), r.URL.Query().Get("month"))
 	if err != nil {
 		writeAppError(w, err)
 		return
 	}
-	month := strings.TrimSpace(r.URL.Query().Get("month"))
-	if len(month) != 7 {
-		month = time.Now().Format("2006-01")
-	}
-	location, err := time.LoadLocation(settings.TimeZoneName)
-	if err != nil {
-		location = time.Local
-	}
-	start, err := time.ParseInLocation("2006-01", month, location)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "月份格式应为 YYYY-MM。")
-		return
-	}
-	end := start.AddDate(0, 1, 0)
-	type calendarRow struct {
-		MetadataSource string  `json:"metadataSource"`
-		ExternalID     string  `json:"externalId"`
-		MediaItemID    *int64  `json:"mediaItemId"`
-		MediaType      string  `json:"mediaType"`
-		Title          string  `json:"title"`
-		SeasonNumber   int     `json:"seasonNumber"`
-		EpisodeNumber  int     `json:"episodeNumber"`
-		EpisodeTitle   string  `json:"episodeTitle"`
-		AirDate        *string `json:"airDate"`
-	}
-	var rows []calendarRow
-	err = s.store.DB.WithContext(r.Context()).
-		Table("episode e").
-		Select(`e.metadata_source, e.external_id, e.media_item_id,
-			coalesce(mi.media_type, 'tv') as media_type, coalesce(mi.title, '') as title,
-			e.season_number, e.episode_number, e.title as episode_title, e.air_date`).
-		Joins("left join media_item mi on mi.id = e.media_item_id").
-		Where("e.air_date >= ? AND e.air_date < ?", start.Format("2006-01-02"), end.Format("2006-01-02")).
-		Order("e.air_date, e.season_number, e.episode_number").
-		Scan(&rows).Error
-	if err != nil {
-		writeAppError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"month": month, "items": rows})
+	writeJSON(w, http.StatusOK, view)
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
