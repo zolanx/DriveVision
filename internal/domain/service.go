@@ -195,6 +195,9 @@ func (s *Service) EnsureDefaults(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := s.migrateNamingDefaults(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -210,6 +213,47 @@ const DefaultDirectoryRules = `动漫:
 func defaultNamingParts() []NamingPart {
 	return []NamingPart{
 		{Type: "field", Value: "titleZh"},
+		{Type: "separator", Value: " "},
+		{Type: "field", Value: "season"},
+		{Type: "field", Value: "episodeE"},
+		{Type: "separator", Value: " "},
+		{Type: "field", Value: "resolution"},
+		{Type: "separator", Value: " "},
+		{Type: "field", Value: "videoCodec"},
+	}
+}
+
+func defaultMovieNamingParts() []NamingPart {
+	return []NamingPart{
+		{Type: "field", Value: "titleZh"},
+		{Type: "separator", Value: " "},
+		{Type: "field", Value: "year"},
+		{Type: "separator", Value: " "},
+		{Type: "field", Value: "resolution"},
+		{Type: "separator", Value: " "},
+		{Type: "field", Value: "videoCodec"},
+	}
+}
+
+func defaultFolderNamingParts() []NamingPart {
+	return []NamingPart{
+		{Type: "field", Value: "titleZh"},
+		{Type: "separator", Value: " "},
+		{Type: "separator", Value: "("},
+		{Type: "field", Value: "year"},
+		{Type: "separator", Value: ")"},
+		{Type: "separator", Value: " "},
+		{Type: "separator", Value: "{"},
+		{Type: "field", Value: "externalId"},
+		{Type: "separator", Value: "}"},
+	}
+}
+
+const namingDefaultsVersion = 2
+
+func legacyDefaultNamingParts() []NamingPart {
+	return []NamingPart{
+		{Type: "field", Value: "titleZh"},
 		{Type: "separator", Value: "."},
 		{Type: "field", Value: "year"},
 		{Type: "separator", Value: "."},
@@ -218,7 +262,7 @@ func defaultNamingParts() []NamingPart {
 	}
 }
 
-func defaultMovieNamingParts() []NamingPart {
+func legacyDefaultMovieNamingParts() []NamingPart {
 	return []NamingPart{
 		{Type: "field", Value: "titleZh"},
 		{Type: "separator", Value: "."},
@@ -226,7 +270,7 @@ func defaultMovieNamingParts() []NamingPart {
 	}
 }
 
-func defaultFolderNamingParts() []NamingPart {
+func legacyDefaultFolderNamingParts() []NamingPart {
 	return []NamingPart{
 		{Type: "field", Value: "titleZh"},
 		{Type: "separator", Value: "."},
@@ -234,6 +278,57 @@ func defaultFolderNamingParts() []NamingPart {
 		{Type: "separator", Value: "."},
 		{Type: "field", Value: "externalId"},
 	}
+}
+
+func (s *Service) migrateNamingDefaults(ctx context.Context) error {
+	if raw, err := s.Store.GetSetting(ctx, "namingDefaultsVersion"); err == nil {
+		if jsonInt(json.RawMessage(raw), 0) >= namingDefaultsVersion {
+			return nil
+		}
+	} else if !store.IsNotFound(err) {
+		return err
+	}
+	upgrades := []struct {
+		key     string
+		legacy  []NamingPart
+		current []NamingPart
+	}{
+		{"folderNamingParts", legacyDefaultFolderNamingParts(), defaultFolderNamingParts()},
+		{"movieNamingParts", legacyDefaultMovieNamingParts(), defaultMovieNamingParts()},
+		{"namingParts", legacyDefaultNamingParts(), defaultNamingParts()},
+	}
+	for _, upgrade := range upgrades {
+		raw, err := s.Store.GetSetting(ctx, upgrade.key)
+		if err != nil {
+			if store.IsNotFound(err) {
+				continue
+			}
+			return err
+		}
+		var stored []NamingPart
+		if err := json.Unmarshal([]byte(raw), &stored); err != nil {
+			continue
+		}
+		if !namingPartsEqual(stored, upgrade.legacy) {
+			continue
+		}
+		if err := s.Store.PutSettingValue(ctx, upgrade.key, upgrade.current); err != nil {
+			return err
+		}
+	}
+	return s.Store.PutSettingValue(ctx, "namingDefaultsVersion", namingDefaultsVersion)
+}
+
+func namingPartsEqual(a, b []NamingPart) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index] != b[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func defaultModelConfigs() []ModelConfig {
@@ -785,7 +880,7 @@ func decodeParts(value any) ([]NamingPart, bool) {
 
 func validateFolderNamingParts(parts []NamingPart) error {
 	fields := map[string]bool{"titleZh": true, "titleEn": true, "year": true, "externalId": true}
-	separators := map[string]bool{".": true, "-": true, " ": true}
+	separators := map[string]bool{".": true, "-": true, " ": true, "(": true, ")": true, "{": true, "}": true}
 	for _, part := range parts {
 		switch part.Type {
 		case "field":

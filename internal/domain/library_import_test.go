@@ -406,6 +406,13 @@ func newImportTestEnv(t *testing.T) *importTestEnv {
 	if _, err := service.SaveSettings(ctx, map[string]any{"activeModelId": ""}); err != nil {
 		t.Fatalf("disable model: %v", err)
 	}
+	if _, err := service.SaveSettings(ctx, map[string]any{
+		"folderNamingParts": legacyDefaultFolderNamingParts(),
+		"movieNamingParts":  legacyDefaultMovieNamingParts(),
+		"namingParts":       legacyDefaultNamingParts(),
+	}); err != nil {
+		t.Fatalf("pin legacy naming: %v", err)
+	}
 	cloud := newFakeCloud()
 	env := &importTestEnv{
 		service: service, db: db, cloud: cloud, clouds: map[int64]*fakeCloud{},

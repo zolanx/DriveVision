@@ -1186,7 +1186,7 @@ export default function SettingsPage() {
                   onEpisodePaddingFieldsChange={(fields) => update("episodePaddingFields", fields)}
                 />
                 <span className="text-[11px] text-ink-muted">
-                  默认格式：中文名称.年份.来源-外部 ID；缺失字段自动省略，全部缺失时回退“未命名”。
+                  {"默认格式：中文名称 (年份) {外部 ID}；缺失字段自动省略，全部缺失时回退“未命名”。"}
                 </span>
               </div>
               <div className="flex flex-col gap-2">
@@ -1195,7 +1195,7 @@ export default function SettingsPage() {
                   values={form.movieNamingParts}
                   episodePadding={form.episodePadding}
                   episodePaddingFields={form.episodePaddingFields}
-                  fields={["titleZh", "titleEn", "year", "resolution", "source", "videoCodec", "audioCodec"]}
+                  fields={["titleZh", "titleEn", "year", "resolution", "source", "videoCodec", "audioCodec", "edition"]}
                   showEpisodePadding={false}
                   movie
                   onChange={(parts: NamingPart[]) => update("movieNamingParts", parts)}

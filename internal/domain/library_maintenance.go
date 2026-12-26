@@ -1464,6 +1464,7 @@ func maintenanceNamingStem(
 	values.Source = metadata.Source
 	values.VideoCodec = metadata.VideoCodec
 	values.AudioCodec = metadata.AudioCodec
+	values.Edition = metadata.Edition
 	return sanitizeFolderSegment(BuildNamingStem(parts, values))
 }
 

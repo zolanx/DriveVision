@@ -17,27 +17,135 @@ type NamingValues struct {
 	Source         string
 	VideoCodec     string
 	AudioCodec     string
+	Edition        string
 	MetadataSource string
 	ExternalID     string
 }
 
 func BuildNamingStem(parts []NamingPart, values NamingValues) string {
-	var output strings.Builder
-	pendingSeparator := ""
+	return renderNamingTokens(parseNamingTokens(parts), values)
+}
+
+type namingTokenKind int
+
+const (
+	namingTokenLiteral namingTokenKind = iota
+	namingTokenField
+	namingTokenGroup
+)
+
+type namingToken struct {
+	kind     namingTokenKind
+	text     string
+	field    string
+	open     string
+	close    string
+	children []namingToken
+}
+
+type namingGroup struct {
+	open     string
+	close    string
+	children []namingToken
+}
+
+var namingBracketPairs = map[rune]string{'(': ")", '{': "}", '[': "]"}
+
+func parseNamingTokens(parts []NamingPart) []namingToken {
+	root := []namingToken{}
+	stack := []*namingGroup{}
+	var literal strings.Builder
+	current := func() *[]namingToken {
+		if len(stack) == 0 {
+			return &root
+		}
+		return &stack[len(stack)-1].children
+	}
+	flush := func() {
+		if literal.Len() == 0 {
+			return
+		}
+		appendNamingToken(current(), namingToken{kind: namingTokenLiteral, text: literal.String()})
+		literal.Reset()
+	}
 	for _, part := range parts {
 		if part.Type == "separator" {
-			pendingSeparator = part.Value
+			for _, char := range part.Value {
+				if close, ok := namingBracketPairs[char]; ok {
+					flush()
+					stack = append(stack, &namingGroup{open: string(char), close: close})
+					continue
+				}
+				if len(stack) > 0 && string(char) == stack[len(stack)-1].close {
+					flush()
+					group := stack[len(stack)-1]
+					stack = stack[:len(stack)-1]
+					appendNamingToken(current(), namingToken{
+						kind: namingTokenGroup, open: group.open, close: group.close, children: group.children,
+					})
+					continue
+				}
+				literal.WriteRune(char)
+			}
 			continue
 		}
-		value := namingFieldValue(part.Value, values)
-		if value == "" {
-			continue
+		flush()
+		appendNamingToken(current(), namingToken{kind: namingTokenField, field: part.Value})
+	}
+	flush()
+	for len(stack) > 0 {
+		group := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		parent := current()
+		appendNamingToken(parent, namingToken{kind: namingTokenLiteral, text: group.open})
+		for _, child := range group.children {
+			appendNamingToken(parent, child)
 		}
-		if output.Len() > 0 {
-			output.WriteString(pendingSeparator)
+	}
+	return root
+}
+
+func appendNamingToken(tokens *[]namingToken, token namingToken) {
+	if token.kind == namingTokenLiteral && len(*tokens) > 0 {
+		last := &(*tokens)[len(*tokens)-1]
+		if last.kind == namingTokenLiteral {
+			last.text += token.text
+			return
 		}
-		pendingSeparator = ""
-		output.WriteString(value)
+	}
+	*tokens = append(*tokens, token)
+}
+
+func renderNamingTokens(tokens []namingToken, values NamingValues) string {
+	var output strings.Builder
+	pending := ""
+	for _, token := range tokens {
+		switch token.kind {
+		case namingTokenLiteral:
+			pending = token.text
+		case namingTokenField:
+			value := namingFieldValue(token.field, values)
+			if value == "" {
+				continue
+			}
+			if output.Len() > 0 {
+				output.WriteString(pending)
+			}
+			pending = ""
+			output.WriteString(value)
+		case namingTokenGroup:
+			inner := renderNamingTokens(token.children, values)
+			if inner == "" {
+				continue
+			}
+			if output.Len() > 0 {
+				output.WriteString(pending)
+			}
+			pending = ""
+			output.WriteString(token.open)
+			output.WriteString(inner)
+			output.WriteString(token.close)
+		}
 	}
 	return output.String()
 }
@@ -84,6 +192,8 @@ func namingFieldValue(field string, values NamingValues) string {
 		return cleanNamingText(values.VideoCodec)
 	case "audioCodec":
 		return cleanNamingText(values.AudioCodec)
+	case "edition":
+		return cleanNamingText(values.Edition)
 	case "externalId":
 		externalID := cleanNamingText(values.ExternalID)
 		if externalID == "" {
@@ -148,6 +258,7 @@ type VideoMetadata struct {
 	Source     string
 	VideoCodec string
 	AudioCodec string
+	Edition    string
 }
 
 var videoPatterns = []struct {
@@ -197,6 +308,25 @@ var audioCodecPatterns = []struct {
 	{"FLAC", regexp.MustCompile(`(?i)\bFLAC\b`)},
 }
 
+var editionPatterns = []struct {
+	target  string
+	pattern *regexp.Regexp
+}{
+	{"导演剪辑版", regexp.MustCompile(`(?i)导演(?:剪辑|剪)版|导演版|director'?s?[ ._-]*(?:cut|edition)\b`)},
+	{"最终剪辑版", regexp.MustCompile(`(?i)最终(?:剪辑)?版|final[ ._-]*cut\b`)},
+	{"终极剪辑版", regexp.MustCompile(`(?i)终极(?:剪辑)?版|ultimate[ ._-]*(?:cut|edition)\b`)},
+	{"加长版", regexp.MustCompile(`(?i)加长(?:剪辑)?版|extended(?:[ ._-]*(?:cut|edition|version))?\b`)},
+	{"未删减版", regexp.MustCompile(`(?i)(?:未|无)删减版?|\b(?:unrated|uncut)\b`)},
+	{"剧场版", regexp.MustCompile(`(?i)剧场版|公映版|\btheatrical(?:[ ._-]*(?:cut|edition|version))?\b`)},
+	{"特别版", regexp.MustCompile(`(?i)特别(?:剪辑)?版|special[ ._-]*edition\b`)},
+	{"收藏版", regexp.MustCompile(`(?i)收藏(?:家)?版|collector'?s?[ ._-]*edition\b`)},
+	{"周年纪念版", regexp.MustCompile(`(?i)周年(?:纪念)?版|anniversary[ ._-]*edition\b`)},
+	{"修复版", regexp.MustCompile(`(?i)修复版|\bremaster(?:ed)?\b|\brestored\b`)},
+	{"重制版", regexp.MustCompile(`(?i)重制版`)},
+	{"完整版", regexp.MustCompile(`(?i)完整版`)},
+	{"重剪版", regexp.MustCompile(`(?i)\bredux\b`)},
+}
+
 func ParseVideoMetadata(name string) VideoMetadata {
 	stem := name
 	if index := strings.LastIndex(stem, "."); index > 0 {
@@ -207,6 +337,7 @@ func ParseVideoMetadata(name string) VideoMetadata {
 		Source:     firstPattern(stem, sourcePatterns),
 		VideoCodec: firstPattern(stem, videoCodecPatterns),
 		AudioCodec: firstPattern(stem, audioCodecPatterns),
+		Edition:    firstPattern(stem, editionPatterns),
 	}
 }
 

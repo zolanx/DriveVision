@@ -1111,6 +1111,7 @@ func importNamingStem(settings *Settings, item store.LibraryImportItem) string {
 	values.Source = metadata.Source
 	values.VideoCodec = metadata.VideoCodec
 	values.AudioCodec = metadata.AudioCodec
+	values.Edition = metadata.Edition
 	return BuildNamingStem(parts, values)
 }
 

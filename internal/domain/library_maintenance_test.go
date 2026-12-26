@@ -88,7 +88,7 @@ func waitForFakeListCall(t *testing.T, cloud *fakeCloud) {
 func TestWorkFolderNameDefaultsAndFallbacks(t *testing.T) {
 	year := 1998
 	name := WorkFolderName(&Settings{}, "水獭小宝贝", &year, "tmdb", "4230")
-	if name != "水獭小宝贝.1998.tmdb-4230" {
+	if name != "水獭小宝贝 (1998) {tmdb-4230}" {
 		t.Fatalf("default folder name = %q", name)
 	}
 	settings := &Settings{FolderNamingParts: []NamingPart{
@@ -136,6 +136,20 @@ func TestFolderNamingSettingsValidation(t *testing.T) {
 	}
 	if len(settings.FolderNamingParts) != len(valid) {
 		t.Fatalf("saved folder naming = %#v", settings.FolderNamingParts)
+	}
+	bracketed := []NamingPart{
+		{Type: "field", Value: "titleZh"},
+		{Type: "separator", Value: " "},
+		{Type: "separator", Value: "("},
+		{Type: "field", Value: "year"},
+		{Type: "separator", Value: ")"},
+		{Type: "separator", Value: " "},
+		{Type: "separator", Value: "{"},
+		{Type: "field", Value: "externalId"},
+		{Type: "separator", Value: "}"},
+	}
+	if _, err := env.service.SaveSettings(ctx, map[string]any{"folderNamingParts": bracketed}); err != nil {
+		t.Fatalf("bracket folder naming rejected: %v", err)
 	}
 }
 
