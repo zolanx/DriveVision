@@ -191,6 +191,10 @@ services:
 docker exec -it drivevision drivevision reset-password --username admin
 ```
 
+## 开发与发布
+
+发版流程见 [RELEASING.md](RELEASING.md)。
+
 ## 参考项目
 
 - [MoviePilot：功能与 UI 参考](https://github.com/jxxghp/MoviePilot)
