@@ -1,3 +1,5 @@
+import type { OfflineCapabilities, OfflineDetail, OfflineParsedItem, OfflineSettings, OfflineSubmitInput } from "./lib/offline";
+
 export interface Session {
   authenticated: boolean;
   username?: string;
@@ -128,6 +130,7 @@ export interface MetadataProvider {
 
 export interface Settings {
   appBaseUrl: string;
+  offlineDownload: OfflineSettings;
   libraryRoot: string;
   strmEnabled: boolean;
   strmRoot: string;
@@ -282,7 +285,7 @@ export interface EpisodeState {
   title: string;
   airDate: string | null;
   runtime: number | null;
-  state: "covered" | "missing" | "unaired" | "ignored";
+  state: "covered" | "missing" | "unaired" | "ignored" | "downloading";
   accountName: string | null;
 }
 
@@ -422,6 +425,7 @@ export interface CloudClient {
 }
 
 export interface CloudAccount {
+  offlineDownload?: OfflineCapabilities;
   id: number;
   cloudClientId: string;
   cloudClientName: string;
@@ -995,6 +999,7 @@ export const cancelSubscriptions = (input: {
   mediaType: string;
   seasonNumber?: number;
   seasonNumbers?: number[];
+  cancelOffline?: boolean;
 }) => post<{ deletedSeasons: number[] }>("/api/subscriptions/cancel", input);
 
 export const updateSubscriptionTarget = (input: {
@@ -1073,6 +1078,35 @@ export const listCloudClients = async () => {
   return body;
 };
 export const listCloudAccounts = () => get<CloudAccount[]>("/api/cloud-accounts");
+export const getOfflineActive = (subscriptionId?: number) =>
+  get<{ count: number }>(
+    `/api/offline/active${subscriptionId ? `?subscriptionId=${subscriptionId}` : ""}`
+  );
+export const parseOffline = (urls: string[]) =>
+  post<{ items: OfflineParsedItem[] }>("/api/offline/parse", { urls });
+export const submitOffline = (input: OfflineSubmitInput) => post<{ id: number }>("/api/offline", input);
+export const offlineDetail = (id: number, page = 1, pageSize = 100) =>
+  get<OfflineDetail>(
+    `/api/offline/${id}?${new URLSearchParams({ page: String(page), pageSize: String(pageSize) })}`
+  );
+export interface OfflineDecisionInput {
+  fileId: number;
+  action: "match" | "skip" | "keep" | "replace" | "rematch";
+  metadataSource?: string;
+  mediaType?: "movie" | "tv";
+  externalId?: string;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  confirmToken?: string;
+}
+export const offlineAction = (
+  id: number,
+  input: {
+    action: "cancel" | "retry" | "recheck" | "resume" | "decide";
+    itemIds?: number[];
+    decisions?: OfflineDecisionInput[];
+  }
+) => post<{ ok: boolean }>(`/api/offline/${id}/actions`, input);
 export const createCloudAccount = (input: {
   cloudClientId: string;
   credential: string;
@@ -1176,8 +1210,8 @@ export const listTasks = (kind = "", status = "", page = 1) =>
   );
 export const taskDetail = (kind: string, id: number) =>
   get<TaskDetail>(`/api/tasks/${kind}/${id}`);
-export const stopTask = (kind: string, id: number) =>
-  post(`/api/tasks/${kind}/${id}/stop`);
+export const stopTask = (kind: string, id: number, cancelOffline = false) =>
+  post(`/api/tasks/${kind}/${id}/stop${cancelOffline ? "?cancelOffline=true" : ""}`);
 
 export const listNotifications = (options: NotificationListOptions = {}) => {
   const params = new URLSearchParams({ limit: String(options.limit ?? 30) });

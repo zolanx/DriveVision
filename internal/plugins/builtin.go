@@ -292,10 +292,6 @@ func (m *Manager) RunScheduledTask(ctx context.Context, pluginID string) (string
 	return message, nil
 }
 
-func (m *Manager) provider(pluginID string) cloudprovider.Provider {
-	return m.providers.Get(pluginID)
-}
-
 // CloudFileCapabilities reports the file-management capabilities of a cloud client.
 func (m *Manager) CloudFileCapabilities(ctx context.Context, pluginID string) domain.CloudFileCapabilities {
 	if provider := m.provider(pluginID); provider != nil {

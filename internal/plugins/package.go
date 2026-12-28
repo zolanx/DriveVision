@@ -40,17 +40,18 @@ const (
 )
 
 type Manager struct {
-	dataDir       string
-	pluginDir     string
-	store         *store.Store
-	runtime       *Runtime
-	service       *domain.Service
-	encryptionKey string
-	logger        *slog.Logger
-	providers     *cloudprovider.Registry
-	resource      *resourceSourceRuntime
-	loginMu       sync.Mutex
-	loginSessions map[string]cloudLoginSession
+	dataDir        string
+	pluginDir      string
+	store          *store.Store
+	runtime        *Runtime
+	service        *domain.Service
+	encryptionKey  string
+	logger         *slog.Logger
+	provider       func(string) cloudprovider.Provider
+	resource       *resourceSourceRuntime
+	offlineClients sync.Map // plugin ID -> verifiedOfflineClient
+	loginMu        sync.Mutex
+	loginSessions  map[string]cloudLoginSession
 }
 
 type cloudLoginSession struct {
@@ -69,7 +70,7 @@ func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *
 	return &Manager{
 		dataDir: cfg.DataDir, pluginDir: pluginDir, store: db, runtime: runtime, service: service,
 		encryptionKey: cfg.CredentialEncryptionKey, logger: logger,
-		providers:     cloudprovider.NewRegistry(),
+		provider:      cloudprovider.NewRegistry().Get,
 		resource:      newResourceSourceRuntime(),
 		loginSessions: map[string]cloudLoginSession{},
 	}

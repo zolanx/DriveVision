@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "test:offline": "npm run build -- --outDir tmp/offline-dist && node --test tests/offline.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -35,6 +36,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "playwright-core": "1.56.1",
     "typescript": "^7.0.2",
     "vite": "^8.4.4"
   }

@@ -12,6 +12,7 @@ import {
   manualMatchLibraryImportItem,
   retryLibraryImport,
   searchMetadata,
+  type ImportMatchCandidate,
   type LibraryImportItemView,
   type MetadataSummary,
   type TaskDetail
@@ -82,6 +83,7 @@ export function LibraryImportDetail({
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState("");
   const [matchItem, setMatchItem] = useState<LibraryImportItemView | null>(null);
+  const [quickMatchKey, setQuickMatchKey] = useState("");
   const [ignoreItem, setIgnoreItem] = useState<LibraryImportItemView | null>(null);
   const [ignoring, setIgnoring] = useState(false);
   const [ignoreError, setIgnoreError] = useState("");
@@ -134,6 +136,25 @@ export function LibraryImportDetail({
       setIgnoreError(caught instanceof Error ? caught.message : "忽略条目失败。");
     } finally {
       setIgnoring(false);
+    }
+  }
+
+  async function quickMatch(item: LibraryImportItemView, candidate: ImportMatchCandidate) {
+    if (quickMatchKey) return;
+    const key = `${item.id}-${candidate.metadataSource}-${candidate.mediaType}-${candidate.externalId}`;
+    setQuickMatchKey(key);
+    try {
+      await manualMatchLibraryImportItem(importId, item.id, {
+        metadataSource: candidate.metadataSource || "tmdb",
+        mediaType: candidate.mediaType,
+        externalId: candidate.externalId
+      });
+      toast.success("已匹配所选作品。");
+      onReload();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "匹配失败。");
+    } finally {
+      setQuickMatchKey("");
     }
   }
 
@@ -263,6 +284,8 @@ export function LibraryImportDetail({
                   item={item}
                   onMatch={() => setMatchItem(item)}
                   onIgnore={() => setIgnoreItem(item)}
+                  quickMatchKey={quickMatchKey}
+                  onQuickMatch={(candidate) => void quickMatch(item, candidate)}
                 />
               ))}
             </TableBody>
@@ -306,11 +329,15 @@ export function LibraryImportDetail({
 function ImportItemRow({
   item,
   onMatch,
-  onIgnore
+  onIgnore,
+  quickMatchKey,
+  onQuickMatch
 }: {
   item: LibraryImportItemView;
   onMatch: () => void;
   onIgnore: () => void;
+  quickMatchKey: string;
+  onQuickMatch: (candidate: ImportMatchCandidate) => void;
 }) {
   const stateLabel = ITEM_STATE_LABELS[item.state] ?? item.state ?? "—";
   const stateVariant = ITEM_STATE_VARIANTS[item.state] ?? "default";
@@ -358,15 +385,18 @@ function ImportItemRow({
           {item.matchStatus === "unmatched" && item.candidates.length > 0 ? (
             <div className="grid gap-0.5 text-[11px] leading-snug text-ink-muted">
               {item.candidates.slice(0, 3).map((candidate) => (
-                <span
+                <button
+                  type="button"
                   key={`${candidate.metadataSource}-${candidate.mediaType}-${candidate.externalId}`}
-                  className="truncate"
+                  className="truncate text-left hover:text-accent disabled:opacity-60"
+                  disabled={quickMatchKey !== ""}
                   title={`${candidate.title}${candidate.year ? ` (${candidate.year})` : ""}`}
+                  onClick={() => onQuickMatch(candidate)}
                 >
                   候选：{candidate.title}
                   {candidate.year ? ` (${candidate.year})` : ""} ·{" "}
                   {candidate.mediaType === "tv" ? "剧集" : "电影"}
-                </span>
+                </button>
               ))}
               {item.candidates.length > 3 ? (
                 <span>另有 {item.candidates.length - 3} 个候选</span>

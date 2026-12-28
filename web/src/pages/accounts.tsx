@@ -637,6 +637,18 @@ function AccountCard({
             <span className={`rounded-full border px-1.5 py-0.5 ${statusTone(account)}`}>{statusLabel(account)}</span>
             <span>{account.cloudClientName || account.cloudClientId}</span>
           </div>
+          {account.offlineDownload?.protocols?.length ? (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {account.offlineDownload.protocols.map((protocol) => (
+                <span
+                  key={protocol}
+                  className="rounded-chip border border-line px-1.5 py-0.5 text-[10px] text-ink-muted"
+                >
+                  {protocol === "ed2k" ? "ED2K" : "Magnet"}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       </div>
 

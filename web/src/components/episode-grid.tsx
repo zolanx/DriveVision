@@ -5,13 +5,15 @@ export const EPISODE_STATE_LABELS: Record<EpisodeState["state"], string> = {
   covered: "已入库",
   missing: "已播未入库",
   unaired: "未播出",
-  ignored: "已忽略"
+  ignored: "已忽略",
+  downloading: "下载中"
 };
 
 export function EpisodeLegend({ includeIgnored = true }: { includeIgnored?: boolean }) {
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-2 text-meta text-ink-muted">
       <LegendItem label="已入库" className="bg-success" />
+      <LegendItem label="下载中" className="bg-accent" />
       <LegendItem label="已播未入库" className="bg-danger" />
       <LegendItem label="未播出" className="bg-ink-muted" />
       {includeIgnored ? (
@@ -95,7 +97,9 @@ export function EpisodeGrid({
                       episode.state === "ignored" &&
                         "border-dashed border-line-strong bg-transparent text-ink-muted line-through",
                       episode.state === "unaired" &&
-                        "border-line bg-surface-hover text-ink-muted"
+                        "border-line bg-surface-hover text-ink-muted",
+                      episode.state === "downloading" &&
+                        "border-accent/60 bg-accent/10 text-accent"
                     )}
                     title={`${episode.title} · ${status}${
                       episode.accountName ? ` · ${episode.accountName}` : ""

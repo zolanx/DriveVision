@@ -16,6 +16,7 @@ import { Card } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LibraryImportDetail } from "@/components/library-import-detail";
+import { OfflineTaskDetail } from "@/components/offline-task-detail";
 import { LogList } from "@/components/log-list";
 import { TaskStatusBadge } from "@/components/task-status-badge";
 import { TaskStopButton } from "@/components/task-stop-button";
@@ -144,6 +145,9 @@ export default function TaskDetailPage() {
         />
       </section>
     );
+  }
+  if (detail.kind === "offline") {
+    return <OfflineTaskDetail batchId={taskId} />;
   }
 
   const totalLogs = LOG_LEVELS.reduce((sum, level) => sum + counts[level], 0);

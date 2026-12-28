@@ -87,6 +87,7 @@ type SaveGroup =
   | Exclude<SettingsTab, "notifications" | "resources" | "desktop">
   | "proxy"
   | "inspectionPreferences"
+  | "offline"
   | "model"
   | "naming";
 
@@ -95,6 +96,7 @@ const saveNotices: Record<SaveGroup, string> = {
   proxy: "代理设置已保存，代理规则从下一次请求生效。",
   inspection: "巡检设置已保存。",
   inspectionPreferences: "巡检偏好已保存。",
+  offline: "离线下载设置已保存。",
   library: "媒体库设置已保存。目录变更不会自动移动已有文件。",
   strm: "STRM 设置已保存。",
   model: "模型设置已保存，切换的模型从下一次请求生效。",
@@ -560,6 +562,8 @@ export default function SettingsPage() {
         return { inspectionTimes: form.inspectionTimes, inspectionConcurrency: form.inspectionConcurrency };
       case "inspectionPreferences":
         return { subtitleLanguages: form.subtitleLanguages, sourcePreferences: splitList(sourcePreferencesText) };
+      case "offline":
+        return { offlineDownload: form.offlineDownload };
       case "library":
         return { libraryRoot: form.libraryRoot, customDirectoryRules: form.customDirectoryRules, restrictedRatingScope: form.restrictedRatingScope };
       case "strm":
@@ -590,6 +594,7 @@ export default function SettingsPage() {
       ];
       case "inspection": return ["inspectionTimes", "inspectionConcurrency"];
       case "inspectionPreferences": return ["subtitleLanguages", "sourcePreferences"];
+      case "offline": return ["offlineDownload"];
       case "library": return ["libraryRoot", "customDirectoryRules", "restrictedRatingScope"];
       case "strm": return ["strmEnabled", "strmRoot", "strmPlaybackMode"];
       case "model": return ["modelConfigs", "activeModelId"];
@@ -1083,6 +1088,95 @@ export default function SettingsPage() {
             <div className="mt-4">
               <Button variant="primary" size="sm" onClick={() => saveGroup("inspectionPreferences")} disabled={pendingGroup !== null}>
                 {pendingGroup === "inspectionPreferences" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+                保存
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="p-4">
+            <h2 className="m-0 text-[15px] font-semibold">离线下载</h2>
+            <p className="mb-4 mt-1 text-xs text-ink-muted">控制资源获取顺序、下载协议和后台任务的重试与清理。</p>
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="offline-method">资源获取方式</Label>
+                <Select
+                  value={form.offlineDownload.method}
+                  onValueChange={(value) =>
+                    update("offlineDownload", {
+                      ...form.offlineDownload,
+                      method: value as typeof form.offlineDownload.method
+                    })
+                  }
+                >
+                  <SelectTrigger id="offline-method"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="share_first">分享链接优先</SelectItem>
+                    <SelectItem value="offline_first">离线下载优先</SelectItem>
+                    <SelectItem value="share_only">仅分享链接</SelectItem>
+                    <SelectItem value="offline_only">仅离线下载</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="offline-protocol">离线下载协议偏好</Label>
+                <Select
+                  value={form.offlineDownload.protocol}
+                  onValueChange={(value) =>
+                    update("offlineDownload", {
+                      ...form.offlineDownload,
+                      protocol: value as typeof form.offlineDownload.protocol
+                    })
+                  }
+                >
+                  <SelectTrigger id="offline-protocol"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="auto">自动选择</SelectItem>
+                    <SelectItem value="ed2k_first">ED2K 优先</SelectItem>
+                    <SelectItem value="magnet_first">磁力优先</SelectItem>
+                    <SelectItem value="ed2k_only">仅 ED2K</SelectItem>
+                    <SelectItem value="magnet_only">仅磁力</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              {[
+                { key: "timeoutHours", label: "下载超时（小时）", min: 1 },
+                { key: "pollSeconds", label: "进度查询间隔（秒）", min: 1 },
+                { key: "concurrency", label: "单账号并发下载数", min: 1 },
+                { key: "retries", label: "失败重试次数", min: 0 }
+              ].map((field) => (
+                <div className="flex flex-col gap-1.5" key={field.key}>
+                  <Label htmlFor={`offline-${field.key}`}>{field.label}</Label>
+                  <Input
+                    id={`offline-${field.key}`}
+                    type="number"
+                    min={field.min}
+                    value={form.offlineDownload[field.key as "timeoutHours" | "pollSeconds" | "concurrency" | "retries"]}
+                    onChange={(event) =>
+                      update("offlineDownload", {
+                        ...form.offlineDownload,
+                        [field.key]: Math.max(field.min, Number(event.target.value) || field.min)
+                      })
+                    }
+                  />
+                </div>
+              ))}
+              <div className="flex items-center justify-between gap-3 rounded-control border border-line bg-surface-inset px-3 py-2 md:col-span-2">
+                <div>
+                  <Label htmlFor="offline-auto-remove">自动清理网盘离线任务记录</Label>
+                  <p className="m-0 mt-0.5 text-[11px] text-ink-muted">仅清理盘影创建且已完成入库的网盘记录，保留文件与本地历史。</p>
+                </div>
+                <Switch
+                  id="offline-auto-remove"
+                  checked={form.offlineDownload.autoRemove}
+                  onCheckedChange={(checked) =>
+                    update("offlineDownload", { ...form.offlineDownload, autoRemove: checked })
+                  }
+                />
+              </div>
+            </div>
+            <div className="mt-4">
+              <Button variant="primary" size="sm" onClick={() => saveGroup("offline")} disabled={pendingGroup !== null}>
+                {pendingGroup === "offline" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
                 保存
               </Button>
             </div>

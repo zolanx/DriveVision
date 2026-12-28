@@ -133,6 +133,20 @@ func (s *Service) ListTasks(ctx context.Context, kind, status string, page, page
 			items = append(items, libraryImportTaskItem(row))
 		}
 	}
+	if kind == "" || kind == "offline" {
+		query := applyTaskStatus(db.Order("created_at desc"), status)
+		var rows []store.OfflineBatch
+		if err := query.Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			item, err := s.offlineTaskItem(ctx, row)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+	}
 
 	sort.SliceStable(items, func(left, right int) bool {
 		if !items[left].CreatedAt.Equal(items[right].CreatedAt) {
@@ -303,6 +317,26 @@ func (s *Service) GetTask(ctx context.Context, kind string, id int64) (*TaskDeta
 		}
 		appendTaskError(&detail.Errors, row.ErrorCode, row.ErrorMessage)
 		return detail, nil
+	case "offline":
+		var row store.OfflineBatch
+		if err := s.Store.DB.WithContext(ctx).First(&row, id).Error; err != nil {
+			return nil, NewError("OFFLINE_NOT_FOUND", "离线任务不存在。")
+		}
+		item, err := s.offlineTaskItem(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		stats := map[string]any{}
+		var items []store.OfflineItem
+		_ = s.Store.DB.WithContext(ctx).Where("batch_id = ?", row.ID).Find(&items).Error
+		for _, rowItem := range items {
+			stats[rowItem.Status] = countInt(stats[rowItem.Status]) + 1
+		}
+		detail := &TaskDetail{
+			TaskListItem: item, StartedAt: item.StartedAt, FinishedAt: item.FinishedAt,
+			Stats: stats, Steps: []string{}, Errors: []string{},
+		}
+		return detail, nil
 	default:
 		return nil, NewError("VALIDATION_ERROR", "任务类型不合法。")
 	}
@@ -373,6 +407,11 @@ func (s *Service) CancelTask(ctx context.Context, kind string, id int64) (map[st
 		return map[string]any{"kind": kind, "id": id, "cancelled": true}, nil
 	case "import":
 		if err := s.StopLibraryImport(ctx, id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"kind": kind, "id": id, "cancelled": true}, nil
+	case "offline":
+		if err := s.CancelOffline(ctx, id, nil); err != nil {
 			return nil, err
 		}
 		return map[string]any{"kind": kind, "id": id, "cancelled": true}, nil
@@ -527,5 +566,53 @@ func (s *Service) CountRunningTasks(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	total += count
+	if err := db.Model(&store.OfflineItem{}).Where("status IN ? AND finished_at IS NULL",
+		[]string{"queued", "submitting", "downloading", "unconfirmed", "verifying", "cancelling"}).Count(&count).Error; err != nil {
+		return 0, err
+	}
+	total += count
 	return total, nil
+}
+
+func countInt(value any) int {
+	if number, ok := value.(int); ok {
+		return number
+	}
+	return 0
+}
+
+func (s *Service) offlineTaskItem(ctx context.Context, batch store.OfflineBatch) (TaskListItem, error) {
+	db := s.Store.DB.WithContext(ctx)
+	var total, completed, failed int64
+	if err := db.Model(&store.OfflineItem{}).Where("batch_id = ?", batch.ID).Count(&total).Error; err != nil {
+		return TaskListItem{}, err
+	}
+	_ = db.Model(&store.OfflineItem{}).Where("batch_id = ? AND status = ?", batch.ID, "completed").Count(&completed).Error
+	_ = db.Model(&store.OfflineItem{}).Where("batch_id = ? AND status IN ?", batch.ID, []string{"failed", "timeout"}).Count(&failed).Error
+	trigger := "manual"
+	if batch.InspectionID > 0 {
+		trigger = "inspection"
+	}
+	title := "离线下载"
+	var first store.OfflineItem
+	if err := db.Where("batch_id = ?", batch.ID).Order("id").First(&first).Error; err == nil && strings.TrimSpace(first.Name) != "" {
+		title = offlineSafeTitle(first.Name)
+	}
+	return TaskListItem{
+		Kind: "offline", ID: batch.ID, Status: batch.Status,
+		CreatedAt: batch.CreatedAt, StartedAt: &batch.CreatedAt, FinishedAt: batch.FinishedAt,
+		Title: title, Trigger: &trigger, TaskCount: total, SucceededCount: completed,
+		FailedCount: int(failed), Summary: batch.Summary,
+	}, nil
+}
+
+func offlineSafeTitle(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.Contains(value, "://") || strings.HasPrefix(strings.ToLower(value), "magnet:") {
+		return "离线下载"
+	}
+	if len([]rune(value)) > 80 {
+		value = string([]rune(value)[:80]) + "…"
+	}
+	return value
 }

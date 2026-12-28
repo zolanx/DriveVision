@@ -102,6 +102,25 @@ func dvInvoke(ptr, size uint32) uint64 {
 		response = map[string]any{"ok": true}
 	case "resource.search":
 		query, _ := input.Params["query"].(string)
+		if query == "Mixed" {
+			if input.Params["offlineOnly"] == true && input.Params["cloudClientIds"] != nil {
+				response = map[string]any{"ok": false, "message": "unexpected brand filter"}
+				break
+			}
+			response = map[string]any{"candidates": []map[string]any{
+				{"type":"ed2k", "url":"ed2k://|file|Mixed.S02E05.mkv|2986344448|0123456789abcdef0123456789abcdef|/", "source":"pansou"},
+				{"type":"ed2k", "url":"ed2k://|file|Alias.mkv|2986344448|0123456789abcdef0123456789abcdef|/"},
+				{"type":"magnet", "url":"magnet:?xt=urn:btih:000102030405060708090a0b0c0d0e0f10111213", "size":2986344448, "episodeRange":"S02E05", "cloudClientId":"quark"},
+				{"type":"magnet", "url":"ed2k://|file|wrong|2|0123456789abcdef0123456789abcdef|/"},
+				{"type":"unknown", "url":"https://pan.quark.cn/s/invalid"},
+				{"type":"ed2k", "url":123},
+				{"type":"magnet", "url":"magnet:?xt=invalid"},
+				{"type":"share", "url":"https://pan.quark.cn/s/mixed/?pwd=1234"},
+				{"shareUrl":"https://pan.quark.cn/s/mixed#same"},
+				{"shareUrl":"https://drive.uc.cn/s/other"},
+			}}
+			break
+		}
 		response = map[string]any{
 			"candidates": []map[string]any{{
 				"cloudClientId": "quark",
@@ -188,6 +207,40 @@ func TestThirdPartyResourceSourceLifecycle(t *testing.T) {
 		!strings.Contains(candidate.ShareURL, "/s/third-source") || !strings.Contains(candidate.Title, "示例") {
 		t.Fatalf("unexpected third-party candidate: %+v", candidate)
 	}
+
+	t.Run("mixed offline results are independent of brand", func(t *testing.T) {
+		results, err := manager.SearchResources(ctx, domain.ResourceSearchRequest{
+			Query: "Mixed", OfflineOnly: true, CloudClientIDs: []string{"pan115"},
+		})
+		if err != nil || len(results.Candidates) != 2 {
+			t.Fatalf("mixed results = %+v, err = %v", results, err)
+		}
+		for _, item := range results.Candidates {
+			if item.Source != "third-source.resource" || len(item.Sources) != 1 || item.Sources[0] != item.Source ||
+				item.CloudClientID != "" || item.ShareURL != "" || item.Size != "2986344448" || !strings.HasPrefix(item.URL, item.Type+":") {
+				t.Fatalf("unexpected offline candidate: %+v", item)
+			}
+		}
+		file, magnet := results.Candidates[0], results.Candidates[1]
+		if file.Type != "ed2k" || file.Title != "Mixed.S02E05.mkv" || file.EpisodeRange != "S2E5" ||
+			magnet.Type != "magnet" || magnet.Title != "" || magnet.EpisodeRange != "S02E05" {
+			t.Fatalf("unexpected metadata: %+v", results.Candidates)
+		}
+	})
+
+	t.Run("share results merge legacy and typed links within the requested brand", func(t *testing.T) {
+		results, err := manager.SearchResources(ctx, domain.ResourceSearchRequest{
+			Query: "Mixed", CloudClientIDs: []string{"quark"},
+		})
+		if err != nil || len(results.Candidates) != 1 {
+			t.Fatalf("mixed results = %+v, err = %v", results, err)
+		}
+		item := results.Candidates[0]
+		if item.Type != "share" || item.CloudClientID != "quark" || item.URL != item.ShareURL ||
+			item.ShareURL != "https://pan.quark.cn/s/mixed/?pwd=1234" || len(item.Sources) != 1 {
+			t.Fatalf("unexpected share: %+v", item)
+		}
+	})
 
 	result, err := manager.TestResource(ctx, "third-source", map[string]any{
 		"config":  map[string]any{"baseUrl": "https://draft.example"},

@@ -120,6 +120,7 @@ function episodeStateRank(state: EpisodeState["state"]) {
   const ranks: Record<EpisodeState["state"], number> = {
     covered: 4,
     missing: 3,
+    downloading: 2,
     unaired: 1,
     ignored: 0
   };

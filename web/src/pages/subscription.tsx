@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import {
   episodes as fetchEpisodes,
   getSettings,
+  getOfflineActive,
   imageUrl,
   listCloudAccounts,
   mediaStatus,
@@ -70,6 +71,7 @@ function SubscriptionDetailView({
   const [seasonsWarning, setSeasonsWarning] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<SubscribeAccountOption[]>([]);
   const [episodeStates, setEpisodeStates] = useState<EpisodeState[]>([]);
+  const [offlineActive, setOfflineActive] = useState(0);
   const [canSubscribe, setCanSubscribe] = useState(
     identity.mediaType === "movie"
   );
@@ -192,6 +194,26 @@ function SubscriptionDetailView({
     status?.subscriptions.find((row) => row.status === "active") ??
     status?.subscriptions[0] ??
     null;
+  useEffect(() => {
+    if (!currentSubscription) {
+      setOfflineActive(0);
+      return;
+    }
+    let cancelled = false;
+    const refresh = () => {
+      getOfflineActive(currentSubscription.id)
+        .then((result) => {
+          if (!cancelled) setOfflineActive(result.count);
+        })
+        .catch(() => undefined);
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [currentSubscription?.id]);
   const currentTarget = currentSubscription?.targetCloudAccountId ?? null;
   const hasActiveSubscriptions =
     status?.subscriptions.some((row) => row.status === "active") ?? false;
@@ -305,6 +327,11 @@ function SubscriptionDetailView({
                     · {row.status === "active" ? "订阅中" : "已完成"}
                   </Badge>
                 ))}
+              </div>
+            ) : null}
+            {offlineActive > 0 ? (
+              <div className="mb-3">
+                <Badge variant="info">下载中 {offlineActive}</Badge>
               </div>
             ) : null}
             <SubscriptionActions

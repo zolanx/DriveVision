@@ -417,7 +417,7 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", err.Error(), true)
 		return
 	}
-	missing, covered, _, err := s.inspectionCoverage(ctx, subscription)
+	missing, covered, known, err := s.inspectionCoverage(ctx, subscription)
 	if err != nil {
 		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "缺集判定失败。", "error="+quoteLogValue(err.Error()))
 		s.failInspectionTask(ctx, task, "METADATA_UPSTREAM_ERROR", "缺集判定失败。", true)
@@ -428,12 +428,17 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 		s.succeedInspectionTask(ctx, task, subscription, nil)
 		return
 	}
-	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "缺集判定完成。", "missing="+formatIntList(missing))
-	if s.CloudTransfer == nil {
-		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "当前没有可用的转存实现。")
-		s.failInspectionTask(ctx, task, "CLOUD_CLIENT_NOT_SUPPORTED", "当前没有可用的转存实现。", false)
+	if subscription.MediaType == "movie" {
+		if active, activeErr := s.ActiveOfflineEpisodes(ctx, subscription.MediaType, subscription.ExternalID, 0); activeErr == nil && len(active) > 0 {
+			s.succeedInspectionWaiting(ctx, task, subscription)
+			return
+		}
+		missing = []int{0}
+	} else if known && len(missing) == 0 {
+		s.succeedInspectionWaiting(ctx, task, subscription)
 		return
 	}
+	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "缺集判定完成。", "missing="+formatIntList(missing))
 	plans, planErr := s.inspectionBrandPlans(ctx, subscription)
 	if planErr != nil {
 		if appErr := AsAppError(planErr); appErr != nil {
@@ -474,40 +479,112 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 	queries := BuildMediaSearchQueries(subscription.Title, titles[1:], subscription.MediaType,
 		subscription.SeasonNumber, numberOfSeasons, subscription.Year, missing)
 
+	method := settings.OfflineDownload.Method
+	offlineAllowed := method != "share_only"
+	shareAllowed := method != "offline_only"
 	var producedFileIDs []int64
-	for index, plan := range plans {
-		if ctx.Err() != nil {
+	remaining := append([]int(nil), missing...)
+	submittedTotal := 0
+	fatalFlag := false
+
+	runOffline := func() {
+		if !offlineAllowed {
 			return
 		}
-		if _, done, _, coverageErr := s.inspectionCoverage(ctx, subscription); coverageErr == nil && done {
-			s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
-			return
-		}
-		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "开始尝试网盘品牌。",
-			"cloudClientId="+plan.CloudClientID, "brandIndex="+strconv.Itoa(index+1),
-			"brandCount="+strconv.Itoa(len(plans)), "accounts="+strconv.Itoa(len(plan.Accounts)))
-		result := s.processInspectionBrand(ctx, task, subscription, settings, plan, titles, queries, numberOfSeasons, missing)
-		producedFileIDs = append(producedFileIDs, result.FileIDs...)
-		if result.Status == "covered" {
-			s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
-			return
-		}
-		if result.Status == "failed" {
-			s.failInspectionTask(ctx, task, result.ErrorCode, result.Message, result.Retry)
-			return
-		}
-		missing = result.Remaining
-		if index+1 < len(plans) {
-			s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "当前网盘品牌未补齐，切换下一个网盘品牌。",
-				"cloudClientId="+plan.CloudClientID, "nextCloudClientId="+plans[index+1].CloudClientID,
-				"remaining="+formatIntList(missing))
+		submitted, next, offlineErr := s.processInspectionOffline(ctx, task, subscription, settings, plans, queries, remaining)
+		submittedTotal += submitted
+		remaining = next
+		if offlineErr != nil {
+			code, message := "OFFLINE_UNCONFIRMED", offlineErr.Error()
+			if app := AsAppError(offlineErr); app != nil {
+				code, message = app.Code, app.Message
+			}
+			s.failInspectionTask(ctx, task, code, message, false)
+			fatalFlag = true
 		}
 	}
-	if _, done, _, _ := s.inspectionCoverage(ctx, subscription); done {
+	runShare := func() {
+		if !shareAllowed || s.CloudTransfer == nil {
+			return
+		}
+		for index, plan := range plans {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, done, _, coverageErr := s.inspectionCoverage(ctx, subscription); coverageErr == nil && done {
+				return
+			}
+			s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "开始尝试网盘品牌。",
+				"cloudClientId="+plan.CloudClientID, "brandIndex="+strconv.Itoa(index+1),
+				"brandCount="+strconv.Itoa(len(plans)), "accounts="+strconv.Itoa(len(plan.Accounts)))
+			result := s.processInspectionBrand(ctx, task, subscription, settings, plan, titles, queries, numberOfSeasons, remaining)
+			producedFileIDs = append(producedFileIDs, result.FileIDs...)
+			if result.Status == "covered" {
+				return
+			}
+			if result.Status == "failed" {
+				s.failInspectionTask(ctx, task, result.ErrorCode, result.Message, result.Retry)
+				fatalFlag = true
+				return
+			}
+			remaining = result.Remaining
+			if index+1 < len(plans) {
+				s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "当前网盘品牌未补齐，切换下一个网盘品牌。",
+					"cloudClientId="+plan.CloudClientID, "nextCloudClientId="+plans[index+1].CloudClientID,
+					"remaining="+formatIntList(remaining))
+			}
+		}
+	}
+	switch method {
+	case "offline_first", "offline_only":
+		runOffline()
+		if fatalFlag || ctx.Err() != nil {
+			return
+		}
+		if method == "offline_first" && len(remaining) > 0 {
+			runShare()
+		}
+	case "share_first", "share_only":
+		if shareAllowed && s.CloudTransfer == nil {
+			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "当前没有可用的转存实现。")
+			s.failInspectionTask(ctx, task, "CLOUD_CLIENT_NOT_SUPPORTED", "当前没有可用的转存实现。", false)
+			return
+		}
+		runShare()
+		if fatalFlag || ctx.Err() != nil {
+			return
+		}
+		_, shareDone, _, _ := s.inspectionCoverage(ctx, subscription)
+		if method == "share_first" && !shareDone && len(remaining) > 0 {
+			runOffline()
+		}
+	}
+	if fatalFlag || ctx.Err() != nil {
+		return
+	}
+	_, done, _, _ := s.inspectionCoverage(ctx, subscription)
+	if done {
 		s.succeedInspectionTask(ctx, task, subscription, producedFileIDs)
 		return
 	}
+	if submittedTotal > 0 && len(remaining) == 0 {
+		s.succeedInspectionOfflineSubmitted(ctx, task, subscription, submittedTotal)
+		return
+	}
+	if submittedTotal > 0 {
+		s.failInspectionTask(ctx, task, "SEARCH_NO_RESULT", fmt.Sprintf("已提交 %d 个离线下载任务，仍有缺集未补齐。", submittedTotal), false)
+		return
+	}
 	s.failInspectionTask(ctx, task, "SEARCH_NO_RESULT", "本次巡检未补齐全部缺集。", false)
+}
+
+func (s *Service) succeedInspectionWaiting(ctx context.Context, task store.InspectionTask, subscription store.Subscription) {
+	now := time.Now().UTC()
+	_ = s.Store.DB.WithContext(ctx).Model(&task).Updates(map[string]any{
+		"status": "succeeded", "error_code": nil, "error_message": nil, "updated_at": now,
+	}).Error
+	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "目标已有离线下载任务，跳过重复提交。",
+		"subscriptionId="+strconv.FormatInt(subscription.ID, 10))
 }
 
 type inspectionBrandPlan struct {
@@ -1545,9 +1622,14 @@ func (s *Service) inspectionCoverage(ctx context.Context, subscription store.Sub
 			}
 		}
 	}
+	activeOffline, _ := s.ActiveOfflineEpisodes(ctx, subscription.MediaType, subscription.ExternalID, subscription.SeasonNumber)
+	activeSet := map[int]bool{}
+	for _, episode := range activeOffline {
+		activeSet[episode] = true
+	}
 	missing := make([]int, 0)
 	for _, episode := range episodes {
-		if episode.EpisodeNumber > 0 && isAired(episode.AirDate, today) && !present[episode.EpisodeNumber] {
+		if episode.EpisodeNumber > 0 && isAired(episode.AirDate, today) && !present[episode.EpisodeNumber] && !activeSet[episode.EpisodeNumber] {
 			missing = append(missing, episode.EpisodeNumber)
 		}
 	}

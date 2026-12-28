@@ -126,6 +126,10 @@ func (r *Runtime) Invoke(ctx context.Context, pluginID, wasmPath string, host Ho
 	}
 	defer module.Close(ctx)
 	ctx = context.WithValue(ctx, sessionKey{}, session)
+	return invokeModule(ctx, module, method, params)
+}
+
+func invokeModule(ctx context.Context, module api.Module, method string, params any) (json.RawMessage, error) {
 	invoke := module.ExportedFunction("dv_invoke")
 	if invoke == nil {
 		return nil, errors.New("plugin does not export dv_invoke")
@@ -157,7 +161,7 @@ func (r *Runtime) instantiate(ctx context.Context, pluginID, wasmPath string, ho
 		callCtx,
 		compiled,
 		wazero.NewModuleConfig().
-			WithName("plugin-"+pluginID).
+			WithName(""). // Allow concurrent calls to the same plugin in isolated instances.
 			WithStartFunctions("_initialize"),
 	)
 	if err != nil {
@@ -228,7 +232,7 @@ func callWithMemory(ctx context.Context, module api.Module, function api.Functio
 		return nil, errors.New("plugin allocation failed")
 	}
 	ptr := uint32(result[0])
-	if !module.Memory().Write(ptr, body) {
+	if module.Memory() == nil || !module.Memory().Write(ptr, body) {
 		return nil, errors.New("plugin memory write failed")
 	}
 	output, err := function.Call(ctx, uint64(ptr), uint64(len(body)))

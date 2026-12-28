@@ -49,6 +49,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ThemePanel } from "@/components/theme-panel";
 import { NotificationBell } from "@/components/notification-bell";
+import { OfflineDownload } from "@/components/offline-download";
 import { DesktopNotificationToasts } from "@/components/desktop-notification-toasts";
 import { DiagnosticsExportButton } from "@/components/diagnostics-export-button";
 import { cn } from "@/lib/utils";
@@ -259,7 +260,7 @@ export function AppShell({
               {menuOpen ? <X /> : <Menu />}
             </Button>
             <form
-              className="flex h-9 w-full max-w-[440px] items-center gap-2 rounded-control border border-line bg-surface-inset px-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20"
+              className="flex h-9 w-full min-w-0 max-w-[440px] items-center gap-2 rounded-control border border-line bg-surface-inset px-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20"
               role="search"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -277,6 +278,7 @@ export function AppShell({
                 className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-muted/70"
               />
             </form>
+            <OfflineDownload />
           </div>
           <div className="flex items-center gap-1.5">
             <Button

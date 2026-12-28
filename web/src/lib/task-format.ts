@@ -9,7 +9,8 @@ export const TASK_KINDS = [
   { value: "dedupe", label: "文件去重" },
   { value: "rename", label: "重命名" },
   { value: "work", label: "作品整理" },
-  { value: "import", label: "现有文件导入" }
+  { value: "import", label: "现有文件导入" },
+  { value: "offline", label: "离线下载" }
 ] as const;
 
 export function taskKindLabel(kind: string): string {
@@ -19,7 +20,11 @@ export function taskKindLabel(kind: string): string {
 export function taskStatusLabel(status: string): string {
   if (status === "queued") return "排队中";
   if (status === "running") return "运行中";
-  if (status === "succeeded") return "成功";
+  if (status === "succeeded" || status === "completed") return "成功";
+  if (status === "pending") return "待处理";
+  if (status === "unconfirmed") return "待确认";
+  if (status === "skipped") return "已跳过";
+  if (status === "timeout") return "超时";
   if (status === "partial_failed" || status === "partial") return "部分失败";
   if (status === "failed") return "失败";
   if (status === "cancelled") return "已停止";
@@ -30,13 +35,16 @@ export function taskStatusLabel(status: string): string {
 export function taskStatusVariant(
   status: string
 ): "success" | "danger" | "warning" | "info" | "default" {
-  if (status === "succeeded") return "success";
+  if (status === "succeeded" || status === "completed") return "success";
   if (status === "failed") return "danger";
   if (
     status === "partial_failed" ||
     status === "partial" ||
     status === "cancelled" ||
-    status === "interrupted"
+    status === "interrupted" ||
+    status === "pending" ||
+    status === "unconfirmed" ||
+    status === "timeout"
   ) {
     return "warning";
   }
@@ -57,6 +65,7 @@ export function taskDisplayTitle(task: TaskItem): string {
   if (task.kind === "organize") return `整理 ·《${task.title}》`;
   if (task.kind === "reconcile") return `核对 ·《${task.title}》`;
   if (task.kind === "import") return `现有文件导入 · ${task.title}`;
+  if (task.kind === "offline") return `离线下载 · ${task.title}`;
   return `${taskKindLabel(task.kind)} ·《${task.title}》`;
 }
 
@@ -113,6 +122,11 @@ export function taskResultText(task: TaskItem): string {
     if (task.failedCount > 0) details.push(`失败 ${task.failedCount}`);
     return details.join(" · ");
   }
+  if (task.kind === "offline") {
+    if (task.status === "queued" || task.status === "running") return task.summary || "处理中";
+    if (task.status === "cancelled") return task.summary || "已停止";
+    return task.summary || task.errorMessage || "—";
+  }
   if (
     task.kind === "scan" ||
     task.kind === "cleanup" ||
@@ -155,6 +169,7 @@ export function logScopeLabel(scope: string): string {
     rename: "重命名",
     work: "作品整理",
     import: "现有文件导入",
+    offline: "离线下载",
     library: "媒体库",
     search: "搜索",
     scheduler: "调度",

@@ -48,5 +48,11 @@ func (s *Server) handleStopTask(w http.ResponseWriter, r *http.Request) {
 		writeAppError(w, err)
 		return
 	}
+	if r.PathValue("kind") == "inspection" && boolParam(r, "cancelOffline") {
+		if cancelErr := s.service.CancelRelatedOffline(r.Context(), id, nil); cancelErr != nil {
+			writeAppError(w, cancelErr)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, result)
 }

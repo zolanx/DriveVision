@@ -1,27 +1,27 @@
--- Retain account and subscription snapshots when parent records are removed.
+-- Offline workflow tables. Retain account and subscription snapshots when parent records are removed.
 CREATE TABLE IF NOT EXISTS offline_batch (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    account_id INTEGER NOT NULL,
-    subscription_id INTEGER NOT NULL,
-    inspection_id INTEGER NOT NULL,
+    id BIGSERIAL PRIMARY KEY,
+    account_id BIGINT NOT NULL,
+    subscription_id BIGINT NOT NULL,
+    inspection_id BIGINT NOT NULL,
     request_id TEXT NOT NULL,
     mode TEXT NOT NULL,
     duplicate TEXT NOT NULL,
     target_path TEXT NOT NULL,
     status TEXT NOT NULL,
     summary TEXT NOT NULL,
-    finished_at DATETIME,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
+    finished_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS offline_item (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    batch_id INTEGER NOT NULL REFERENCES offline_batch(id),
-    account_id INTEGER NOT NULL,
-    subscription_id INTEGER NOT NULL,
-    inspection_id INTEGER NOT NULL,
-    size INTEGER NOT NULL,
+    id BIGSERIAL PRIMARY KEY,
+    batch_id BIGINT NOT NULL REFERENCES offline_batch(id),
+    account_id BIGINT NOT NULL,
+    subscription_id BIGINT NOT NULL,
+    inspection_id BIGINT NOT NULL,
+    size BIGINT NOT NULL,
     mode TEXT NOT NULL,
     duplicate TEXT NOT NULL,
     protocol TEXT NOT NULL,
@@ -45,24 +45,24 @@ CREATE TABLE IF NOT EXISTS offline_item (
     season_number INTEGER NOT NULL,
     episode_number INTEGER NOT NULL,
     attempts INTEGER NOT NULL,
-    progress REAL,
-    speed INTEGER,
-    remaining_seconds INTEGER,
-    next_attempt_at DATETIME,
-    deadline_at DATETIME,
-    lease_until DATETIME,
-    finished_at DATETIME,
+    progress DOUBLE PRECISION,
+    speed BIGINT,
+    remaining_seconds BIGINT,
+    next_attempt_at TIMESTAMPTZ,
+    deadline_at TIMESTAMPTZ,
+    lease_until TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
     remote_created BOOLEAN NOT NULL,
     record_removed BOOLEAN NOT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS offline_file (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_id INTEGER NOT NULL REFERENCES offline_item(id),
-    cloud_file_id INTEGER NOT NULL,
-    size INTEGER NOT NULL,
+    id BIGSERIAL PRIMARY KEY,
+    item_id BIGINT NOT NULL REFERENCES offline_item(id),
+    cloud_file_id BIGINT NOT NULL,
+    size BIGINT NOT NULL,
     file_id TEXT NOT NULL,
     name TEXT NOT NULL,
     source_path TEXT NOT NULL,
@@ -80,30 +80,30 @@ CREATE TABLE IF NOT EXISTS offline_file (
     episode_number INTEGER NOT NULL,
     is_subtitle BOOLEAN NOT NULL,
     registered BOOLEAN NOT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS offline_target (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    item_id INTEGER NOT NULL REFERENCES offline_item(id),
+    id BIGSERIAL PRIMARY KEY,
+    item_id BIGINT NOT NULL REFERENCES offline_item(id),
     metadata_source TEXT NOT NULL,
     media_type TEXT NOT NULL,
     external_id TEXT NOT NULL,
     season_number INTEGER NOT NULL,
     episode_number INTEGER NOT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS offline_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    batch_id INTEGER NOT NULL REFERENCES offline_batch(id),
-    item_id INTEGER NOT NULL,
+    id BIGSERIAL PRIMARY KEY,
+    batch_id BIGINT NOT NULL REFERENCES offline_batch(id),
+    item_id BIGINT NOT NULL,
     status TEXT NOT NULL,
     message TEXT NOT NULL,
-    created_at DATETIME NOT NULL,
-    updated_at DATETIME NOT NULL
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS offline_request ON offline_batch(request_id);

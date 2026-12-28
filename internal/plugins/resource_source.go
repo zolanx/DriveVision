@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,13 +10,16 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
 	"github.com/zolanx/drivevision/internal/domain"
+	"github.com/zolanx/drivevision/internal/offline"
 	"github.com/zolanx/drivevision/internal/store"
 )
 
@@ -39,6 +43,7 @@ var (
 )
 
 type resourceSearchParams struct {
+	OfflineOnly    bool     `json:"offlineOnly,omitempty"`
 	CapabilityID   string   `json:"capabilityId"`
 	Query          string   `json:"query"`
 	CloudClientIDs []string `json:"cloudClientIds"`
@@ -48,6 +53,9 @@ type resourceSearchParams struct {
 }
 
 type resourceCandidate struct {
+	Type          string `json:"type,omitempty"`
+	URL           string `json:"url,omitempty"`
+	key           string
 	CloudClientID string          `json:"cloudClientId"`
 	ShareURL      string          `json:"shareUrl"`
 	Title         string          `json:"title"`
@@ -185,6 +193,9 @@ func (l *resourceRateLimiter) wait(ctx context.Context, now func() time.Time, sl
 }
 
 func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSearchRequest) (domain.ResourceSearchResponse, error) {
+	if request.OfflineOnly {
+		request.CloudClientIDs = nil
+	}
 	domain.RefreshCloudClientDefinitions(ctx, m.store)
 	response := domain.ResourceSearchResponse{}
 	capabilities, err := m.store.ListPluginCapabilities(ctx, "resource-source")
@@ -258,6 +269,7 @@ func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSe
 			params := resourceSearchParams{
 				CapabilityID:   entry.capability.CapabilityID,
 				Query:          request.Query,
+				OfflineOnly:    request.OfflineOnly,
 				CloudClientIDs: request.CloudClientIDs,
 				MediaType:      request.MediaType,
 				SeasonNumber:   request.SeasonNumber,
@@ -269,7 +281,7 @@ func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSe
 	}
 	waitGroup.Wait()
 
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	failed := 0
 	var firstErr error
 	for index, entry := range entries {
@@ -293,19 +305,29 @@ func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSe
 		report.Status = "success"
 		report.Count = len(outcome.candidates)
 		for _, candidate := range outcome.candidates {
-			key := candidate.CloudClientID + "\x00" + canonicalShareKey(candidate.ShareURL)
-			if seen[key] {
+			source := entry.capability.CapabilityID
+			if previous, ok := seen[candidate.key]; ok {
+				existing := &response.Candidates[previous]
+				if !slices.Contains(existing.Sources, source) {
+					existing.Sources = append(existing.Sources, source)
+				}
+				existing.Title = cmp.Or(existing.Title, candidate.Title)
+				existing.Size = cmp.Or(existing.Size, candidate.Size)
+				existing.EpisodeRange = cmp.Or(existing.EpisodeRange, candidate.EpisodeRange)
 				continue
 			}
-			seen[key] = true
+			seen[candidate.key] = len(response.Candidates)
 			response.Candidates = append(response.Candidates, domain.ResourceSearchCandidate{
+				Type:          candidate.Type,
+				URL:           candidate.URL,
+				Sources:       []string{source},
 				CloudClientID: candidate.CloudClientID,
 				ShareURL:      candidate.ShareURL,
 				Title:         candidate.Title,
 				Size:          candidate.Size,
 				EpisodeRange:  candidate.EpisodeRange,
 				Raw:           candidate.Raw,
-				Source:        entry.capability.CapabilityID,
+				Source:        source,
 			})
 		}
 	}
@@ -321,10 +343,10 @@ func (m *Manager) invokeResourceSearch(ctx context.Context, pluginID string, par
 		return nil, err
 	}
 	var envelope struct {
-		Candidates []resourceCandidate `json:"candidates"`
-		OK         *bool               `json:"ok"`
-		Message    string              `json:"message"`
-		Error      json.RawMessage     `json:"error"`
+		Candidates []json.RawMessage `json:"candidates"`
+		OK         *bool             `json:"ok"`
+		Message    string            `json:"message"`
+		Error      json.RawMessage   `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return nil, domain.NewError("SEARCH_INVALID_RESPONSE", "资源来源插件返回结构无法解析。")
@@ -336,9 +358,25 @@ func (m *Manager) invokeResourceSearch(ctx context.Context, pluginID string, par
 		return nil, resourcePluginError(envelope.Error, envelope.Message)
 	}
 	output := make([]resourceCandidate, 0, len(envelope.Candidates))
-	for _, candidate := range envelope.Candidates {
+	for _, item := range envelope.Candidates {
+		// 逐条解码，兼容旧来源的大小文本及新契约的整数字节数。
+		var input struct {
+			resourceCandidate
+			Size json.RawMessage `json:"size"`
+		}
+		if json.Unmarshal(item, &input) != nil {
+			continue
+		}
+		candidate := input.resourceCandidate
+		if len(input.Size) > 0 && json.Unmarshal(input.Size, &candidate.Size) != nil {
+			size, err := strconv.ParseUint(string(input.Size), 10, 63)
+			if err != nil {
+				continue
+			}
+			candidate.Size = strconv.FormatUint(size, 10)
+		}
 		normalized, ok := normalizePluginResourceCandidate(candidate, params.CloudClientIDs)
-		if ok {
+		if ok && params.OfflineOnly == (normalized.Type != "share") {
 			output = append(output, normalized)
 		}
 	}
@@ -377,7 +415,22 @@ func resourcePluginError(raw json.RawMessage, fallback string) error {
 }
 
 func normalizePluginResourceCandidate(candidate resourceCandidate, allowed []string) (resourceCandidate, bool) {
+	candidate.Type = strings.ToLower(strings.TrimSpace(candidate.Type))
+	switch candidate.Type {
+	case "ed2k", "magnet":
+		link, err := offline.ParseLink(candidate.URL)
+		if err != nil || link.Protocol != candidate.Type {
+			return resourceCandidate{}, false
+		}
+		return offlineResourceCandidate(link, candidate), true
+	case "", "share":
+	default:
+		return resourceCandidate{}, false
+	}
 	rawURL := strings.TrimSpace(candidate.ShareURL)
+	if candidate.Type == "share" && strings.TrimSpace(candidate.URL) != "" {
+		rawURL = strings.TrimSpace(candidate.URL)
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return resourceCandidate{}, false
@@ -405,7 +458,10 @@ func normalizePluginResourceCandidate(candidate resourceCandidate, allowed []str
 			return resourceCandidate{}, false
 		}
 	}
+	candidate.key = shareResourceKey(cloudClientID, rawURL)
+	candidate.Type = "share"
 	candidate.CloudClientID = cloudClientID
+	candidate.URL = rawURL
 	candidate.ShareURL = rawURL
 	candidate.Title = strings.TrimSpace(candidate.Title)
 	if candidate.Title == "" {
@@ -417,6 +473,28 @@ func normalizePluginResourceCandidate(candidate resourceCandidate, allowed []str
 		candidate.Raw = nil
 	}
 	return candidate, true
+}
+
+func offlineResourceCandidate(link offline.Link, candidate resourceCandidate) resourceCandidate {
+	title := strings.TrimSpace(candidate.Title)
+	if title == "" {
+		title = link.Name
+	}
+	size := strings.TrimSpace(candidate.Size)
+	if link.Size > 0 {
+		size = strconv.FormatInt(link.Size, 10)
+	}
+	episodes := strings.TrimSpace(candidate.EpisodeRange)
+	if episodes == "" {
+		episodes = resourceEpisodeRange(title)
+	}
+	if episodes == "" && title != link.Name {
+		episodes = resourceEpisodeRange(link.Name)
+	}
+	return resourceCandidate{
+		Type: link.Protocol, URL: link.URL, key: link.Key,
+		Title: title, Size: size, EpisodeRange: episodes,
+	}
 }
 
 func normalizeResourceSearchError(err error) error {
@@ -709,7 +787,7 @@ func (r *resourceSourceRuntime) searchPanSou(ctx context.Context, baseURL string
 		if err != nil {
 			return nil, err
 		}
-		current := filterResourceCandidates(normalizePanSouItems(items), params.CloudClientIDs)
+		current := filterResourceCandidates(normalizePanSouItems(items), params)
 		fingerprint := resourceCandidateFingerprint(current)
 		if poll > 0 && len(current) > 0 && fingerprint == previousFingerprint {
 			latest = current
@@ -789,6 +867,10 @@ func normalizePanSouItems(items []panSouItem) []resourceCandidate {
 	output := make([]resourceCandidate, 0, len(items))
 	for _, item := range items {
 		rawURL := strings.TrimSpace(item.URL)
+		if link, err := offline.ParseLink(rawURL); err == nil {
+			output = append(output, offlineResourceCandidate(link, resourceCandidate{Title: item.Note}))
+			continue
+		}
 		parsed, err := url.Parse(rawURL)
 		if err != nil {
 			continue
@@ -808,6 +890,7 @@ func normalizePanSouItems(items []panSouItem) []resourceCandidate {
 		}
 		raw, _ := json.Marshal(item)
 		output = append(output, resourceCandidate{
+			Type: "share", URL: rawURL, key: shareResourceKey(cloudClientID, rawURL),
 			CloudClientID: cloudClientID,
 			ShareURL:      rawURL,
 			Title:         title,
@@ -861,21 +944,21 @@ func (r *resourceSourceRuntime) searchJuying(ctx context.Context, apiKey string,
 	query := strings.TrimSpace(params.Query)
 	cacheKey := query + "\x00" + params.MediaType + "\x00" + domain.HashString(strings.TrimSpace(apiKey))
 	if cached, ok := r.juyingCacheGet(cacheKey); ok {
-		return filterResourceCandidates(cached, params.CloudClientIDs), nil
+		return filterResourceCandidates(cached, params), nil
 	}
 	if err := acquireResourceSlot(ctx, r.juyingConcurrency); err != nil {
 		return nil, err
 	}
 	defer releaseResourceSlot(r.juyingConcurrency)
 	if cached, ok := r.juyingCacheGet(cacheKey); ok {
-		return filterResourceCandidates(cached, params.CloudClientIDs), nil
+		return filterResourceCandidates(cached, params), nil
 	}
 	candidates, err := r.fetchJuying(ctx, apiKey, query, params.MediaType)
 	if err != nil {
 		return nil, err
 	}
 	r.juyingCacheSet(cacheKey, candidates)
-	return filterResourceCandidates(candidates, params.CloudClientIDs), nil
+	return filterResourceCandidates(candidates, params), nil
 }
 
 func (r *resourceSourceRuntime) fetchJuying(ctx context.Context, apiKey, query, mediaType string) ([]resourceCandidate, error) {
@@ -1143,6 +1226,20 @@ func normalizeJuyingResource(movie juyingMovie, resource juyingResource) (resour
 	if rawURL == "" || (resource.LinkExposed != nil && !*resource.LinkExposed) {
 		return resourceCandidate{}, false
 	}
+	if link, err := offline.ParseLink(rawURL); err == nil {
+		declared := strings.ToLower(strings.TrimSpace(resource.ResourceType))
+		if (declared == "ed2k" || declared == "magnet") && link.Protocol != declared {
+			return resourceCandidate{}, false
+		}
+		parts := []string{strings.TrimSpace(movie.Title)}
+		if resolution := strings.TrimSpace(resource.Resolution); resolution != "" {
+			parts = append(parts, strings.ToUpper(resolution))
+		}
+		if size := strings.TrimSpace(resource.FileSize); size != "" {
+			parts = append(parts, size)
+		}
+		return offlineResourceCandidate(link, resourceCandidate{Title: strings.Join(nonEmptyStrings(parts), " ")}), true
+	}
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
 		return resourceCandidate{}, false
@@ -1224,6 +1321,10 @@ func detectResourceCloudClient(host string) string {
 	return ""
 }
 
+func shareResourceKey(clientID, rawURL string) string {
+	return clientID + "\x00" + canonicalShareKey(rawURL)
+}
+
 func canonicalShareKey(rawURL string) string {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil {
@@ -1244,23 +1345,20 @@ func canonicalShareKey(rawURL string) string {
 func resourceCandidateFingerprint(candidates []resourceCandidate) string {
 	keys := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
-		keys = append(keys, candidate.CloudClientID+":"+canonicalShareKey(candidate.ShareURL))
+		keys = append(keys, candidate.key)
 	}
 	sort.Strings(keys)
 	return strings.Join(keys, "|")
 }
 
-func filterResourceCandidates(candidates []resourceCandidate, allowed []string) []resourceCandidate {
-	if allowed == nil {
-		return candidates
-	}
-	set := make(map[string]bool, len(allowed))
-	for _, item := range allowed {
-		set[item] = true
-	}
+func filterResourceCandidates(candidates []resourceCandidate, params resourceSearchParams) []resourceCandidate {
 	output := make([]resourceCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
-		if set[candidate.CloudClientID] {
+		if candidate.Type == "ed2k" || candidate.Type == "magnet" {
+			if params.OfflineOnly {
+				output = append(output, candidate)
+			}
+		} else if !params.OfflineOnly && (params.CloudClientIDs == nil || slices.Contains(params.CloudClientIDs, candidate.CloudClientID)) {
 			output = append(output, candidate)
 		}
 	}
@@ -1271,7 +1369,10 @@ func dedupeResourceCandidates(candidates []resourceCandidate) []resourceCandidat
 	seen := map[string]bool{}
 	output := make([]resourceCandidate, 0, len(candidates))
 	for _, candidate := range candidates {
-		key := candidate.CloudClientID + "\x00" + canonicalShareKey(candidate.ShareURL)
+		key := candidate.key
+		if key == "" {
+			key = shareResourceKey(candidate.CloudClientID, candidate.ShareURL)
+		}
 		if seen[key] {
 			continue
 		}

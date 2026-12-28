@@ -70,6 +70,41 @@ func TestDeterministicImportMatch(t *testing.T) {
 	}
 }
 
+func TestDeterministicImportMatchBracketedTitle(t *testing.T) {
+	service := importMatchTestService(t)
+	fileName := "[黑境].Black.Realm.2026.S01E17.2160p.WEB-DL.60Fps.MAXPLUS.H265.10bit.AAC.mp4"
+	work := MetadataSummary{
+		Source: "tmdb", ExternalID: "90001", MediaType: "tv",
+		Title: "黑境", OriginalTitle: "Black Realm", Year: intPtr(2026),
+	}
+	var queries []string
+	service.ImportSearchMetadata = func(ctx context.Context, query string) ([]MetadataSummary, error) {
+		queries = append(queries, query)
+		if query != "黑境" {
+			return nil, nil
+		}
+		return []MetadataSummary{work}, nil
+	}
+	parsed := ParseImportWork(fileName, fileName)
+	result := service.matchImportWork(context.Background(), parsed, testImportMatchSource(fileName, fileName))
+	if !result.Matched || result.Mode != "deterministic" || result.Candidate == nil || result.Candidate.ExternalID != "90001" {
+		t.Fatalf("unexpected bracketed title match: %+v", result)
+	}
+	if len(queries) != 2 || queries[0] != "Black Realm" || queries[1] != "黑境" {
+		t.Fatalf("expected both parsed titles to be searched, got %v", queries)
+	}
+
+	wrongType := work
+	wrongType.MediaType = "movie"
+	service.ImportSearchMetadata = func(ctx context.Context, query string) ([]MetadataSummary, error) {
+		return []MetadataSummary{wrongType}, nil
+	}
+	result = service.matchImportWork(context.Background(), parsed, testImportMatchSource(fileName, fileName))
+	if result.Matched {
+		t.Fatalf("media type mismatch should not auto match: %+v", result)
+	}
+}
+
 func TestAIImportMatchSanitizesAndValidates(t *testing.T) {
 	service := importMatchTestService(t)
 	var mu sync.Mutex
@@ -340,6 +375,74 @@ func TestAIImportMatchPrioritizesQueriesOverBaseCandidates(t *testing.T) {
 	result := service.matchImportWork(context.Background(), parsed, testImportMatchSource("S01E01.mkv", "S.【1998】水獭小宝贝全3季65集"))
 	if !result.Matched || result.Candidate == nil || result.Candidate.ExternalID != "4230" {
 		t.Fatalf("AI query candidates must be prioritized: %+v", result)
+	}
+}
+
+func TestAIImportMatchDecidesBeforeDeterministicFallback(t *testing.T) {
+	service := importMatchTestService(t)
+	certain := true
+	modelServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		content := `{"queries":["Inception Alternate"]}`
+		if strings.Contains(string(body), "selectedIndex") {
+			if certain {
+				content = `{"selectedIndex":0,"certain":true,"reason":"模型判定"}`
+			} else {
+				content = `{"selectedIndex":0,"certain":false,"reason":"模型不确定"}`
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]any{"role": "assistant", "content": content}}},
+		})
+	}))
+	defer modelServer.Close()
+	service.HTTPClient = modelServer.Client()
+	if _, err := service.SaveSettings(context.Background(), map[string]any{
+		"modelConfigs": []map[string]any{{
+			"id": "test-model", "name": "Test", "baseUrl": modelServer.URL, "modelId": "test-model",
+		}},
+		"activeModelId": "test-model",
+	}); err != nil {
+		t.Fatalf("save model settings: %v", err)
+	}
+	service.ImportSearchMetadata = func(ctx context.Context, query string) ([]MetadataSummary, error) {
+		switch query {
+		case "Inception":
+			return []MetadataSummary{{
+				Source: "tmdb", ExternalID: "27205", MediaType: "movie",
+				Title: "Inception", OriginalTitle: "Inception", Year: intPtr(2010),
+			}}, nil
+		case "Inception Alternate":
+			return []MetadataSummary{{
+				Source: "tmdb", ExternalID: "90002", MediaType: "movie",
+				Title: "Inception Alternate", OriginalTitle: "Inception Alternate", Year: intPtr(2010),
+			}}, nil
+		}
+		return nil, nil
+	}
+	service.ImportMetadataDetail = func(ctx context.Context, mediaType, externalID string) (*MetadataDetail, error) {
+		title := "Inception"
+		if externalID == "90002" {
+			title = "Inception Alternate"
+		}
+		return &MetadataDetail{MetadataSummary: MetadataSummary{
+			Source: "tmdb", ExternalID: externalID, MediaType: mediaType,
+			Title: title, OriginalTitle: title, Year: intPtr(2010),
+		}}, nil
+	}
+	parsed := ParseImportWork("Inception.2010.1080p.mkv", "Inception (2010)")
+	source := testImportMatchSource("Inception.2010.1080p.mkv", "Inception (2010)")
+
+	result := service.matchImportWork(context.Background(), parsed, source)
+	if !result.Matched || result.Mode != "ai" || result.Candidate == nil || result.Candidate.ExternalID != "90002" {
+		t.Fatalf("model must decide before deterministic exact match: %+v", result)
+	}
+
+	certain = false
+	result = service.matchImportWork(context.Background(), parsed, source)
+	if !result.Matched || result.Mode != "deterministic" || result.Candidate == nil || result.Candidate.ExternalID != "27205" {
+		t.Fatalf("uncertain model must fall back to deterministic exact match: %+v", result)
 	}
 }
 

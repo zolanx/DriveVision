@@ -60,30 +60,77 @@ func (s *Service) importMetadataSeason(ctx context.Context, externalID string, s
 func (s *Service) matchImportWork(ctx context.Context, parsed ImportWorkKey, source ImportMatchSource) ImportMatchResult {
 	candidates := []ImportMatchCandidate{}
 	baseReason := "确定性匹配未命中"
-	if !hasUsableImportTitle(parsed.Title) {
+	queries := parsed.titleQueries()
+	if len(queries) == 0 {
 		baseReason = "文件名未解析出可靠作品名"
 	} else {
-		summaries, err := s.importSearchMetadata(ctx, parsed.Title)
-		if err != nil {
-			return ImportMatchResult{Reason: "TMDB 查询失败：" + err.Error()}
+		var searchErr error
+		seen := map[string]bool{}
+		for _, query := range queries {
+			summaries, err := s.importSearchMetadata(ctx, query)
+			if err != nil {
+				searchErr = err
+				continue
+			}
+			for _, candidate := range summariesToImportCandidates(summaries) {
+				key := candidate.MetadataSource + "|" + candidate.MediaType + "|" + candidate.ExternalID
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				candidates = append(candidates, candidate)
+			}
 		}
-		candidates = summariesToImportCandidates(summaries)
-		if matched, candidate, reason := deterministicImportMatch(parsed, candidates); matched {
-			return ImportMatchResult{Matched: true, Mode: "deterministic", Candidate: candidate, Candidates: candidates, Reason: reason}
-		} else if reason != "" {
-			baseReason = reason
+		if len(candidates) == 0 && searchErr != nil {
+			return ImportMatchResult{Reason: "TMDB 查询失败：" + searchErr.Error()}
 		}
 	}
-	return s.aiImportMatch(ctx, parsed, source, candidates, baseReason)
+	// AI 优先：模型可用时由模型提出检索词并在宿主查到的真实候选中判定作品。
+	result := s.aiImportMatch(ctx, parsed, source, candidates, baseReason)
+	if result.Matched {
+		return result
+	}
+	// 模型未配置、调用失败或未确认时退回确定性精确匹配。
+	if matched, candidate, reason := deterministicImportMatch(parsed, result.Candidates); matched {
+		return ImportMatchResult{Matched: true, Mode: "deterministic", Candidate: candidate, Candidates: result.Candidates, Reason: reason}
+	} else if reason != "" && !strings.Contains(result.Reason, reason) {
+		if result.Reason == "" {
+			result.Reason = reason
+		} else {
+			result.Reason = reason + "；" + result.Reason
+		}
+	}
+	return result
 }
 
 func hasUsableImportTitle(title string) bool {
 	return len([]rune(normalizeForMatch(title))) >= 2
 }
 
+// titleQueries returns the parsed title plus any alternate titles worth searching, de-duplicated.
+func (key ImportWorkKey) titleQueries() []string {
+	queries := make([]string, 0, 1+len(key.AltTitles))
+	seen := map[string]bool{}
+	for _, title := range append([]string{key.Title}, key.AltTitles...) {
+		if !hasUsableImportTitle(title) {
+			continue
+		}
+		normalized := normalizeForMatch(title)
+		if seen[normalized] {
+			continue
+		}
+		seen[normalized] = true
+		queries = append(queries, strings.TrimSpace(title))
+	}
+	return queries
+}
+
 func deterministicImportMatch(parsed ImportWorkKey, candidates []ImportMatchCandidate) (bool, *ImportMatchCandidate, string) {
-	query := normalizeForMatch(parsed.Title)
-	if query == "" {
+	queries := map[string]bool{}
+	for _, title := range parsed.titleQueries() {
+		queries[normalizeForMatch(title)] = true
+	}
+	if len(queries) == 0 {
 		return false, nil, "文件名无法解析出作品名"
 	}
 	matches := make([]ImportMatchCandidate, 0)
@@ -94,7 +141,7 @@ func deterministicImportMatch(parsed ImportWorkKey, candidates []ImportMatchCand
 		if parsed.Year != nil && (candidate.Year == nil || *candidate.Year != *parsed.Year) {
 			continue
 		}
-		if normalizeForMatch(candidate.Title) != query && normalizeForMatch(candidate.OriginalTitle) != query {
+		if !queries[normalizeForMatch(candidate.Title)] && !queries[normalizeForMatch(candidate.OriginalTitle)] {
 			continue
 		}
 		matches = append(matches, candidate)

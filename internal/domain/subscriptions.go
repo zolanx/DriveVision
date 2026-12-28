@@ -303,6 +303,33 @@ func (s *Service) CancelSubscriptions(ctx context.Context, identity Identity, se
 	return deleted, nil
 }
 
+func (s *Service) CancelSubscriptionsWithOffline(ctx context.Context, identity Identity, seasonNumbers []int, actor string, cancelOffline bool) ([]int, error) {
+	resolved, err := s.ResolveIdentity(identity)
+	if err != nil {
+		return nil, err
+	}
+	var subscriptionIDs []int64
+	if cancelOffline {
+		query := s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
+			Where("metadata_source = ? AND media_type = ? AND external_id = ? AND status = 'active'",
+				resolved.MetadataSource, resolved.MediaType, resolved.ExternalID)
+		if len(seasonNumbers) > 0 {
+			query = query.Where("season_number IN ?", seasonNumbers)
+		}
+		_ = query.Pluck("id", &subscriptionIDs).Error
+	}
+	deleted, err := s.CancelSubscriptions(ctx, resolved, seasonNumbers, actor)
+	if err != nil {
+		return deleted, err
+	}
+	if cancelOffline && len(subscriptionIDs) > 0 {
+		if err := s.CancelRelatedOffline(ctx, 0, subscriptionIDs); err != nil {
+			return deleted, err
+		}
+	}
+	return deleted, nil
+}
+
 func (s *Service) UpdateSubscriptionTarget(ctx context.Context, identity Identity, target *int64, actor string) ([]int, error) {
 	identity, err := s.ResolveIdentity(identity)
 	if err != nil {
@@ -1161,6 +1188,13 @@ func (s *Service) EpisodeStates(ctx context.Context, identity Identity) ([]Episo
 	for _, record := range coverage {
 		coverageMap[fmt.Sprintf("%d:%d", record.SeasonNumber, record.EpisodeNumber)] = record
 	}
+	activeOffline := map[string]bool{}
+	var offlineTargets []store.OfflineTarget
+	_ = s.Store.DB.WithContext(ctx).Where("metadata_source = ? AND media_type = 'tv' AND external_id = ?",
+		identity.MetadataSource, identity.ExternalID).Find(&offlineTargets).Error
+	for _, target := range offlineTargets {
+		activeOffline[fmt.Sprintf("%d:%d", target.SeasonNumber, target.EpisodeNumber)] = true
+	}
 	today := todayInZone(s.Config.TimeZone)
 	output := make([]EpisodeState, 0, len(episodes))
 	for _, episode := range episodes {
@@ -1171,6 +1205,8 @@ func (s *Service) EpisodeStates(ctx context.Context, identity Identity) ([]Episo
 			if name, ok := names[record.CloudAccountID]; ok {
 				accountName = &name
 			}
+		} else if activeOffline[fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber)] {
+			state = "downloading"
 		} else if manualSeasons[episode.SeasonNumber] {
 			state = "ignored"
 		} else if !isAired(episode.AirDate, today) {

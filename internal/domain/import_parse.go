@@ -10,6 +10,7 @@ import (
 type ImportWorkKey struct {
 	Key           string
 	Title         string
+	AltTitles     []string
 	Year          *int
 	MediaType     string
 	SeasonNumber  int
@@ -26,13 +27,14 @@ var importIgnoredChineseTokens = []string{"预告", "花絮", "特辑", "幕后"
 var importSeasonSuffixPattern = regexp.MustCompile(`(?i)(?:^|[.\s_\-\[\(【（])(?:S\d{1,2}|season\s*\d{1,2}|第\s*\d{1,2}\s*季)(?:$|[.\s_\-\]\)】）])`)
 var importSeasonRangePattern = regexp.MustCompile(`(?i)全\s*\d{1,2}\s*季|(?:^|[.\s_\-\[\(【（])(?:共\s*\d{1,4}\s*集|\d{1,4}\s*集全?)(?:$|[.\s_\-\]\)】）])`)
 var importLeadingSeasonMarkerPattern = regexp.MustCompile(`(?i)^(?:S\d{0,2}|season\s*\d{1,2}|第\s*\d{1,2}\s*季)$`)
+var importLeadingBracketPattern = regexp.MustCompile(`^[\[【（(]([^\]】）)]+)[\]】）)]`)
 
 func ParseImportWork(fileName, folderName string) ImportWorkKey {
 	stem := strings.TrimSuffix(fileName, path.Ext(fileName))
 	episode := ParseEpisodeFromFileName(fileName)
 	year := extractImportYear(stem)
 	title := extractImportTitle(stem, folderName)
-	key := ImportWorkKey{Title: title, Year: year}
+	key := ImportWorkKey{Title: title, AltTitles: extractImportAltTitles(stem, title), Year: year}
 	if episode != nil {
 		key.IsEpisode = true
 		key.MediaType = "tv"
@@ -69,6 +71,19 @@ func extractImportYear(stem string) *int {
 }
 
 func extractImportTitle(stem, folderName string) string {
+	title := importTitleFromStem(stem)
+	if len([]rune(title)) < 2 {
+		if _, rest := splitLeadingImportBracket(stem); rest != stem {
+			title = importTitleFromStem(rest)
+		}
+	}
+	if len([]rune(title)) < 2 {
+		title = cleanImportFolderTitle(folderName)
+	}
+	return title
+}
+
+func importTitleFromStem(stem string) string {
 	cut := len(stem)
 	for _, pattern := range []*regexp.Regexp{importEpisodePattern, importBracketYearPattern, importYearPattern, importQualityPattern} {
 		if location := pattern.FindStringIndex(stem); location != nil && location[0] < cut {
@@ -78,11 +93,44 @@ func extractImportTitle(stem, folderName string) string {
 	if location := strings.IndexAny(stem, "[("); location >= 0 && location < cut {
 		cut = location
 	}
-	title := cleanImportTitle(stem[:cut])
-	if len([]rune(title)) < 2 {
-		title = cleanImportFolderTitle(folderName)
+	return cleanImportTitle(stem[:cut])
+}
+
+// splitLeadingImportBracket peels a leading bracketed segment, e.g. "[黑境].Black.Realm..." returns "黑境" and "Black.Realm...".
+func splitLeadingImportBracket(stem string) (string, string) {
+	match := importLeadingBracketPattern.FindStringSubmatchIndex(stem)
+	if match == nil {
+		return "", stem
 	}
-	return title
+	content := strings.TrimSpace(stem[match[2]:match[3]])
+	rest := strings.TrimLeft(stem[match[1]:], ". _-")
+	return content, rest
+}
+
+// extractImportAltTitles keeps the leading bracketed segment as an extra query when it can stand alone as a work name.
+func extractImportAltTitles(stem, title string) []string {
+	lead, rest := splitLeadingImportBracket(stem)
+	if rest == stem || !usableImportBracketTitle(lead) {
+		return nil
+	}
+	if normalizeForMatch(lead) == normalizeForMatch(title) {
+		return nil
+	}
+	return []string{lead}
+}
+
+func usableImportBracketTitle(value string) bool {
+	value = strings.TrimSpace(value)
+	if !hasUsableImportTitle(value) || importLeadingSeasonMarkerPattern.MatchString(value) {
+		return false
+	}
+	if importSeasonRangePattern.MatchString(value) || importQualityPattern.MatchString("["+value+"]") {
+		return false
+	}
+	if year, err := strconv.Atoi(value); err == nil && year >= 1900 && year <= 2100 {
+		return false
+	}
+	return true
 }
 
 func cleanImportFolderTitle(folderName string) string {

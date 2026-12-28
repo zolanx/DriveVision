@@ -39,6 +39,7 @@ func New(service *domain.Service, manager *plugins.Manager, logger *slog.Logger)
 func (s *Scheduler) Start(ctx context.Context) {
 	s.service.ResumeInspections(ctx)
 	s.tick(ctx)
+	go s.runOfflineLoop(ctx)
 	run := func(taskCtx context.Context) {
 		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
@@ -58,6 +59,25 @@ func (s *Scheduler) Start(ctx context.Context) {
 		return
 	}
 	go run(ctx)
+}
+
+func (s *Scheduler) runOfflineLoop(ctx context.Context) {
+	run := func() {
+		if err := s.service.RunOfflineOnce(ctx); err != nil {
+			s.logger.Warn("offline download tick failed", "error", err)
+		}
+	}
+	run()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			run()
+		}
+	}
 }
 
 func (s *Scheduler) tick(ctx context.Context) {

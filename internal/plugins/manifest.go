@@ -7,6 +7,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+
+	"github.com/zolanx/drivevision/internal/offline"
 )
 
 var (
@@ -83,14 +85,15 @@ type Manifest struct {
 }
 
 type CloudClientManifest struct {
-	Available        bool            `json:"available"`
-	LoginMethods     []string        `json:"loginMethods"`
-	CredentialTypes  []string        `json:"credentialTypes"`
-	ShareHosts       []string        `json:"shareHosts"`
-	Capabilities     map[string]bool `json:"capabilities"`
-	FileCapabilities map[string]bool `json:"fileCapabilities,omitempty"`
-	Mark             string          `json:"mark"`
-	Accent           string          `json:"accent"`
+	OfflineDownload  *offline.Capabilities `json:"offlineDownload,omitempty"`
+	Available        bool                  `json:"available"`
+	LoginMethods     []string              `json:"loginMethods"`
+	CredentialTypes  []string              `json:"credentialTypes"`
+	ShareHosts       []string              `json:"shareHosts"`
+	Capabilities     map[string]bool       `json:"capabilities"`
+	FileCapabilities map[string]bool       `json:"fileCapabilities,omitempty"`
+	Mark             string                `json:"mark"`
+	Accent           string                `json:"accent"`
 }
 
 func (m Manifest) Validate() error {

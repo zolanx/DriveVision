@@ -1,11 +1,13 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -555,6 +557,115 @@ func TestSearchResourcesParallelDeduplicatesAndReports(t *testing.T) {
 		if report.Status != "success" {
 			t.Fatalf("report = %+v", report)
 		}
+	}
+}
+
+func TestSearchResourcesOfflineMergesSourcesDespiteOneFailure(t *testing.T) {
+	manager, _ := seedResourceManager(t)
+	ctx := context.Background()
+	body := buildResourceSourcePackage(t)
+	if _, err := manager.Install(ctx, bytes.NewReader(body), int64(len(body)), "upload"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.UpdateConfigWithClear(ctx, "third-source", map[string]any{"apiKey":"test-key"}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var panCalls, juyingCalls atomic.Int32
+	const magnet = "magnet:?xt=urn:btih:AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQT&dn=Mixed.S02E05&tr=one"
+	pan := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panCalls.Add(1)
+		writePanSouSearchResponse(w, []map[string]any{
+			{"url":"https://pan.quark.cn/s/mixed"},
+			{"url":"ed2k://|file|Renamed.mkv|2986344448|0123456789ABCDEF0123456789ABCDEF|/"},
+			{"url":magnet},
+			{"url":magnet+"&tr=two"},
+			{"url":"magnet:?dn=invalid"},
+		})
+	}))
+	defer pan.Close()
+	configurePanSouForTest(t, manager, pan.URL)
+	juying := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		juyingCalls.Add(1)
+		http.Error(w, "upstream down", http.StatusBadGateway)
+	}))
+	defer juying.Close()
+	enableJuyingForTest(t, manager, "test-key")
+	manager.resource.juyingBaseURL = juying.URL
+
+	response, err := manager.SearchResources(ctx, domain.ResourceSearchRequest{
+		Query:"Mixed", MediaType:"tv", CloudClientIDs:[]string{}, OfflineOnly:true,
+	})
+	if err != nil || response.AvailableSources != 3 || len(response.Candidates) != 2 || len(response.Reports) != 3 {
+		t.Fatalf("search = %+v, err = %v", response, err)
+	}
+	if panCalls.Load() != 1 || juyingCalls.Load() != 1 {
+		t.Fatalf("search rounds: pansou=%d, juying=%d",panCalls.Load(), juyingCalls.Load())
+	}
+	for _, report := range response.Reports {
+		if (report.Status == "error") != (report.PluginID == "juying") {
+			t.Fatalf("unexpected source report: %+v",report)
+		}
+	}
+	for _, item := range response.Candidates {
+		if len(item.Sources) != 2 || item.Source != item.Sources[0] ||
+			!slices.Contains(item.Sources,"pansou") || !slices.Contains(item.Sources,"third-source.resource") {
+			t.Fatalf("unexpected sources: %+v", item)
+		}
+		if item.Type == "magnet" && (item.Title != "Mixed.S02E05" || item.Size != "2986344448") {
+			t.Fatalf("incomplete metadata: %+v",item)
+		}
+	}
+}
+
+func TestSearchResourcesReusesMixedJuyingResultsAcrossBrands(t *testing.T) {
+	manager, _ := seedResourceManager(t)
+	ctx := context.Background()
+	if err := manager.SetEnabled(ctx, pansouPluginID, false); err != nil {
+		t.Fatal(err)
+	}
+	var movieCalls, resourceCalls atomic.Int32
+	juying := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/read/v1/movies/":
+			movieCalls.Add(1)
+			_, _ = w.Write([]byte(`{"status":"ok","results":[{"id":1,"title":"Mixed","tmdb_media_type":"tv","resource_count":6}]}`))
+		case "/api/read/v1/movie/1/resources/":
+			resourceCalls.Add(1)
+			_, _ = w.Write([]byte(`{"status":"ok","resources":[
+				{"resource_type":"quark","share_link":"https://pan.quark.cn/s/shared","extraction_code":"1234"},
+				{"resource_type":"uc","share_link":"https://drive.uc.cn/s/other"},
+				{"resource_type":"ed2k","share_link":"ed2k://|file|Mixed.S02E05.mkv|321|0123456789abcdef0123456789abcdef|/","resolution":"4K"},
+				{"resource_type":"magnet","share_link":"magnet:?xt=urn:btih:000102030405060708090a0b0c0d0e0f10111213"},
+				{"resource_type":"magnet","share_link":"magnet:?xt=urn:btih:000102030405060708090a0b0c0d0e0f10111214","link_exposed":false},
+				{"resource_type":"magnet","share_link":"ed2k://|file|wrong.mkv|123|0123456789abcdef0123456789abcdef|/"}
+			]}`))
+		default:
+			http.NotFound(w,r)
+		}
+	}))
+	defer juying.Close()
+	enableJuyingForTest(t,manager,"test-key")
+	manager.resource.juyingBaseURL = juying.URL
+	req := domain.ResourceSearchRequest{Query:"Mixed", MediaType:"tv", CloudClientIDs:[]string{"quark"}}
+	shares, err := manager.SearchResources(ctx,req)
+	if err != nil || len(shares.Candidates) != 1 || shares.Candidates[0].ShareURL != "https://pan.quark.cn/s/shared?pwd=1234" {
+		t.Fatalf("quark shares = %+v, err = %v", shares,err)
+	}
+	req.OfflineOnly = true
+	for _, brand := range []string{"pan115","pan123"} {
+		req.CloudClientIDs = []string{brand}
+		links, err := manager.SearchResources(ctx,req)
+		if err != nil || len(links.Candidates) != 2 {
+			t.Fatalf("offline results for %s = %+v, err = %v",brand,links,err)
+		}
+		file, magnet := links.Candidates[0], links.Candidates[1]
+		if file.Type != "ed2k" || file.Size != "321" || file.EpisodeRange != "S2E5" || !strings.Contains(file.Title,"4K") || magnet.Type != "magnet" {
+			t.Fatalf("offline metadata = %+v",links.Candidates)
+		}
+	}
+	if movieCalls.Load() != 1 || resourceCalls.Load() != 1 {
+		t.Fatalf("juying calls: movies=%d, resources=%d", movieCalls.Load(),resourceCalls.Load())
 	}
 }
 

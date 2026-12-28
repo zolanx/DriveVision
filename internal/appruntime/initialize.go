@@ -208,6 +208,8 @@ func (r *Runtime) initialize(ctx context.Context) error {
 		return err
 	}
 	service.CloudCapabilities = manager.CloudFileCapabilities
+	service.CloudOffline = manager.CloudOffline
+	service.CloudOfflineCapabilities = manager.CloudOfflineCapabilities
 	service.PluginNotification = manager.DeliverNotification
 	service.RecoverInterruptedLibraryImports(initCtx)
 

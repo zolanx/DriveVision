@@ -6,6 +6,7 @@ import (
 )
 
 type ResourceSearchRequest struct {
+	OfflineOnly    bool     `json:"offlineOnly,omitempty"`
 	Query          string   `json:"query"`
 	CloudClientIDs []string `json:"cloudClientIds"`
 	MediaType      string   `json:"mediaType"`
@@ -14,6 +15,9 @@ type ResourceSearchRequest struct {
 }
 
 type ResourceSearchCandidate struct {
+	Type          string          `json:"type,omitempty"`
+	URL           string          `json:"url,omitempty"`
+	Sources       []string        `json:"sources,omitempty"`
 	CloudClientID string          `json:"cloudClientId"`
 	ShareURL      string          `json:"shareUrl"`
 	Title         string          `json:"title"`

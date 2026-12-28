@@ -74,14 +74,15 @@ export function SubscriptionActions({
     }
   }
 
-  async function cancel(seasonNumbers: number[]) {
+  async function cancel(seasonNumbers: number[], cancelOffline: boolean) {
     setPending("cancel");
     try {
       await cancelSubscriptions({
         metadataSource,
         externalId,
         mediaType,
-        seasonNumbers
+        seasonNumbers,
+        cancelOffline
       });
       setCancelOpen(false);
       toast.success(
@@ -167,7 +168,7 @@ export function SubscriptionActions({
         mediaType={mediaType}
         seasons={seasons}
         pending={pending === "cancel"}
-        onConfirm={(seasonNumbers) => void cancel(seasonNumbers)}
+        onConfirm={(seasonNumbers, cancelOffline) => void cancel(seasonNumbers, cancelOffline)}
       />
     </>
   );

@@ -13,6 +13,8 @@ import (
 	"github.com/zolanx/drivevision/migrations"
 )
 
+const offlineMigrationVersion = "0011_offline.sql"
+
 func (s *Store) Migrate(ctx context.Context) error {
 	appliedAtType := "TIMESTAMPTZ"
 	if !s.IsPostgres() {
@@ -198,6 +200,11 @@ func (s *Store) normalizeLegacyArrayColumns(ctx context.Context) error {
 
 func (s *Store) applyMigration(ctx context.Context, version string, statements []string) error {
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if version == offlineMigrationVersion {
+			if err := archiveLegacyOfflineSchema(tx); err != nil {
+				return err
+			}
+		}
 		for _, statement := range statements {
 			if err := tx.Exec(statement).Error; err != nil {
 				return fmt.Errorf("apply migration %s: %w", version, err)
@@ -212,6 +219,36 @@ func (s *Store) applyMigration(ctx context.Context, version string, statements [
 		}
 		return nil
 	})
+}
+
+func archiveLegacyOfflineSchema(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable("offline_batch") ||
+		tx.Migrator().HasColumn("offline_batch", "request_id") {
+		return nil
+	}
+	for _, table := range []string{"offline_task_log", "offline_item_file", "offline_item", "offline_batch"} {
+		if !tx.Migrator().HasTable(table) {
+			continue
+		}
+		backup := legacyOfflineBackupName(tx, table)
+		if err := tx.Exec(fmt.Sprintf(
+			`CREATE TABLE "%s" AS SELECT * FROM "%s"`, backup, table,
+		)).Error; err != nil {
+			return fmt.Errorf("archive legacy table %s: %w", table, err)
+		}
+		if err := tx.Exec(fmt.Sprintf(`DROP TABLE "%s"`, table)).Error; err != nil {
+			return fmt.Errorf("remove archived legacy table %s: %w", table, err)
+		}
+	}
+	return nil
+}
+
+func legacyOfflineBackupName(tx *gorm.DB, table string) string {
+	name := table + "_legacy"
+	for suffix := 2; tx.Migrator().HasTable(name); suffix++ {
+		name = fmt.Sprintf("%s_legacy_%d", table, suffix)
+	}
+	return name
 }
 
 func splitSQL(body string) []string {

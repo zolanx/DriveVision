@@ -142,6 +142,7 @@ func (s *Server) handleCancelSubscriptions(w http.ResponseWriter, r *http.Reques
 		MediaType      string `json:"mediaType"`
 		SeasonNumber   *int   `json:"seasonNumber"`
 		SeasonNumbers  []int  `json:"seasonNumbers"`
+		CancelOffline  bool   `json:"cancelOffline"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求参数不合法。")
@@ -158,7 +159,7 @@ func (s *Server) handleCancelSubscriptions(w http.ResponseWriter, r *http.Reques
 	if len(seasons) == 0 && input.SeasonNumber != nil {
 		seasons = []int{*input.SeasonNumber}
 	}
-	deleted, err := s.service.CancelSubscriptions(r.Context(), identity, seasons, session.Username)
+	deleted, err := s.service.CancelSubscriptionsWithOffline(r.Context(), identity, seasons, session.Username, input.CancelOffline)
 	if err != nil {
 		writeAppError(w, err)
 		return

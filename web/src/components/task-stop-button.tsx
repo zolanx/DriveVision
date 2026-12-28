@@ -3,6 +3,7 @@ import { LoaderCircle, Square } from "lucide-react";
 import { stopTask } from "@/api";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/components/ui/toast";
 
 export function TaskStopButton({
@@ -18,14 +19,19 @@ export function TaskStopButton({
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [cancelOffline, setCancelOffline] = useState(false);
 
   const stop = async () => {
     setPending(true);
     setError("");
     try {
-      await stopTask(kind, id);
+      await stopTask(kind, id, kind === "inspection" && cancelOffline);
       setOpen(false);
-      toast.success("任务已停止。正在执行的网盘操作会结束后退出。");
+      toast.success(
+        kind === "inspection" && cancelOffline
+          ? "巡检已停止，关联的离线下载已请求取消。"
+          : "任务已停止。正在执行的网盘操作会结束后退出。"
+      );
       onStopped?.();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "停止任务失败。");
@@ -41,7 +47,10 @@ export function TaskStopButton({
         variant="danger"
         size="sm"
         disabled={pending}
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setCancelOffline(false);
+          setOpen(true);
+        }}
       >
         {pending ? <LoaderCircle className="size-4 animate-spin" /> : <Square className="size-4" />}
         {pending ? "停止中" : "停止任务"}
@@ -61,7 +70,22 @@ export function TaskStopButton({
         pending={pending}
         error={error}
         onConfirm={() => void stop()}
-      />
+      >
+        {kind === "inspection" ? (
+          <label className="flex cursor-pointer items-start gap-2 rounded-control border border-line bg-surface-inset p-3 text-[13px]">
+            <Checkbox
+              checked={cancelOffline}
+              onCheckedChange={(checked) => setCancelOffline(checked === true)}
+            />
+            <span>
+              <span className="block font-medium">同时取消关联的离线下载</span>
+              <span className="mt-0.5 block text-xs text-ink-muted">
+                不勾选时，已提交的离线下载会继续执行。
+              </span>
+            </span>
+          </label>
+        ) : undefined}
+      </ConfirmDialog>
     </div>
   );
 }

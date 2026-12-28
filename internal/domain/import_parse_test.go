@@ -31,6 +31,18 @@ func TestParseImportWork(t *testing.T) {
 		prefixedYear.SeasonNumber != 1 || prefixedYear.EpisodeNumber != 1 {
 		t.Fatalf("unexpected prefixed year folder parse: %+v", prefixedYear)
 	}
+	bracketedTitle := ParseImportWork(
+		"[黑境].Black.Realm.2026.S01E17.2160p.WEB-DL.60Fps.MAXPLUS.H265.10bit.AAC.mp4",
+		"[黑境].Black.Realm.2026.S01E17.2160p.WEB-DL.60Fps.MAXPLUS.H265.10bit.AAC.mp4",
+	)
+	if bracketedTitle.Title != "Black Realm" || bracketedTitle.MediaType != "tv" ||
+		bracketedTitle.SeasonNumber != 1 || bracketedTitle.EpisodeNumber != 17 ||
+		bracketedTitle.Year == nil || *bracketedTitle.Year != 2026 {
+		t.Fatalf("unexpected bracketed title parse: %+v", bracketedTitle)
+	}
+	if len(bracketedTitle.AltTitles) != 1 || bracketedTitle.AltTitles[0] != "黑境" {
+		t.Fatalf("expected bracketed title as alt title: %+v", bracketedTitle.AltTitles)
+	}
 }
 
 func TestIsIgnoredImportName(t *testing.T) {

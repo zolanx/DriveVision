@@ -325,6 +325,11 @@ var notificationEventDefinitions = []NotificationEventView{
 	{Code: "reconcile.finished", Label: "核对任务完成", Description: "手动核对任务成功、部分失败或失败。", Group: "task", DefaultSeverity: "info"},
 	{Code: "media.maintenance.finished", Label: "媒体整理任务完成", Description: "扫描入库、媒体清理、文件去重、重命名或作品整理完成。", Group: "task", DefaultSeverity: "info"},
 	{Code: "plugin.run_finished", Label: "插件任务完成", Description: "插件的一次手动或定时任务执行完成。", Group: "task", DefaultSeverity: "info"},
+	{Code: "offline.completed", Label: "离线下载完成", Description: "离线下载的文件已完成处理并验证。", Group: "task", DefaultSeverity: "info"},
+	{Code: "offline.failed", Label: "离线下载失败", Description: "离线下载失败或超时。", Group: "task", DefaultSeverity: "error", DefaultWecom: true},
+	{Code: "offline.cancelled", Label: "离线下载已取消", Description: "离线下载任务已取消。", Group: "task", DefaultSeverity: "info"},
+	{Code: "offline.skipped", Label: "离线下载已跳过", Description: "离线下载目标已存在，已跳过。", Group: "task", DefaultSeverity: "info"},
+	{Code: "offline.unconfirmed", Label: "离线下载待确认", Description: "无法确认网盘任务状态，需要重新查询。", Group: "task", DefaultSeverity: "warning", DefaultWecom: true},
 	{Code: "system.scheduler_failed", Label: "定时巡检失败", Description: "定时任务调度器执行异常。", Group: "system", DefaultSeverity: "error", DefaultWecom: true},
 }
 

@@ -172,6 +172,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks", s.handleListTasks)
 	mux.HandleFunc("GET /api/tasks/{kind}/{id}", s.handleGetTask)
 	mux.HandleFunc("POST /api/tasks/{kind}/{id}/stop", s.handleStopTask)
+	mux.HandleFunc("POST /api/offline/parse", s.handleOfflineParse)
+	mux.HandleFunc("POST /api/offline", s.handleSubmitOffline)
+	mux.HandleFunc("GET /api/offline/active", s.handleOfflineActive)
+	mux.HandleFunc("GET /api/offline/{id}", s.handleGetOffline)
+	mux.HandleFunc("POST /api/offline/{id}/actions", s.handleOfflineAction)
 
 	mux.HandleFunc("GET /api/notifications", s.handleListNotifications)
 	mux.HandleFunc("DELETE /api/notifications", s.handleDeleteNotifications)

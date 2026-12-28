@@ -30,7 +30,7 @@ export function SubscriptionCancelDialog({
   mediaType: "movie" | "tv";
   seasons: CancelableSeason[];
   pending?: boolean;
-  onConfirm: (seasonNumbers: number[]) => void;
+  onConfirm: (seasonNumbers: number[], cancelOffline: boolean) => void;
 }) {
   const cancelableSeasons = useMemo(
     () => seasons.filter((season) => season.status === "active" || season.status === "completed"),
@@ -42,9 +42,13 @@ export function SubscriptionCancelDialog({
     [cancelableSeasons]
   );
   const [selected, setSelected] = useState<number[]>([]);
+  const [cancelOffline, setCancelOffline] = useState(false);
 
   useEffect(() => {
-    if (open) setSelected(allSeasonNumbers);
+    if (open) {
+      setSelected(allSeasonNumbers);
+      setCancelOffline(false);
+    }
   }, [open, allSeasonNumbers]);
 
   const toggleSeason = (seasonNumber: number) => {
@@ -85,6 +89,18 @@ export function SubscriptionCancelDialog({
             ))}
           </div>
         ) : null}
+        <label className="flex cursor-pointer items-start gap-2 rounded-control border border-line bg-surface-inset p-3 text-[13px]">
+          <Checkbox
+            checked={cancelOffline}
+            onCheckedChange={(checked) => setCancelOffline(checked === true)}
+          />
+          <span>
+            <span className="block font-medium">同时取消关联的离线下载</span>
+            <span className="mt-0.5 block text-xs text-ink-muted">
+              不勾选时，已提交的离线下载会继续执行。
+            </span>
+          </span>
+        </label>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={pending}>
             保留订阅
@@ -93,7 +109,7 @@ export function SubscriptionCancelDialog({
             type="button"
             variant="danger"
             disabled={pending || (multiSeason && selected.length === 0)}
-            onClick={() => onConfirm(multiSeason ? selected : allSeasonNumbers)}
+            onClick={() => onConfirm(multiSeason ? selected : allSeasonNumbers, cancelOffline)}
           >
             {pending ? "正在取消…" : multiSeason && selected.length > 0 ? `取消 ${selected.length} 季订阅` : "取消订阅"}
           </Button>
