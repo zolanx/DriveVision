@@ -44,6 +44,7 @@ type MetadataProviderView struct {
 }
 
 type Settings struct {
+	OfflineDownload        OfflineSettings        `json:"offlineDownload"`
 	AppBaseURL             string                 `json:"appBaseUrl"`
 	LibraryRoot            string                 `json:"libraryRoot"`
 	StrmEnabled            bool                   `json:"strmEnabled"`
