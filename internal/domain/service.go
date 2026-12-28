@@ -15,6 +15,7 @@ import (
 	"github.com/zolanx/drivevision/internal/applog"
 	"github.com/zolanx/drivevision/internal/config"
 	"github.com/zolanx/drivevision/internal/netproxy"
+	"github.com/zolanx/drivevision/internal/offline"
 	"github.com/zolanx/drivevision/internal/store"
 	"github.com/zolanx/drivevision/internal/taskgroup"
 )
@@ -42,6 +43,9 @@ type Service struct {
 	Tasks                *taskgroup.Group
 	ImportVerifyRetries  int
 	ImportVerifyInterval time.Duration
+
+	CloudOffline             func(ctx context.Context, accountID int64, action string, req offline.Request) (offline.Result, error)
+	CloudOfflineCapabilities func(ctx context.Context, pluginID string) offline.Capabilities
 
 	runMu      sync.Mutex
 	runCancels map[int64]context.CancelFunc

@@ -1,6 +1,10 @@
 package domain
 
-import "time"
+import (
+	"time"
+
+	"github.com/zolanx/drivevision/internal/offline"
+)
 
 type NamingPart struct {
 	Type  string `json:"type"`
@@ -176,6 +180,7 @@ type DiscoverGroup struct {
 }
 
 type CloudAccountView struct {
+	OfflineDownload         offline.Capabilities  `json:"offlineDownload"`
 	ID                      int64                 `json:"id"`
 	CloudClientID           string                `json:"cloudClientId"`
 	CloudClientName         string                `json:"cloudClientName"`
@@ -211,6 +216,7 @@ type CloudFileCapabilities struct {
 }
 
 type CloudClientView struct {
+	OfflineDownload       offline.Capabilities               `json:"offlineDownload"`
 	ID                    string                             `json:"id"`
 	Name                  string                             `json:"name"`
 	Description           string                             `json:"description"`
