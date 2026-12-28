@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/zolanx/drivevision/internal/offline"
 	"github.com/zolanx/drivevision/internal/store"
 )
 
@@ -32,7 +34,7 @@ type CloudClientDefinition struct {
 
 func builtinCloudClientDefinitions() []CloudClientDefinition {
 	return []CloudClientDefinition{
-		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕、磁力和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": true, "ed2k": true, "subtitleOffline": true, "strm": false}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 115 的完整 Cookie",
+		{ID: "pan115", Name: "115", Description: "115 网盘客户端，提供扫码登录、分享解析、离线字幕和转存能力。", Accent: "#2f7cf6", Mark: "115", ShareHosts: []string{"115.com", "115cdn.com", "anxia.com"}, LoginMethods: []string{"qr", "cookie"}, CredentialTypes: []string{"cookie"}, Capabilities: map[string]bool{"shareLink": true, "magnet": false, "ed2k": false, "subtitleOffline": true, "strm": false}, FileCapabilities: map[string]bool{"browse": true, "move": true, "copy": true, "delete": true, "rename": true}, CredentialHint: "粘贴 115 的完整 Cookie",
 			QRClients: []CloudQRClientView{
 				{ID: "alipaymini", Label: "支付宝小程序（推荐）"},
 				{ID: "wechatmini", Label: "微信小程序"},
@@ -68,6 +70,15 @@ func FindCloudClient(id string) *CloudClientDefinition {
 	return nil
 }
 
+func (s *Service) offlineLabels(ctx context.Context, clientID string, available bool) offline.Capabilities {
+	if available && s.CloudOffline != nil && s.CloudOfflineCapabilities != nil {
+		if caps := s.CloudOfflineCapabilities(ctx, clientID); len(caps.Protocols) > 0 {
+			return caps
+		}
+	}
+	return offline.Capabilities{Protocols: []string{}}
+}
+
 func (s *Service) ListCloudClients(ctx context.Context) ([]CloudClientView, error) {
 	RefreshCloudClientDefinitions(ctx, s.Store)
 	rows, err := s.Store.ListPluginInstallations(ctx)
@@ -97,12 +108,19 @@ func (s *Service) ListCloudClients(ctx context.Context) ([]CloudClientView, erro
 	output := make([]CloudClientView, 0)
 	for _, definition := range CloudClientDefinitions() {
 		count := counts[definition.ID]
+		download := s.offlineLabels(ctx, definition.ID, enabled[definition.ID])
+		capabilities := maps.Clone(definition.Capabilities)
+		if capabilities == nil {
+			capabilities = make(map[string]bool)
+		}
+		capabilities["ed2k"] = download.Supports("ed2k")
+		capabilities["magnet"] = download.Supports("magnet")
 		output = append(output, CloudClientView{
 			ID: definition.ID, Name: definition.Name, Description: definition.Description,
 			Available: true, Enabled: enabled[definition.ID],
 			AccountCount: count[0], ConnectedAccountCount: count[1], ExpiredAccountCount: count[2],
 			LoginMethods: definition.LoginMethods, CredentialTypes: definition.CredentialTypes,
-			Capabilities: definition.Capabilities, Accent: definition.Accent, Mark: definition.Mark,
+			OfflineDownload: download, Capabilities: capabilities, Accent: definition.Accent, Mark: definition.Mark,
 			ShareHosts: definition.ShareHosts, QRClients: definition.QRClients,
 			CredentialHints: definition.CredentialHints,
 		})
@@ -152,6 +170,7 @@ func (s *Service) cloudAccountView(ctx context.Context, row store.CloudAccount, 
 		view.MaskedAccountID = maskAccountID(*row.ExternalAccountID)
 	}
 	view.EffectiveStatus = effectiveStatus(row, view.ClientAvailable && clientEnabled)
+	view.OfflineDownload = s.offlineLabels(ctx, row.CloudClientID, view.EffectiveStatus == "connected")
 	view.FileCapabilities = s.CloudFileCapabilities(ctx, row.CloudClientID)
 	if !clientEnabled {
 		view.FileCapabilities = CloudFileCapabilities{
