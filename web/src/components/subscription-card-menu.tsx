@@ -2,14 +2,18 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   BookOpen,
+  CheckCircle2,
   LoaderCircle,
   MoreVertical,
   RefreshCw,
+  RotateCcw,
   Settings2,
   Trash2
 } from "lucide-react";
 import {
   cancelSubscriptions,
+  ignoreRemaining,
+  restoreIgnored,
   triggerInspection
 } from "@/api";
 import {
@@ -29,6 +33,7 @@ import {
   SubscriptionCancelDialog,
   type CancelableSeason
 } from "@/components/subscription-cancel-dialog";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { useToast } from "@/components/ui/toast";
 
 export function SubscriptionCardMenu({
@@ -37,6 +42,7 @@ export function SubscriptionCardMenu({
   mediaType,
   title,
   active,
+  hasIgnored,
   seasons,
   onChanged
 }: {
@@ -45,14 +51,20 @@ export function SubscriptionCardMenu({
   mediaType: MediaType;
   title: string;
   active: boolean;
+  hasIgnored: boolean;
   seasons: CancelableSeason[];
   onChanged?: () => void;
 }) {
   const toast = useToast();
   const [pending, setPending] = useState(false);
+  const [ignorePending, setIgnorePending] = useState(false);
+  const [restorePending, setRestorePending] = useState(false);
   const [cancelPending, setCancelPending] = useState(false);
+  const [ignoreOpen, setIgnoreOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const identity: MediaIdentity = { metadataSource, mediaType, externalId };
+  const busy =
+    pending || ignorePending || restorePending || cancelPending;
 
   async function inspect() {
     if (!active || pending) return;
@@ -96,6 +108,35 @@ export function SubscriptionCardMenu({
     }
   }
 
+  async function ignore() {
+    if (!active || ignorePending) return;
+    setIgnorePending(true);
+    try {
+      await ignoreRemaining({ metadataSource, externalId, mediaType });
+      setIgnoreOpen(false);
+      toast.success("已忽略剩余未入库的集，订阅已完成。");
+      onChanged?.();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "忽略剩余失败。");
+    } finally {
+      setIgnorePending(false);
+    }
+  }
+
+  async function restore() {
+    if (!hasIgnored || restorePending) return;
+    setRestorePending(true);
+    try {
+      await restoreIgnored({ metadataSource, externalId, mediaType });
+      toast.success("已撤回忽略，订阅恢复为订阅中。");
+      onChanged?.();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "撤回忽略失败。");
+    } finally {
+      setRestorePending(false);
+    }
+  }
+
   return (
     <>
       <DropdownMenu>
@@ -127,7 +168,7 @@ export function SubscriptionCardMenu({
           </DropdownMenuItem>
           <DropdownMenuItem
             className="items-start py-2"
-            disabled={!active || pending}
+            disabled={!active || busy}
             onSelect={() => void inspect()}
           >
             {pending ? (
@@ -142,9 +183,46 @@ export function SubscriptionCardMenu({
             </span>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
+          {active ? (
+            <DropdownMenuItem
+              className="items-start py-2"
+              disabled={busy}
+              onSelect={() => setIgnoreOpen(true)}
+            >
+              {ignorePending ? (
+                <LoaderCircle className="mt-0.5 size-4 animate-spin text-ink-muted" />
+              ) : (
+                <CheckCircle2 className="mt-0.5 size-4 text-ink-muted" />
+              )}
+              <span className="grid gap-0.5">
+                <strong className="text-body font-medium">
+                  {ignorePending ? "忽略中" : "忽略剩余"}
+                </strong>
+              </span>
+            </DropdownMenuItem>
+          ) : null}
+          {hasIgnored ? (
+            <DropdownMenuItem
+              className="items-start py-2"
+              disabled={busy}
+              onSelect={() => void restore()}
+            >
+              {restorePending ? (
+                <LoaderCircle className="mt-0.5 size-4 animate-spin text-ink-muted" />
+              ) : (
+                <RotateCcw className="mt-0.5 size-4 text-ink-muted" />
+              )}
+              <span className="grid gap-0.5">
+                <strong className="text-body font-medium">
+                  {restorePending ? "撤回中" : "撤回忽略"}
+                </strong>
+              </span>
+            </DropdownMenuItem>
+          ) : null}
+          {active || hasIgnored ? <DropdownMenuSeparator /> : null}
           <DropdownMenuItem
             className="items-start py-2 text-danger focus:bg-danger-soft focus:text-danger"
-            disabled={cancelPending}
+            disabled={busy}
             onSelect={() => setCancelOpen(true)}
           >
             {cancelPending ? (
@@ -160,6 +238,17 @@ export function SubscriptionCardMenu({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <ConfirmDialog
+        open={ignoreOpen}
+        onOpenChange={(next) => {
+          if (!ignorePending) setIgnoreOpen(next);
+        }}
+        title={`忽略《${title}》的剩余剧集`}
+        description="将忽略当前作品全部活跃订阅中剩余未入库的集，并结束这些订阅。已入库文件保留。"
+        confirmLabel="忽略剩余"
+        pending={ignorePending}
+        onConfirm={() => void ignore()}
+      />
       <SubscriptionCancelDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}
