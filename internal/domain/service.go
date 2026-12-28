@@ -347,6 +347,7 @@ func (s *Service) GetSettings(ctx context.Context) (*Settings, error) {
 	}
 	get := func(key string) json.RawMessage { return raw[key] }
 	settings := &Settings{
+		OfflineDownload:       readOfflineSettings(get("offlineDownload")),
 		AppBaseURL:            jsonString(get("appBaseUrl"), "http://localhost:8080"),
 		LibraryRoot:           jsonString(get("libraryRoot"), "/DriveVision"),
 		StrmEnabled:           jsonBool(get("strmEnabled"), false),
@@ -502,6 +503,14 @@ func (s *Service) SaveSettings(ctx context.Context, patch map[string]any) (*Sett
 	current, err := s.GetSettings(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if value, ok := patch["offlineDownload"]; ok {
+		raw, err := json.Marshal(value)
+		next := current.OfflineDownload
+		if err != nil || string(raw) == "null" || json.Unmarshal(raw, &next) != nil || !next.valid() {
+			return nil, NewError("VALIDATION_ERROR", "离线下载设置不合法。")
+		}
+		patch["offlineDownload"] = next
 	}
 	if err := validateProxyPatch(*current, patch); err != nil {
 		return nil, err
