@@ -17,21 +17,24 @@ func (c Capabilities) Supports(protocol string) bool {
 }
 
 type Request struct {
-	Protocol   string   `json:"protocol,omitempty"`
-	URL        string   `json:"url,omitempty"`
-	TargetPath string   `json:"targetPath,omitempty"`
-	RemoteID   string   `json:"remoteId,omitempty"`
-	FileIDs    []string `json:"fileIds,omitempty"`
+	ResolvedResourceID string   `json:"-"`
+	Protocol           string   `json:"protocol,omitempty"`
+	URL                string   `json:"url,omitempty"`
+	TargetPath         string   `json:"targetPath,omitempty"`
+	RemoteID           string   `json:"remoteId,omitempty"`
+	FileIDs            []string `json:"fileIds,omitempty"`
 }
 
 type Result struct {
-	RemoteID         string   `json:"remoteId,omitempty"`
-	Status           string   `json:"status,omitempty"`
-	Message          string   `json:"message,omitempty"`
-	Progress         *float64 `json:"progress,omitempty"`
-	Speed            *int64   `json:"speed,omitempty"`
-	RemainingSeconds *int64   `json:"remainingSeconds,omitempty"`
-	Files            []File   `json:"files,omitempty"`
+	UpdatedCredential  string   `json:"-"`
+	ResolvedResourceID string   `json:"-"`
+	RemoteID           string   `json:"remoteId,omitempty"`
+	Status             string   `json:"status,omitempty"`
+	Message            string   `json:"message,omitempty"`
+	Progress           *float64 `json:"progress,omitempty"`
+	Speed              *int64   `json:"speed,omitempty"`
+	RemainingSeconds   *int64   `json:"remainingSeconds,omitempty"`
+	Files              []File   `json:"files,omitempty"`
 }
 
 type File struct {

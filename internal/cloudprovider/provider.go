@@ -246,12 +246,13 @@ func (s *sessionStore) remove(id string) {
 }
 
 type httpRequest struct {
-	client   *http.Client
-	headers  http.Header
-	cookies  string
-	bearer   string
-	referer  string
-	attempts int
+	client          *http.Client
+	headers         http.Header
+	cookies         string
+	bearer          string
+	referer         string
+	attempts        int
+	privateResponse bool
 }
 
 func newHTTPRequest(cookie, bearer string) *httpRequest {
@@ -340,7 +341,9 @@ func (r *httpRequest) json(ctx context.Context, method, address string, body any
 		decoder := json.NewDecoder(bytes.NewReader(raw))
 		decoder.UseNumber()
 		if err := decoder.Decode(out); err != nil {
-			logDecodeFailure(method, address, response.StatusCode, raw, err)
+			if !r.privateResponse {
+				logDecodeFailure(method, address, response.StatusCode, raw, err)
+			}
 			return response.StatusCode, fail("CLOUD_CLIENT_UPSTREAM_ERROR", "上游响应无法解析。")
 		}
 	}

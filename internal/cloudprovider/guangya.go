@@ -59,6 +59,9 @@ func guangyaDeviceID(token string) string {
 
 func (p *guangyaProvider) api(ctx context.Context, credential *guangyaCredential, path string, body map[string]any) (map[string]any, int, error) {
 	client := newHTTPRequest("", credential.AccessToken)
+	if strings.HasPrefix(path, guangyaCollection) {
+		protectOfflineRequest(client)
+	}
 	client.headers.Set("Content-Type", "application/json")
 	client.headers.Set("dt", "4")
 	client.headers.Set("did", credential.DeviceID)
@@ -119,6 +122,12 @@ func (p *guangyaProvider) call(ctx context.Context, credential *guangyaCredentia
 	}
 	if status == 429 {
 		return nil, "", fail("RATE_LIMITED", "光鸭接口触发限流，请稍后重试。")
+	}
+	if strings.HasPrefix(path, guangyaCollection) {
+		if err := offlineResponseError(status, stringValue(payload["code"]), "光鸭"); err != nil {
+			return nil, "", err
+		}
+		return mapValue(payload["data"]), "", nil
 	}
 	message := firstString(payload["msg"], payload["message"])
 	success := (code == 0) && (message == "" || strings.EqualFold(message, "success"))

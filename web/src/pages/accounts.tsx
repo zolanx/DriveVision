@@ -1,3 +1,4 @@
+import { usePageActive } from "@/lib/page-lifecycle";
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -70,6 +71,7 @@ export default function AccountsPage() {
   const [qr, setQr] = useState<Record<string, unknown> | null>(null);
   const [qrStatus, setQrStatus] = useState<QrStatus>("idle");
   const [credential, setCredential] = useState("");
+  const pageActive = usePageActive();
   const [displayName, setDisplayName] = useState("");
   const pollingRef = useRef<number | null>(null);
   const activeSessionRef = useRef<string | null>(null);
@@ -83,7 +85,7 @@ export default function AccountsPage() {
         setClients(clientResult.clients ?? []);
         setAccounts(accountResult ?? []);
         const nextOrder = normalizeOrder(clientResult.order, accountResult ?? []);
-        setOrder(nextOrder);
+        setOrder(current => JSON.stringify(current) === JSON.stringify(savedOrder) ? nextOrder : current);
         setSavedOrder(nextOrder);
       })
       .catch((caught) => setError(caught instanceof Error ? caught.message : "加载失败"))
@@ -91,9 +93,10 @@ export default function AccountsPage() {
   };
 
   useEffect(() => {
-    load();
-    return () => stopPolling();
-  }, []);
+    if (pageActive) load();
+  }, [pageActive]);
+
+  useEffect(() => () => stopPolling(), []);
 
   const definition = loginClient;
   const canQr = definition?.loginMethods.includes("qr") ?? false;
@@ -270,7 +273,7 @@ export default function AccountsPage() {
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h2 className="m-0 text-[15px] font-semibold">网盘客户端</h2>
-                <p className="mb-0 mt-1 text-xs text-ink-muted">点击客户端卡片登录。启用或禁用客户端请前往插件页。</p>
+                <p className="mb-0 mt-1 text-xs text-ink-muted">点击客户端卡片登录。光鸭和 123 的离线下载可在插件页按协议开启。</p>
               </div>
               <a className="text-xs text-ink-muted hover:text-ink" href="/plugins">
                 插件页
@@ -638,16 +641,19 @@ function AccountCard({
             <span>{account.cloudClientName || account.cloudClientId}</span>
           </div>
           {account.offlineDownload?.protocols?.length ? (
-            <div className="mt-1 flex flex-wrap gap-1">
-              {account.offlineDownload.protocols.map((protocol) => (
-                <span
-                  key={protocol}
-                  className="rounded-chip border border-line px-1.5 py-0.5 text-[10px] text-ink-muted"
-                >
-                  {protocol === "ed2k" ? "ED2K" : "Magnet"}
-                </span>
-              ))}
-            </div>
+            <details className="mt-1 text-[11px] text-ink-muted">
+              <summary className="cursor-pointer">
+                离线下载 · {account.offlineDownload.protocols.map((protocol) => protocol === "ed2k" ? "ED2K" : "Magnet").join(" / ")}
+              </summary>
+              <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                <dt>下载进度</dt><dd>{account.offlineDownload.progress ? "支持" : "仅任务状态"}</dd>
+                {account.offlineDownload.protocols.includes("magnet") && (
+                  <><dt>磁力合集</dt><dd>{account.offlineDownload.fileSelection ? "支持下载前选取" : "下载后筛选"}</dd></>
+                )}
+                <dt>远端取消</dt><dd>{account.offlineDownload.cancel ? "支持" : "暂不支持"}</dd>
+                <dt>记录清理</dt><dd>{account.offlineDownload.removeTask ? "支持" : "暂不支持"}</dd>
+              </dl>
+            </details>
           ) : null}
         </div>
       </div>

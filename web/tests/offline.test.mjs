@@ -49,6 +49,23 @@ async function openPage(t, path, responses, pageOptions) {
   return page;
 }
 
+test("F33 账号展示实际协议与可用操作", async t => {
+  const page = await openPage(t, "/accounts", {
+    "GET /api/cloud-clients": [],
+    "GET /api/cloud-accounts": [{
+      ...account,
+      cloudClientId: "pan123",
+      cloudClientName: "123 云盘",
+      offlineDownload: { protocols: ["magnet"], fileSelection: true, cancel: true, progress: true, removeTask: true }
+    }]
+  });
+  const detail = page.locator("details").filter({ hasText: "离线下载" });
+  await detail.locator("summary").click();
+  assert.equal(await detail.locator("summary").innerText(), "离线下载 · Magnet");
+  assert.match(await detail.innerText(), /支持下载前选取/);
+  assert.match(await detail.innerText(), /远端取消\s+支持/);
+});
+
 test("A15 顶栏显示下载数，空行、重复和错误行不会计入可提交数", async t => {
   let parsed;
   const page = await openPage(t, "/search", {

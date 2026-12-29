@@ -46,9 +46,10 @@ type Service struct {
 	ImportVerifyRetries     int
 	ImportVerifyInterval    time.Duration
 
-	CloudOffline             func(ctx context.Context, accountID int64, action string, req offline.Request) (offline.Result, error)
-	CloudOfflineCapabilities func(ctx context.Context, pluginID string) offline.Capabilities
-	doubanBaseURL            string
+	CloudOffline                func(ctx context.Context, accountID int64, action string, req offline.Request) (offline.Result, error)
+	ExistingOfflineCapabilities func(ctx context.Context, pluginID string) offline.Capabilities
+	CloudOfflineCapabilities    func(ctx context.Context, pluginID string) offline.Capabilities
+	doubanBaseURL               string
 
 	runMu      sync.Mutex
 	runCancels map[int64]context.CancelFunc

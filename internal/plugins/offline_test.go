@@ -104,3 +104,35 @@ var testOfflineLinks = map[string]string{
 	"ed2k":   "ed2k://|file|video.mkv|128|0123456789abcdef0123456789abcdef|/",
 	"magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
 }
+
+func TestPreviewOfflineProtocols(t *testing.T) {
+	ctx := t.Context()
+	m, _, _ := testManager(t)
+	if err := m.SeedBuiltins(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"guangya", "pan123"} {
+		if len(m.CloudOfflineCapabilities(ctx, id).Protocols) != 0 {
+			t.Fatalf("%s enabled before opt-in", id)
+		}
+		if _, err := m.UpdateConfig(ctx, id, map[string]any{"offlineMagnet": true}); err != nil {
+			t.Fatal(err)
+		}
+		caps := m.CloudOfflineCapabilities(ctx, id)
+		if !caps.Supports("magnet") || caps.Supports("ed2k") || !caps.FileSelection || !caps.Progress {
+			t.Fatalf("%s: %+v", id, caps)
+		}
+		if _, err := m.UpdateConfig(ctx, id, map[string]any{"offlineMagnet": false}); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.CloudOfflineCapabilities(ctx, id).Protocols) != 0 || !m.ExistingOfflineCapabilities(ctx, id).Supports("magnet") {
+			t.Fatalf("%s existing tasks lost after opting out", id)
+		}
+	}
+	if _, err := m.UpdateConfig(ctx, "guangya", map[string]any{"offlineED2K": true}); err != nil {
+		t.Fatal(err)
+	}
+	if caps := m.CloudOfflineCapabilities(ctx, "guangya"); !caps.Supports("ed2k") || caps.Supports("magnet") {
+		t.Fatalf("%+v", caps)
+	}
+}

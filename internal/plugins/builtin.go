@@ -69,6 +69,12 @@ var builtinPlugins = []builtinPlugin{
 
 func builtinManifest(item builtinPlugin) Manifest {
 	configFields := item.config
+	if item.id == "guangya" || item.id == "pan123" {
+		configFields = []ConfigField{{Key: "offlineMagnet", Label: "磁力离线下载（试用）", Type: "boolean", DefaultValue: false, Help: "启用后适用于该网盘的所有已连接账号，包括自动巡检。实际可用性取决于账号权益和剩余额度。"}}
+		if item.id == "guangya" {
+			configFields = append(configFields, ConfigField{Key: "offlineED2K", Label: "ED2K 离线下载（试用）", Type: "boolean", DefaultValue: false, Help: "使用光鸭账号的云添加额度，适用于手动下载与巡检。"})
+		}
+	}
 	if item.capability == "metadata-provider" {
 		configFields = metadataProviderConfigFields(item.id)
 	}

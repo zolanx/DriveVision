@@ -174,7 +174,7 @@ func (s *Service) advanceOffline(ctx context.Context, item *store.OfflineItem, c
 }
 
 func (s *Service) advanceOfflineRemote(ctx context.Context, item *store.OfflineItem, create bool, settings *Settings) {
-	caps, err := s.offlineAccount(ctx, item.AccountID)
+	caps, err := s.offlineAccountCapabilities(ctx, item.AccountID, !create)
 	if err != nil || !caps.Supports(item.Protocol) {
 		if create {
 			finishOffline(item, "failed", "NO_COMPATIBLE_CLOUD_ACCOUNT", "账号或协议不可用")
@@ -208,13 +208,14 @@ func (s *Service) advanceOfflineRemote(ctx context.Context, item *store.OfflineI
 		}
 		req.URL = urlValue
 	}
-	if create && caps.FileSelection {
+	if create && caps.FileSelection && item.Mode != "download" {
 		resolved, resolveErr := s.CloudOffline(ctx, item.AccountID, "resolve", offline.Request{
 			Protocol: item.Protocol, URL: req.URL, TargetPath: item.StagingPath,
 		})
 		if resolveErr == nil && len(resolved.Files) > 0 {
 			if ids, selectErr := s.SelectOfflineFiles(ctx, *item, resolved.Files); selectErr == nil && len(ids) > 0 {
 				req.FileIDs = ids
+				req.ResolvedResourceID = resolved.ResolvedResourceID
 			}
 		}
 	}
@@ -300,7 +301,7 @@ func (s *Service) tryRemoveOfflineRecord(ctx context.Context, item *store.Offlin
 	if s.CloudOffline == nil || item.RemoteID == "" {
 		return
 	}
-	caps, err := s.offlineAccount(ctx, item.AccountID)
+	caps, err := s.offlineAccountCapabilities(ctx, item.AccountID, true)
 	if err != nil || !caps.RemoveTask {
 		return
 	}
@@ -321,7 +322,7 @@ func (s *Service) advanceOfflineCancel(ctx context.Context, item *store.OfflineI
 		offlineBackoff(item, settings, "unconfirmed", "无法确认网盘任务是否已停止", "CLOUD_CLIENT_NOT_SUPPORTED")
 		return
 	}
-	caps, capErr := s.offlineAccount(ctx, item.AccountID)
+	caps, capErr := s.offlineAccountCapabilities(ctx, item.AccountID, true)
 	if item.RemoteID == "" {
 		if item.Status == "cancelling" && !item.RemoteCreated && item.StopReason != "" {
 			// The item was cancelled before it was ever submitted.

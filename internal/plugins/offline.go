@@ -2,12 +2,14 @@ package plugins
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 
 	"github.com/zolanx/drivevision/internal/cloudprovider"
 	"github.com/zolanx/drivevision/internal/domain"
 	"github.com/zolanx/drivevision/internal/offline"
+	"github.com/zolanx/drivevision/internal/store"
 )
 
 type offlineClient struct {
@@ -18,7 +20,7 @@ type offlineClient struct {
 	resolve  []string
 }
 
-func (m *Manager) offlineClient(ctx context.Context, pluginID string) offlineClient {
+func (m *Manager) offlineClient(ctx context.Context, pluginID string, existing bool) offlineClient {
 	row, err := m.Get(ctx, pluginID)
 	if err != nil || !row.Enabled || row.Status != "installed" {
 		return offlineClient{}
@@ -36,6 +38,22 @@ func (m *Manager) offlineClient(ctx context.Context, pluginID string) offlineCli
 	}
 	caps := provider.OfflineCapabilities()
 	caps.Protocols = supportedProtocols(caps)
+	// Turning off preview protocols stops new submissions, but the worker must still reconcile existing tasks.
+	if !existing && (pluginID == "guangya" || pluginID == "pan123") {
+		var settings struct {
+			Magnet bool `json:"offlineMagnet"`
+			ED2K   bool `json:"offlineED2K"`
+		}
+		if json.Unmarshal([]byte(row.Config), &settings) != nil {
+			return offlineClient{}
+		}
+		if !settings.Magnet {
+			caps.FileSelection = false
+		}
+		caps.Protocols = slices.DeleteFunc(caps.Protocols, func(protocol string) bool {
+			return protocol == "magnet" && !settings.Magnet || protocol == "ed2k" && !settings.ED2K
+		})
+	}
 	if len(caps.Protocols) == 0 {
 		return offlineClient{}
 	}
@@ -57,9 +75,13 @@ func supportedProtocols(caps offline.Capabilities) []string {
 }
 
 func (m *Manager) CloudOfflineCapabilities(ctx context.Context, pluginID string) offline.Capabilities {
-	caps := m.offlineClient(ctx, pluginID).caps
+	caps := m.offlineClient(ctx, pluginID, false).caps
 	caps.Protocols = slices.Clone(caps.Protocols)
 	return caps
+}
+
+func (m *Manager) ExistingOfflineCapabilities(ctx context.Context, pluginID string) offline.Capabilities {
+	return m.offlineClient(ctx, pluginID, true).caps
 }
 
 func (c offlineClient) allows(action string, req offline.Request) bool {
@@ -108,7 +130,7 @@ func (m *Manager) CloudOffline(ctx context.Context, accountID int64, action stri
 	if err != nil || accountID <= 0 || account.Status != "connected" || credential == "" {
 		return offline.Result{}, domain.NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "指定的网盘账号不可用。")
 	}
-	client := m.offlineClient(ctx, account.CloudClientID)
+	client := m.offlineClient(ctx, account.CloudClientID, action == "status" || action == "cancel" || action == "remove")
 	if !client.allows(action, req) {
 		return offline.Result{}, domain.NewError("CLOUD_CLIENT_NOT_SUPPORTED", "网盘客户端不支持此离线操作或参数无效。")
 	}
@@ -116,5 +138,18 @@ func (m *Manager) CloudOffline(ctx context.Context, accountID int64, action stri
 		return m.invokeOfflineWASM(ctx, client, accountID, action, req)
 	}
 	result, err := client.native.Offline(ctx, credential, action, req)
+	if result.UpdatedCredential != "" {
+		encrypted, encryptErr := m.service.Encrypt(result.UpdatedCredential)
+		result.UpdatedCredential = ""
+		if encryptErr == nil {
+			// A concurrent reconnect may have replaced this session.
+			encryptErr = m.store.DB.WithContext(ctx).Model(&store.CloudAccount{}).
+				Where("id = ? AND credential_encrypted = ?", account.ID, account.CredentialEncrypted).
+				Update("credential_encrypted", encrypted).Error
+		}
+		if encryptErr != nil && m.logger != nil {
+			m.logger.Warn("保存离线下载会话失败", "accountId", accountID)
+		}
+	}
 	return result, providerError(err)
 }

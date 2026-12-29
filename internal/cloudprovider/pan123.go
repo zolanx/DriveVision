@@ -78,6 +78,12 @@ func (p *pan123Provider) call(ctx context.Context, client *httpRequest, method, 
 	if code == 401 || code == 20101 || status == 401 {
 		return nil, fail("CLOUD_CLIENT_AUTH_EXPIRED", "123 登录已失效，请重新登录。")
 	}
+	if client.privateResponse && strings.Contains(path, "/offline_download/") {
+		if err := offlineResponseError(status, payload.Code.String(), "123"); err != nil {
+			return nil, err
+		}
+		return payload.Data, nil
+	}
 	if code != 0 {
 		message := firstString(payload.Message, payload.Msg)
 		if shareRequest {

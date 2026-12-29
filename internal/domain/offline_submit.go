@@ -38,12 +38,21 @@ func (s *Service) ActiveOfflineEpisodes(ctx context.Context, mediaType, external
 }
 
 func (s *Service) offlineAccount(ctx context.Context, id int64) (offline.Capabilities, error) {
+	return s.offlineAccountCapabilities(ctx, id, false)
+}
+
+func (s *Service) offlineAccountCapabilities(ctx context.Context, id int64, existing bool) (offline.Capabilities, error) {
 	var account store.CloudAccount
 	if err := s.Store.DB.WithContext(ctx).Select("id", "cloud_client_id", "status").First(&account, id).Error; err != nil {
 		return offline.Capabilities{}, err
 	}
 	enabled := account.Status == "connected" && s.clientEnabled(ctx, account.CloudClientID)
-	caps := s.offlineLabels(ctx, account.CloudClientID, enabled)
+	var caps offline.Capabilities
+	if existing && enabled && s.ExistingOfflineCapabilities != nil {
+		caps = s.ExistingOfflineCapabilities(ctx, account.CloudClientID)
+	} else {
+		caps = s.offlineLabels(ctx, account.CloudClientID, enabled)
+	}
 	files := s.CloudFileCapabilities(ctx, account.CloudClientID)
 	if len(caps.Protocols) == 0 || !files.Browse || !files.Move || !files.Delete {
 		return offline.Capabilities{}, NewError("NO_COMPATIBLE_CLOUD_ACCOUNT", "需要已连接且支持离线下载、列盘、移动和清理临时文件的网盘账号。")
