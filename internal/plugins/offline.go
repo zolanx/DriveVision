@@ -12,6 +12,10 @@ import (
 	"github.com/zolanx/drivevision/internal/store"
 )
 
+func previewOfflineClient(id string) bool {
+	return id == "quark" || id == "uc" || id == "pan123" || id == "guangya"
+}
+
 type offlineClient struct {
 	caps     offline.Capabilities
 	native   cloudprovider.OfflineProvider
@@ -39,7 +43,7 @@ func (m *Manager) offlineClient(ctx context.Context, pluginID string, existing b
 	caps := provider.OfflineCapabilities()
 	caps.Protocols = supportedProtocols(caps)
 	// Turning off preview protocols stops new submissions, but the worker must still reconcile existing tasks.
-	if !existing && (pluginID == "guangya" || pluginID == "pan123") {
+	if !existing && previewOfflineClient(pluginID) {
 		var settings struct {
 			Magnet bool `json:"offlineMagnet"`
 			ED2K   bool `json:"offlineED2K"`

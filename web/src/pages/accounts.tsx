@@ -273,7 +273,7 @@ export default function AccountsPage() {
             <div className="mb-4 flex items-start justify-between gap-3">
               <div>
                 <h2 className="m-0 text-[15px] font-semibold">网盘客户端</h2>
-                <p className="mb-0 mt-1 text-xs text-ink-muted">点击客户端卡片登录。光鸭和 123 的离线下载可在插件页按协议开启。</p>
+                <p className="mb-0 mt-1 text-xs text-ink-muted">点击客户端卡片登录。夸克、UC、光鸭和 123 的离线下载可在插件页按协议开启。</p>
               </div>
               <a className="text-xs text-ink-muted hover:text-ink" href="/plugins">
                 插件页

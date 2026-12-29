@@ -111,7 +111,7 @@ func TestPreviewOfflineProtocols(t *testing.T) {
 	if err := m.SeedBuiltins(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"guangya", "pan123"} {
+	for _, id := range []string{"guangya", "pan123", "quark", "uc"} {
 		if len(m.CloudOfflineCapabilities(ctx, id).Protocols) != 0 {
 			t.Fatalf("%s enabled before opt-in", id)
 		}
@@ -134,5 +134,8 @@ func TestPreviewOfflineProtocols(t *testing.T) {
 	}
 	if caps := m.CloudOfflineCapabilities(ctx, "guangya"); !caps.Supports("ed2k") || caps.Supports("magnet") {
 		t.Fatalf("%+v", caps)
+	}
+	if len(m.CloudOfflineCapabilities(ctx, "tianyi").Protocols) != 0 {
+		t.Fatal("tianyi has no verified native offline implementation")
 	}
 }

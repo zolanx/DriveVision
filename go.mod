@@ -8,6 +8,7 @@ require (
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/tetratelabs/wazero v1.12.0
 	github.com/wailsapp/wails/v3 v3.2.0
+	github.com/yinzhenyu/qrypt v0.6.1
 	golang.org/x/crypto v0.62.0
 	golang.org/x/sys v0.51.0
 	gorm.io/driver/postgres v1.6.3
@@ -36,8 +37,12 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
+	golang.org/x/time v0.8.0 // indirect
+	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	modernc.org/libc v1.67.6 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.44.3 // indirect
 )
+
+replace github.com/yinzhenyu/qrypt => github.com/yinzhenyu-su/qrypt v0.6.1
