@@ -11,6 +11,7 @@ import { AppShell } from "./components/app-shell";
 import AccountsPage from "./pages/accounts";
 import CalendarPage from "./pages/calendar";
 import DiscoverPage from "./pages/discover";
+import ExplorePage from "./pages/explore";
 import LibraryPage from "./pages/library";
 import LoginPage from "./pages/login";
 import LogsPage from "./pages/logs";
@@ -115,6 +116,7 @@ export default function App() {
                 <Routes>
                   <Route path="/" element={<Navigate to="/discover" replace />} />
                   <Route path="/discover" element={<DiscoverPage />} />
+                  <Route path="/explore" element={<ExplorePage />} />
                   <Route path="/search" element={<SearchPage />} />
                   <Route path="/subscriptions" element={<SubscriptionsPage />} />
                   <Route path="/subscription" element={<SubscriptionPage />} />

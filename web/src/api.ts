@@ -240,6 +240,40 @@ export interface DiscoverGroup {
   items: MetadataSummary[];
 }
 
+export interface ExploreFilters {
+  mediaType: "movie" | "tv";
+  sort: string;
+  genres: number[];
+  language: string;
+  minRating: number;
+  minVotes: number;
+}
+
+export interface ExplorePage {
+  items: MetadataSummary[];
+  page: number;
+  totalPages: number;
+  totalResults: number;
+}
+
+export interface ExploreOption {
+  value: string;
+  label: string;
+}
+
+export interface ExploreOptions {
+  mediaTypes: ExploreOption[];
+  sorts: ExploreOption[];
+  languages: ExploreOption[];
+  genres: Array<{ id: number; name: string }>;
+  defaults: {
+    mediaType: "movie" | "tv";
+    sort: string;
+    minRating: number;
+    minVotes: number;
+  };
+}
+
 export interface SubscriptionSeason {
   seasonNumber: number;
   subscriptionStatus: string | null;
@@ -952,6 +986,29 @@ export const getDashboard = () =>
 
 export const discover = (source?: string) =>
   get<{ groups: DiscoverGroup[] }>(`/api/metadata/discover${source ? `?source=${encodeURIComponent(source)}` : ""}`);
+
+export const exploreMetadata = (
+  filters: ExploreFilters,
+  source = "tmdb",
+  page = 1
+) => {
+  const params = new URLSearchParams({
+    source,
+    mediaType: filters.mediaType,
+    sort: filters.sort,
+    minRating: String(filters.minRating),
+    minVotes: String(filters.minVotes),
+    page: String(page)
+  });
+  if (filters.genres.length) params.set("genres", filters.genres.join(","));
+  if (filters.language) params.set("language", filters.language);
+  return get<ExplorePage>(`/api/metadata/explore?${params}`);
+};
+
+export const exploreOptions = (source = "tmdb", mediaType: "movie" | "tv" = "movie") => {
+  const params = new URLSearchParams({ source, mediaType });
+  return get<ExploreOptions>(`/api/metadata/explore/options?${params}`);
+};
 
 export const searchMetadata = (query: string, source?: string, page = 1) => {
   const params = new URLSearchParams({ query, page: String(page) });

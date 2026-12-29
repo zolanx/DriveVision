@@ -48,6 +48,8 @@ var apiRouteContracts = []routeContract{
 	{http.MethodGet, "/api/catalog/tmdb/tv/1", http.StatusUnauthorized},
 	{http.MethodGet, "/api/metadata/search", http.StatusUnauthorized},
 	{http.MethodGet, "/api/metadata/discover", http.StatusUnauthorized},
+	{http.MethodGet, "/api/metadata/explore", http.StatusUnauthorized},
+	{http.MethodGet, "/api/metadata/explore/options", http.StatusUnauthorized},
 	{http.MethodGet, "/api/metadata/detail", http.StatusUnauthorized},
 	{http.MethodGet, "/api/metadata/season", http.StatusUnauthorized},
 	{http.MethodGet, "/api/metadata/image", http.StatusUnauthorized},
@@ -121,8 +123,8 @@ var apiRouteContracts = []routeContract{
 func TestAPIRouteContracts(t *testing.T) {
 	server, _ := testServer(t)
 	client := server.Client()
-	if len(apiRouteContracts) != 104 {
-		t.Fatalf("route contract count = %d, want 104", len(apiRouteContracts))
+	if len(apiRouteContracts) != 106 {
+		t.Fatalf("route contract count = %d, want 106", len(apiRouteContracts))
 	}
 	for _, route := range apiRouteContracts {
 		request, err := http.NewRequest(route.method, server.URL+route.path, nil)

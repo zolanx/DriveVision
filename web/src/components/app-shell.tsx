@@ -18,6 +18,7 @@ import {
   ScrollText,
   Search,
   Settings,
+  Telescope,
   UserRound,
   X
 } from "lucide-react";
@@ -59,6 +60,7 @@ const primaryGroups = [
     title: "发现",
     items: [
       { to: "/discover", label: "推荐", icon: Compass },
+      { to: "/explore", label: "探索", icon: Telescope },
       { to: "/search", label: "搜索", icon: Search }
     ]
   },

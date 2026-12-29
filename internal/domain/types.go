@@ -179,6 +179,43 @@ type DiscoverGroup struct {
 	Items []MetadataSummary `json:"items"`
 }
 
+type ExploreQuery struct {
+	MediaType string
+	Sort      string
+	GenreIDs  []int
+	Language  string
+	MinRating float64
+	MinVotes  int
+	Page      int
+}
+
+type ExplorePage struct {
+	Items        []MetadataSummary `json:"items"`
+	Page         int               `json:"page"`
+	TotalPages   int               `json:"totalPages"`
+	TotalResults int               `json:"totalResults"`
+}
+
+type ExploreOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type ExploreDefaults struct {
+	MediaType string  `json:"mediaType"`
+	Sort      string  `json:"sort"`
+	MinRating float64 `json:"minRating"`
+	MinVotes  int     `json:"minVotes"`
+}
+
+type ExploreOptions struct {
+	MediaTypes []ExploreOption `json:"mediaTypes"`
+	Sorts      []ExploreOption `json:"sorts"`
+	Languages  []ExploreOption `json:"languages"`
+	Genres     []Genre         `json:"genres"`
+	Defaults   ExploreDefaults `json:"defaults"`
+}
+
 type CloudAccountView struct {
 	OfflineDownload         offline.Capabilities  `json:"offlineDownload"`
 	ID                      int64                 `json:"id"`

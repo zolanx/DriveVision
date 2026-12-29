@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,6 +49,93 @@ func (s *Server) handleMetadataDiscover(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
+}
+
+func (s *Server) handleMetadataExplore(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticate(w, r) {
+		return
+	}
+	query, err := parseExploreQuery(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	page, err := s.service.ExploreMetadata(r.Context(), exploreSource(r), query)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) handleMetadataExploreOptions(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticate(w, r) {
+		return
+	}
+	options, err := s.service.ExploreOptions(
+		r.Context(),
+		exploreSource(r),
+		strings.TrimSpace(r.URL.Query().Get("mediaType")),
+	)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, options)
+}
+
+func exploreSource(r *http.Request) string {
+	source := strings.TrimSpace(r.URL.Query().Get("source"))
+	if source != "" {
+		return source
+	}
+	return "tmdb"
+}
+
+func parseExploreQuery(r *http.Request) (domain.ExploreQuery, error) {
+	values := r.URL.Query()
+	query := domain.ExploreQuery{
+		MediaType: strings.TrimSpace(values.Get("mediaType")),
+		Sort:      strings.TrimSpace(values.Get("sort")),
+		Language:  strings.TrimSpace(values.Get("language")),
+		MinVotes:  10,
+		Page:      1,
+	}
+	if value := strings.TrimSpace(values.Get("page")); value != "" {
+		page, err := strconv.Atoi(value)
+		if err != nil {
+			return domain.ExploreQuery{}, fmt.Errorf("页码必须是整数。")
+		}
+		query.Page = page
+	}
+	if value := strings.TrimSpace(values.Get("minVotes")); value != "" {
+		minVotes, err := strconv.Atoi(value)
+		if err != nil {
+			return domain.ExploreQuery{}, fmt.Errorf("最低评价人数必须是整数。")
+		}
+		query.MinVotes = minVotes
+	}
+	if value := strings.TrimSpace(values.Get("minRating")); value != "" {
+		minRating, err := strconv.ParseFloat(value, 64)
+		if err != nil {
+			return domain.ExploreQuery{}, fmt.Errorf("最低评分必须是数字。")
+		}
+		query.MinRating = minRating
+	}
+	for _, value := range values["genres"] {
+		for _, raw := range strings.Split(value, ",") {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			id, err := strconv.Atoi(raw)
+			if err != nil {
+				return domain.ExploreQuery{}, fmt.Errorf("风格 ID 必须是整数。")
+			}
+			query.GenreIDs = append(query.GenreIDs, id)
+		}
+	}
+	return query, nil
 }
 
 func (s *Server) handleMetadataDetail(w http.ResponseWriter, r *http.Request) {

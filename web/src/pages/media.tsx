@@ -49,6 +49,7 @@ export default function MediaPage() {
       identity={parsed.identity}
       from={params.get("from") ?? ""}
       q={params.get("q") ?? ""}
+      explore={params.get("explore") ?? ""}
     />
   );
 }
@@ -56,11 +57,13 @@ export default function MediaPage() {
 function MediaDetailView({
   identity,
   from,
-  q
+  q,
+  explore
 }: {
   identity: MediaIdentity;
   from: string;
   q: string;
+  explore: string;
 }) {
   const [detail, setDetail] = useState<MetadataDetail | null>(null);
   const [status, setStatus] = useState<MediaStatus | null>(null);
@@ -72,6 +75,8 @@ function MediaDetailView({
   const backLink =
     from === "discover"
       ? { href: "/discover", label: "返回推荐" }
+      : from === "explore"
+        ? { href: explore ? `/explore?${explore}` : "/explore", label: "返回探索" }
       : { href: searchHref, label: "返回搜索" };
 
   useEffect(() => {

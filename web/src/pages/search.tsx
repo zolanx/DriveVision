@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { Search as SearchIcon } from "lucide-react";
 import {
   getSettings,
@@ -11,31 +11,16 @@ import {
 } from "../api";
 import { ErrorBox, Loading } from "../ui";
 import { EmptyState } from "@/components/ui/empty-state";
-import { SubscriptionHeart } from "@/components/subscription-heart";
+import {
+  SearchResultCard,
+  statusKey,
+  type SearchResultItem
+} from "@/components/search-result-card";
 import {
   mediaDetailHref,
-  mediaTypeLabel,
   stripSeasonQualifier,
-  type MediaIdentity,
-  type MediaType
+  type MediaIdentity
 } from "@/lib/media-routes";
-
-interface SearchResultItem {
-  key: string;
-  identity: MediaIdentity;
-  href: string;
-  title: string;
-  year: number | null;
-  mediaType: MediaType;
-  posterUrl: string | null;
-  rating: string | null;
-  metadataSource: string;
-  externalId: string;
-  subscribed: boolean;
-  fullyIngested: boolean;
-  subscribedSeasons: number[];
-  canSubscribe: boolean;
-}
 
 interface SearchSourceTab {
   source: string;
@@ -310,73 +295,6 @@ export default function SearchPage() {
   );
 }
 
-function SearchResultCard({
-  item,
-  onChanged
-}: {
-  item: SearchResultItem;
-  onChanged: () => void;
-}) {
-  const seasonLabel = item.subscribedSeasons
-    .map((season) => `S${season}`)
-    .join(" · ");
-  return (
-    <article className="search-poster-card">
-      <div className="search-poster-frame">
-        <Link
-          to={item.href}
-          className="search-poster-cover-link"
-          aria-label={`查看《${item.title}》详情`}
-        >
-          {item.posterUrl ? (
-            <img
-              src={item.posterUrl}
-              alt=""
-              loading="lazy"
-              referrerPolicy="no-referrer"
-            />
-          ) : (
-            <div className="poster-placeholder">{item.title.slice(0, 1)}</div>
-          )}
-        </Link>
-        <span className="search-poster-type">
-          {mediaTypeLabel(item.mediaType)}
-        </span>
-        {item.rating ? (
-          <span className="search-poster-rating" title={`${item.rating} / 10`}>
-            {item.rating}
-          </span>
-        ) : null}
-        {item.mediaType === "tv" &&
-        item.subscribed &&
-        !item.fullyIngested &&
-        seasonLabel ? (
-          <span className="search-poster-seasons" title={seasonLabel}>
-            {seasonLabel}
-          </span>
-        ) : null}
-        {item.canSubscribe ? (
-          <SubscriptionHeart
-            metadataSource={item.metadataSource}
-            externalId={item.externalId}
-            mediaType={item.mediaType}
-            title={item.title}
-            subscribed={item.subscribed}
-            fullyIngested={item.fullyIngested}
-            overlay
-            className="search-poster-heart"
-            onChanged={onChanged}
-          />
-        ) : null}
-      </div>
-      <Link to={item.href} className="search-poster-caption">
-        <h2 className="search-poster-title">{item.title}</h2>
-        <div className="search-poster-meta">{item.year ?? "年份未知"}</div>
-      </Link>
-    </article>
-  );
-}
-
 function SearchStart() {
   return (
     <section className="search-start" aria-label="开始搜索">
@@ -388,12 +306,4 @@ function SearchStart() {
       <p>请使用顶部搜索框搜索。</p>
     </section>
   );
-}
-
-function statusKey(identity: {
-  metadataSource: string;
-  mediaType: string;
-  externalId: string;
-}) {
-  return `${identity.metadataSource}\u0000${identity.mediaType}\u0000${identity.externalId}`;
 }
