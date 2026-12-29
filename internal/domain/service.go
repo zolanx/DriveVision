@@ -21,31 +21,34 @@ import (
 )
 
 type Service struct {
-	Store                *store.Store
-	Config               *config.Config
-	Logger               *slog.Logger
-	CloudTransfer        CloudTransferFunc
-	CloudValidate        CloudValidateFunc
-	CloudList            CloudListFunc
-	CloudMove            CloudMoveFunc
-	CloudCopy            CloudCopyFunc
-	CloudDelete          CloudDeleteFunc
-	CloudRename          CloudRenameFunc
-	CloudCapabilities    CloudCapabilitiesFunc
-	ImportSearchMetadata func(ctx context.Context, query string) ([]MetadataSummary, error)
-	ImportMetadataDetail func(ctx context.Context, mediaType, externalID string) (*MetadataDetail, error)
-	ImportMetadataSeason func(ctx context.Context, externalID string, seasonNumber int) ([]MetadataEpisode, error)
-	PluginNotification   PluginNotificationFunc
-	NotificationObserver func(NotificationView)
-	ResourceSearch       ResourceSearchFunc
-	HTTPClient           *http.Client
-	Logs                 *applog.Writer
-	Tasks                *taskgroup.Group
-	ImportVerifyRetries  int
-	ImportVerifyInterval time.Duration
+	Store                   *store.Store
+	Config                  *config.Config
+	Logger                  *slog.Logger
+	CloudTransfer           CloudTransferFunc
+	CloudValidate           CloudValidateFunc
+	CloudList               CloudListFunc
+	CloudMove               CloudMoveFunc
+	CloudCopy               CloudCopyFunc
+	CloudDelete             CloudDeleteFunc
+	CloudRename             CloudRenameFunc
+	CloudCapabilities       CloudCapabilitiesFunc
+	ImportSearchMetadata    func(ctx context.Context, query string) ([]MetadataSummary, error)
+	ImportMetadataDetail    func(ctx context.Context, mediaType, externalID string) (*MetadataDetail, error)
+	ImportMetadataSeason    func(ctx context.Context, externalID string, seasonNumber int) ([]MetadataEpisode, error)
+	PluginNotification      PluginNotificationFunc
+	NotificationObserver    func(NotificationView)
+	ResourceSearch          ResourceSearchFunc
+	ExploreMetadataProvider func(ctx context.Context, source string, query ExploreQuery) (ExplorePage, error)
+	ExploreOptionsProvider  func(ctx context.Context, source string, filters map[string][]string) (ExploreOptions, error)
+	HTTPClient              *http.Client
+	Logs                    *applog.Writer
+	Tasks                   *taskgroup.Group
+	ImportVerifyRetries     int
+	ImportVerifyInterval    time.Duration
 
 	CloudOffline             func(ctx context.Context, accountID int64, action string, req offline.Request) (offline.Result, error)
 	CloudOfflineCapabilities func(ctx context.Context, pluginID string) offline.Capabilities
+	doubanBaseURL            string
 
 	runMu      sync.Mutex
 	runCancels map[int64]context.CancelFunc
@@ -485,7 +488,7 @@ func MetadataProviderDefinitions() []MetadataProviderDefinition {
 		{
 			ID: "tmdb", Name: "TMDB", Description: "The Movie Database，内置必需元数据源，负责发现、搜索、详情和季集。",
 			Version: "1.1.1", Required: true, CanDisable: false,
-			Capabilities: map[string]bool{"discover": true, "discoverAll": true, "search": true, "detail": true, "season": true, "imageUrl": true, "healthCheck": true},
+			Capabilities: map[string]bool{"discover": true, "discoverAll": true, "search": true, "detail": true, "season": true, "imageUrl": true, "healthCheck": true, "explore": true},
 			Fields: []MetadataConfigField{
 				{Key: "apiKey", Label: "API Key", Type: "pass" + "word", Secret: true, Required: true, Help: "TMDB v3 API Key。"},
 				{Key: "apiServer", Label: "API 地址", Type: "select", Default: "https://api.themoviedb.org", Help: "可选择预设地址，也可以直接填写自定义地址。", Options: []string{"https://api.themoviedb.org", "https://api.tmdb.org"}},
@@ -497,7 +500,7 @@ func MetadataProviderDefinitions() []MetadataProviderDefinition {
 		{
 			ID: "douban", Name: "豆瓣", Description: "豆瓣条目搜索与详情，支持按条目关联 TMDB。",
 			Version: "1.0.0", Required: false, CanDisable: true,
-			Capabilities: map[string]bool{"discover": true, "discoverAll": true, "search": true, "detail": true, "season": true, "imageUrl": true, "healthCheck": true},
+			Capabilities: map[string]bool{"discover": true, "discoverAll": true, "search": true, "detail": true, "season": true, "imageUrl": true, "healthCheck": true, "explore": true},
 			Fields:       []MetadataConfigField{},
 		},
 	}

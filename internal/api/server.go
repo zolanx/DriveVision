@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/metadata/discover", s.handleMetadataDiscover)
 	mux.HandleFunc("GET /api/metadata/explore", s.handleMetadataExplore)
 	mux.HandleFunc("GET /api/metadata/explore/options", s.handleMetadataExploreOptions)
+	mux.HandleFunc("GET /api/metadata/explore/sources", s.handleMetadataExploreSources)
 	mux.HandleFunc("GET /api/metadata/detail", s.handleMetadataDetail)
 	mux.HandleFunc("GET /api/metadata/season", s.handleMetadataSeason)
 	mux.HandleFunc("GET /api/metadata/image", s.handleMetadataImage)

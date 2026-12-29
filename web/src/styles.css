@@ -284,6 +284,47 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
   background: var(--canvas);
 }
 
+.app-main {
+  width: 100%;
+  max-width: 1440px;
+  height: calc(100vh - 56px);
+  min-height: 0;
+  overflow: hidden;
+}
+
+@supports (height: 100dvh) {
+  .app-main {
+    height: calc(100dvh - 56px);
+  }
+}
+
+.app-page-scroll {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 16px;
+}
+
+.app-page-scroll[hidden] {
+  display: none;
+}
+
+.app-page-content {
+  min-width: 0;
+}
+
+@media (min-width: 640px) {
+  .app-page-scroll {
+    padding: 24px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .app-page-scroll {
+    padding: 28px 32px;
+  }
+}
+
 .sidebar {
   position: sticky;
   top: 0;
@@ -810,18 +851,54 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
   gap: 18px;
 }
 
-.explore-header h1 {
-  margin: 0;
-  font-size: var(--text-page);
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+.explore-source-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 0;
+  background: var(--canvas);
 }
 
-.explore-header p {
-  margin: 6px 0 0;
-  color: var(--ink-muted);
-  font-size: var(--text-body);
+.explore-source-tab {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.explore-source-tab:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.explore-source-tab.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.explore-source-panel[hidden] {
+  display: none;
+}
+
+.explore-source-panel {
+  display: grid;
+  gap: 18px;
 }
 
 .explore-filters {

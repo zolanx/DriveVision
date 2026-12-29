@@ -9,12 +9,12 @@ import (
 	"strings"
 )
 
-var exploreMediaTypes = []ExploreOption{
+var tmdbExploreMediaTypes = []ExploreOption{
 	{Value: "movie", Label: "电影"},
 	{Value: "tv", Label: "电视剧"},
 }
 
-var exploreSorts = []ExploreOption{
+var tmdbExploreSortOptions = []ExploreOption{
 	{Value: "popularity.desc", Label: "热度降序"},
 	{Value: "popularity.asc", Label: "热度升序"},
 	{Value: "releaseDate.desc", Label: "上映日期降序"},
@@ -23,7 +23,7 @@ var exploreSorts = []ExploreOption{
 	{Value: "rating.asc", Label: "评分升序"},
 }
 
-var exploreLanguages = []ExploreOption{
+var tmdbExploreLanguages = []ExploreOption{
 	{Value: "zh", Label: "中文"},
 	{Value: "en", Label: "英语"},
 	{Value: "ja", Label: "日语"},
@@ -58,90 +58,161 @@ var tmdbExploreSorts = map[string]map[string]string{
 	},
 }
 
-func (s *Service) ExploreMetadata(ctx context.Context, source string, query ExploreQuery) (ExplorePage, error) {
-	normalized, err := normalizeExploreQuery(query)
-	if err != nil {
-		return ExplorePage{}, err
+type tmdbExploreQuery struct {
+	MediaType string
+	Sort      string
+	GenreIDs  []int
+	Language  string
+	MinRating float64
+	MinVotes  int
+	Page      int
+}
+
+func ExploreSources() ExploreSourcesResult {
+	sources := make([]ExploreSource, 0, len(MetadataProviderDefinitions()))
+	for _, provider := range MetadataProviderDefinitions() {
+		if provider.Capabilities["explore"] {
+			sources = append(sources, ExploreSource{ID: provider.ID, Label: provider.Name})
+		}
 	}
+	return ExploreSourcesResult{Sources: sources, DefaultSource: "tmdb"}
+}
+
+func (s *Service) ExploreMetadata(ctx context.Context, source string, query ExploreQuery) (ExplorePage, error) {
+	if s.ExploreMetadataProvider != nil {
+		return s.ExploreMetadataProvider(ctx, source, query)
+	}
+	return s.BuiltinExploreMetadata(ctx, source, query)
+}
+
+func (s *Service) ExploreOptions(ctx context.Context, source string, filters map[string][]string) (ExploreOptions, error) {
+	if s.ExploreOptionsProvider != nil {
+		return s.ExploreOptionsProvider(ctx, source, filters)
+	}
+	return s.BuiltinExploreOptions(ctx, source, filters)
+}
+
+func (s *Service) BuiltinExploreMetadata(ctx context.Context, source string, query ExploreQuery) (ExplorePage, error) {
 	switch source {
 	case "tmdb":
+		normalized, err := normalizeTMDBExploreQuery(query.Filters, query.Page)
+		if err != nil {
+			return ExplorePage{}, err
+		}
 		return s.tmdbExplore(ctx, normalized)
+	case "douban":
+		normalized, err := normalizeDoubanExploreQuery(query.Filters, query.Page)
+		if err != nil {
+			return ExplorePage{}, err
+		}
+		return s.doubanExplore(ctx, normalized)
 	default:
 		return ExplorePage{}, NewError("PROVIDER_NOT_SUPPORTED", "未找到支持条件探索的元数据源："+source+"。")
 	}
 }
 
-func (s *Service) ExploreOptions(ctx context.Context, source, mediaType string) (ExploreOptions, error) {
-	query, err := normalizeExploreQuery(ExploreQuery{MediaType: mediaType})
-	if err != nil {
-		return ExploreOptions{}, err
-	}
-	var genres []Genre
+func (s *Service) BuiltinExploreOptions(ctx context.Context, source string, filters map[string][]string) (ExploreOptions, error) {
 	switch source {
 	case "tmdb":
-		genres, err = s.tmdbExploreGenres(ctx, query.MediaType)
+		return s.tmdbExploreOptions(ctx, filters)
+	case "douban":
+		return s.doubanExploreOptions(filters)
 	default:
 		return ExploreOptions{}, NewError("PROVIDER_NOT_SUPPORTED", "未找到支持条件探索的元数据源："+source+"。")
 	}
-	if err != nil {
-		return ExploreOptions{}, err
-	}
-	if genres == nil {
-		genres = []Genre{}
-	}
-	return ExploreOptions{
-		MediaTypes: exploreMediaTypes,
-		Sorts:      exploreSorts,
-		Languages:  exploreLanguages,
-		Genres:     genres,
-		Defaults: ExploreDefaults{
-			MediaType: query.MediaType,
-			Sort:      query.Sort,
-			MinRating: 0,
-			MinVotes:  10,
-		},
-	}, nil
 }
 
-func normalizeExploreQuery(query ExploreQuery) (ExploreQuery, error) {
-	query.MediaType = strings.ToLower(strings.TrimSpace(query.MediaType))
-	if query.MediaType == "" {
-		query.MediaType = "movie"
+func singleExploreValue(filters map[string][]string, key string) (string, error) {
+	values := filters[key]
+	if len(values) > 1 {
+		return "", NewError("VALIDATION_ERROR", "筛选条件 "+key+" 只能选择一个值。")
 	}
-	if _, ok := tmdbExploreSorts[query.MediaType]; !ok {
-		return ExploreQuery{}, NewError("VALIDATION_ERROR", "媒体类型只能是 movie 或 tv。")
+	if len(values) == 0 {
+		return "", nil
 	}
+	return strings.TrimSpace(values[0]), nil
+}
 
-	query.Sort = strings.TrimSpace(query.Sort)
-	if query.Sort == "" {
-		query.Sort = "popularity.desc"
+func rejectUnknownExploreFilters(filters map[string][]string, allowed map[string]bool) error {
+	for key := range filters {
+		if !allowed[key] {
+			return NewError("VALIDATION_ERROR", "不支持的筛选条件："+key+"。")
+		}
 	}
-	if _, ok := tmdbExploreSorts[query.MediaType][query.Sort]; !ok {
-		return ExploreQuery{}, NewError("VALIDATION_ERROR", "不支持的排序方式。")
-	}
+	return nil
+}
 
-	query.Language = strings.ToLower(strings.TrimSpace(query.Language))
-	if query.Language != "" && !isLanguageCode(query.Language) {
-		return ExploreQuery{}, NewError("VALIDATION_ERROR", "语言代码必须是两个英文字母。")
+func normalizeTMDBExploreQuery(filters map[string][]string, page int) (tmdbExploreQuery, error) {
+	allowed := map[string]bool{
+		"mediaType": true, "sort": true, "genres": true,
+		"language": true, "minRating": true, "minVotes": true,
 	}
-	if math.IsNaN(query.MinRating) || math.IsInf(query.MinRating, 0) || query.MinRating < 0 || query.MinRating > 10 {
-		return ExploreQuery{}, NewError("VALIDATION_ERROR", "最低评分必须在 0 到 10 之间。")
+	if err := rejectUnknownExploreFilters(filters, allowed); err != nil {
+		return tmdbExploreQuery{}, err
 	}
-	if query.MinVotes < 0 {
-		return ExploreQuery{}, NewError("VALIDATION_ERROR", "最低评价人数不能小于 0。")
+	mediaType, err := singleExploreValue(filters, "mediaType")
+	if err != nil {
+		return tmdbExploreQuery{}, err
+	}
+	mediaType = strings.ToLower(mediaType)
+	if mediaType == "" {
+		mediaType = "movie"
+	}
+	if _, ok := tmdbExploreSorts[mediaType]; !ok {
+		return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "媒体类型只能是 movie 或 tv。")
+	}
+	sortValue, err := singleExploreValue(filters, "sort")
+	if err != nil {
+		return tmdbExploreQuery{}, err
+	}
+	if sortValue == "" {
+		sortValue = "popularity.desc"
+	}
+	if _, ok := tmdbExploreSorts[mediaType][sortValue]; !ok {
+		return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "不支持的排序方式。")
+	}
+	language, err := singleExploreValue(filters, "language")
+	if err != nil {
+		return tmdbExploreQuery{}, err
+	}
+	language = strings.ToLower(language)
+	if language != "" && !isLanguageCode(language) {
+		return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "语言代码必须是两个英文字母。")
+	}
+	query := tmdbExploreQuery{
+		MediaType: mediaType, Sort: sortValue, Language: language,
+		MinVotes: 10, Page: page,
 	}
 	if query.Page <= 0 {
 		query.Page = 1
 	}
 	if query.Page > 500 {
-		return ExploreQuery{}, NewError("VALIDATION_ERROR", "探索结果最多查询前 500 页。")
+		return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "探索结果最多查询前 500 页。")
 	}
-
-	seen := make(map[int]struct{}, len(query.GenreIDs))
-	genres := make([]int, 0, len(query.GenreIDs))
-	for _, id := range query.GenreIDs {
-		if id <= 0 {
-			return ExploreQuery{}, NewError("VALIDATION_ERROR", "风格 ID 必须是正整数。")
+	if raw, err := singleExploreValue(filters, "minRating"); err != nil {
+		return tmdbExploreQuery{}, err
+	} else if raw != "" {
+		value, parseErr := strconv.ParseFloat(raw, 64)
+		if parseErr != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 || value > 10 {
+			return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "最低评分必须在 0 到 10 之间。")
+		}
+		query.MinRating = value
+	}
+	if raw, err := singleExploreValue(filters, "minVotes"); err != nil {
+		return tmdbExploreQuery{}, err
+	} else if raw != "" {
+		value, parseErr := strconv.Atoi(raw)
+		if parseErr != nil || value < 0 {
+			return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "最低评价人数不能小于 0。")
+		}
+		query.MinVotes = value
+	}
+	seen := make(map[int]struct{}, len(filters["genres"]))
+	genres := make([]int, 0, len(filters["genres"]))
+	for _, raw := range filters["genres"] {
+		id, parseErr := strconv.Atoi(strings.TrimSpace(raw))
+		if parseErr != nil || id <= 0 {
+			return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "风格 ID 必须是正整数。")
 		}
 		if _, ok := seen[id]; ok {
 			continue
@@ -150,7 +221,7 @@ func normalizeExploreQuery(query ExploreQuery) (ExploreQuery, error) {
 		genres = append(genres, id)
 	}
 	if len(genres) > 20 {
-		return ExploreQuery{}, NewError("VALIDATION_ERROR", "最多选择 20 个风格。")
+		return tmdbExploreQuery{}, NewError("VALIDATION_ERROR", "最多选择 20 个风格。")
 	}
 	sort.Ints(genres)
 	query.GenreIDs = genres
@@ -169,7 +240,7 @@ func isLanguageCode(value string) bool {
 	return true
 }
 
-func tmdbExploreParams(query ExploreQuery) url.Values {
+func tmdbExploreParams(query tmdbExploreQuery) url.Values {
 	params := url.Values{}
 	params.Set("sort_by", tmdbExploreSorts[query.MediaType][query.Sort])
 	params.Set("include_adult", "false")
@@ -193,7 +264,7 @@ func tmdbExploreParams(query ExploreQuery) url.Values {
 	return params
 }
 
-func (s *Service) tmdbExplore(ctx context.Context, query ExploreQuery) (ExplorePage, error) {
+func (s *Service) tmdbExplore(ctx context.Context, query tmdbExploreQuery) (ExplorePage, error) {
 	var payload struct {
 		Page         int         `json:"page"`
 		TotalPages   int         `json:"total_pages"`
@@ -238,4 +309,38 @@ func (s *Service) tmdbExploreGenres(ctx context.Context, mediaType string) ([]Ge
 		return nil, err
 	}
 	return payload.Genres, nil
+}
+
+func (s *Service) tmdbExploreOptions(ctx context.Context, filters map[string][]string) (ExploreOptions, error) {
+	query, err := normalizeTMDBExploreQuery(filters, 1)
+	if err != nil {
+		return ExploreOptions{}, err
+	}
+	genres, err := s.tmdbExploreGenres(ctx, query.MediaType)
+	if err != nil {
+		return ExploreOptions{}, err
+	}
+	genreOptions := make([]ExploreOption, 0, len(genres))
+	for _, genre := range genres {
+		genreOptions = append(genreOptions, ExploreOption{Value: strconv.Itoa(genre.ID), Label: genre.Name})
+	}
+	minRating, maxRating, minVotes := 0.0, 10.0, 0.0
+	return ExploreOptions{
+		Filters: []ExploreFilter{
+			{Key: "mediaType", Label: "类型", Type: "single", Required: true, Options: tmdbExploreMediaTypes},
+			{Key: "sort", Label: "排序", Type: "single", Required: true, Options: tmdbExploreSortOptions},
+			{Key: "genres", Label: "风格", Type: "multi", Options: genreOptions},
+			{Key: "language", Label: "语言", Type: "single", AllLabel: "全部", Options: tmdbExploreLanguages},
+			{Key: "minRating", Label: "评分", Type: "range", Min: &minRating, Max: &maxRating, Step: 0.5},
+			{Key: "minVotes", Label: "人数", Type: "number", Min: &minVotes, Step: 1, Prefix: "≥"},
+		},
+		Defaults: map[string][]string{
+			"mediaType": {"movie"},
+			"sort":      {"popularity.desc"},
+			"genres":    {},
+			"language":  {},
+			"minRating": {"0"},
+			"minVotes":  {"10"},
+		},
+	}, nil
 }

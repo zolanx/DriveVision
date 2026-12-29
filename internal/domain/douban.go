@@ -69,7 +69,11 @@ func (d doubanSubject) id() string {
 }
 
 func (s *Service) doubanRequest(ctx context.Context, path string, params url.Values, target any) error {
-	endpoint := "https://m.douban.com" + path
+	base := strings.TrimRight(strings.TrimSpace(s.doubanBaseURL), "/")
+	if base == "" {
+		base = "https://m.douban.com"
+	}
+	endpoint := base + path
 	if len(params) > 0 {
 		endpoint += "?" + params.Encode()
 	}

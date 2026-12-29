@@ -589,6 +589,34 @@ func (m *Manager) invokeBuiltinPlatform(ctx context.Context, pluginID, method st
 		}
 		encoded, _ := json.Marshal(result)
 		return encoded, nil
+	case "metadataProvider.exploreOptions":
+		var request struct {
+			Filters map[string][]string `json:"filters"`
+		}
+		if len(params) > 0 && string(params) != "null" {
+			if err := json.Unmarshal(params, &request); err != nil {
+				return nil, failBuiltin("PLUGIN_INVALID_REQUEST", "探索筛选参数不合法。")
+			}
+		}
+		options, err := m.service.BuiltinExploreOptions(ctx, pluginID, request.Filters)
+		if err != nil {
+			return nil, err
+		}
+		encoded, _ := json.Marshal(options)
+		return encoded, nil
+	case "metadataProvider.explore":
+		var request domain.ExploreQuery
+		if len(params) > 0 && string(params) != "null" {
+			if err := json.Unmarshal(params, &request); err != nil {
+				return nil, failBuiltin("PLUGIN_INVALID_REQUEST", "探索查询参数不合法。")
+			}
+		}
+		page, err := m.service.BuiltinExploreMetadata(ctx, pluginID, request)
+		if err != nil {
+			return nil, err
+		}
+		encoded, _ := json.Marshal(page)
+		return encoded, nil
 	case "doubanWish.run", "task.run":
 		if pluginID != doubanWishPluginID {
 			return nil, failBuiltin("PLUGIN_NOT_SUPPORTED", "内置插件不支持该操作。")

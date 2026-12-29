@@ -67,13 +67,18 @@ func NewManager(cfg *config.Config, db *store.Store, runtime *Runtime, service *
 	if pluginDir == "" {
 		pluginDir = filepath.Join(cfg.DataDir, "plugins")
 	}
-	return &Manager{
+	manager := &Manager{
 		dataDir: cfg.DataDir, pluginDir: pluginDir, store: db, runtime: runtime, service: service,
 		encryptionKey: cfg.CredentialEncryptionKey, logger: logger,
 		provider:      cloudprovider.NewRegistry().Get,
 		resource:      newResourceSourceRuntime(),
 		loginSessions: map[string]cloudLoginSession{},
 	}
+	if service != nil {
+		service.ExploreMetadataProvider = manager.ExploreMetadata
+		service.ExploreOptionsProvider = manager.ExploreOptions
+	}
+	return manager
 }
 
 func (m *Manager) Install(ctx context.Context, reader io.ReaderAt, size int64, source string) (*store.PluginInstallation, error) {

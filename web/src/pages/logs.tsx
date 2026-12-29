@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { RefreshCw, ScrollText } from "lucide-react";
 import {
@@ -28,8 +28,10 @@ import {
   incrementLogScopes,
   mergeLogEntries
 } from "@/lib/log-stream";
+import { usePageActive } from "@/lib/page-lifecycle";
 
 export default function LogsPage() {
+  const pageActive = usePageActive();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedLevel = parseLevel(searchParams.get("level"));
   const selectedScope = searchParams.get("scope")?.trim() || null;
@@ -47,6 +49,10 @@ export default function LogsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
+  const cursorRef = useRef("");
+  const lastQueryRef = useRef("");
+  const lastReloadRef = useRef(-1);
+  const initializedRef = useRef(false);
 
   useEffect(() => {
     setLevel(selectedLevel ?? "");
@@ -55,6 +61,7 @@ export default function LogsPage() {
   }, [selectedLevel, selectedScope, keyword]);
 
   useEffect(() => {
+    if (!pageActive) return;
     let cancelled = false;
     let stopStream: (() => void) | null = null;
     const query = {
@@ -63,40 +70,60 @@ export default function LogsPage() {
       q: keyword ?? undefined,
       limit: 2000
     };
-    setLoading(true);
     setError("");
-    getLogs(query)
-      .then((snapshot) => {
-        if (cancelled) return;
-        setEntries([...snapshot.entries].reverse());
-        setCounts(snapshot.counts);
-        setScopes(snapshot.scopes);
-        setScannedBytes(snapshot.scannedBytes);
-        setTruncated(snapshot.truncated);
-        stopStream = subscribeLogs(query, snapshot.cursor, {
-          onStatus: (status) => {
-            if (!cancelled) setStreamStatus(status);
-          },
-          onEntries: (incoming) => {
-            if (cancelled) return;
-            setEntries((previous) => mergeLogEntries(previous, incoming));
-            if (selectedLevel || selectedScope || keyword) return;
-            setCounts((previous) => incrementLogCounts(previous, incoming));
-            setScopes((previous) => incrementLogScopes(previous, incoming));
-          }
-        });
-      })
-      .catch((caught) => {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "日志加载失败");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+    const queryKey = JSON.stringify([selectedLevel, selectedScope, keyword]);
+    const needsSnapshot =
+      !initializedRef.current ||
+      lastQueryRef.current !== queryKey ||
+      lastReloadRef.current !== reloadToken;
+    const startStream = (cursor: string) => {
+      stopStream = subscribeLogs(query, cursor, {
+        onStatus: (status) => {
+          if (!cancelled) setStreamStatus(status);
+        },
+        onCursor: (nextCursor) => {
+          cursorRef.current = nextCursor;
+        },
+        onEntries: (incoming, nextCursor) => {
+          if (cancelled) return;
+          cursorRef.current = nextCursor;
+          setEntries((previous) => mergeLogEntries(previous, incoming));
+          if (selectedLevel || selectedScope || keyword) return;
+          setCounts((previous) => incrementLogCounts(previous, incoming));
+          setScopes((previous) => incrementLogScopes(previous, incoming));
+        }
       });
+    };
+    if (!needsSnapshot) {
+      startStream(cursorRef.current);
+    } else {
+      setLoading(true);
+      getLogs(query)
+        .then((snapshot) => {
+          if (cancelled) return;
+          initializedRef.current = true;
+          lastQueryRef.current = queryKey;
+          lastReloadRef.current = reloadToken;
+          cursorRef.current = snapshot.cursor;
+          setEntries([...snapshot.entries].reverse());
+          setCounts(snapshot.counts);
+          setScopes(snapshot.scopes);
+          setScannedBytes(snapshot.scannedBytes);
+          setTruncated(snapshot.truncated);
+          startStream(snapshot.cursor);
+        })
+        .catch((caught) => {
+          if (!cancelled) setError(caught instanceof Error ? caught.message : "日志加载失败");
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    }
     return () => {
       cancelled = true;
       stopStream?.();
     };
-  }, [selectedLevel, selectedScope, keyword, reloadToken]);
+  }, [pageActive, selectedLevel, selectedScope, keyword, reloadToken]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

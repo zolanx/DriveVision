@@ -1,13 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from "react";
 import { useSearchParams } from "react-router-dom";
-import { LoaderCircle, RotateCcw, Search as SearchIcon, SlidersHorizontal } from "lucide-react";
+import {
+  LoaderCircle,
+  RotateCcw,
+  Search as SearchIcon,
+  SlidersHorizontal
+} from "lucide-react";
 import {
   exploreMetadata,
   exploreOptions,
+  exploreSources,
   imageUrl,
   mediaStatusBatch,
+  type ExploreFilter,
   type ExploreFilters,
   type ExploreOptions,
+  type ExploreSource,
   type MediaStatus,
   type MetadataSummary
 } from "../api";
@@ -20,33 +34,280 @@ import {
   type SearchResultItem
 } from "@/components/search-result-card";
 import { mediaDetailHref, type MediaIdentity } from "@/lib/media-routes";
+import {
+  buildExploreParams,
+  exploreFiltersKey,
+  loadExploreSession,
+  normalizeExploreFilters,
+  parseExploreFilters,
+  sameExploreFilters,
+  saveExploreSession
+} from "@/lib/explore-session";
+import {
+  usePageActive,
+  usePageScrollRef
+} from "@/lib/page-lifecycle";
 
-const DEFAULT_FILTERS: ExploreFilters = {
-  mediaType: "movie",
-  sort: "popularity.desc",
-  genres: [],
-  language: "",
-  minRating: 0,
-  minVotes: 10
-};
+interface InitialExploreState {
+  activeSource: string;
+  filtersBySource: Record<string, ExploreFilters>;
+}
 
-const SORT_VALUES = new Set([
-  "popularity.desc",
-  "popularity.asc",
-  "releaseDate.desc",
-  "releaseDate.asc",
-  "rating.desc",
-  "rating.asc"
-]);
+function readInitialExploreState(params: URLSearchParams): InitialExploreState {
+  const session = loadExploreSession();
+  const filters = parseExploreFilters(params);
+  const urlSource = (params.get("source") ?? "").trim();
+  const hasExplicitFilters = Object.keys(filters).length > 0;
+  const source =
+    urlSource ||
+    (!hasExplicitFilters && session.activeSource) ||
+    "tmdb";
+  const filtersBySource = { ...session.filtersBySource };
+  if (hasExplicitFilters) {
+    filtersBySource[source] = filters;
+  } else if (!filtersBySource[source]) {
+    filtersBySource[source] = {};
+  }
+  return { activeSource: source, filtersBySource };
+}
 
 export default function ExplorePage() {
   const [params, setParams] = useSearchParams();
-  const filters = useMemo(() => readFilters(params), [params]);
-  const filtersKey = filtersToKey(filters);
-  const currentQuery = params.toString();
+  const initialRef = useRef<InitialExploreState | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = readInitialExploreState(params);
+  }
+  const initial = initialRef.current;
+  const [activeSource, setActiveSource] = useState(initial.activeSource);
+  const [filtersBySource, setFiltersBySource] = useState(
+    initial.filtersBySource
+  );
+  const [visitedSources, setVisitedSources] = useState<string[]>([
+    initial.activeSource
+  ]);
+  const [sources, setSources] = useState<ExploreSource[]>([]);
+  const [sourcesError, setSourcesError] = useState("");
+  const activeSourceRef = useRef(initial.activeSource);
+  const defaultSourceRef = useRef("tmdb");
+  const filtersRef = useRef(initial.filtersBySource);
+  const optionsRef = useRef<Record<string, ExploreOptions>>({});
+  const lastWrittenRef = useRef(params.toString());
+  const setParamsRef = useRef(setParams);
+  setParamsRef.current = setParams;
+  const pageActive = usePageActive();
+  const scrollRef = usePageScrollRef();
+  const scrollBySource = useRef<Record<string, number>>({});
+  const currentSearch = params.toString();
+
+  const commitFilters = useCallback(
+    (source: string, next: ExploreFilters, options?: ExploreOptions) => {
+      if (options) optionsRef.current[source] = options;
+      const nextMap = { ...filtersRef.current, [source]: next };
+      filtersRef.current = nextMap;
+      setFiltersBySource(nextMap);
+      if (source !== activeSourceRef.current) return;
+      const nextParams = buildExploreParams(
+        source,
+        next,
+        optionsRef.current[source],
+        defaultSourceRef.current
+      );
+      const nextSearch = nextParams.toString();
+      if (nextSearch === lastWrittenRef.current) return;
+      lastWrittenRef.current = nextSearch;
+      setParamsRef.current(nextParams, { replace: true });
+    },
+    []
+  );
+
+  const handleOptionsLoaded = useCallback(
+    (source: string, options: ExploreOptions) => {
+      optionsRef.current[source] = options;
+    },
+    []
+  );
+
+  const selectSource = useCallback(
+    (source: string) => {
+      if (source === activeSourceRef.current) return;
+      let nextMap = filtersRef.current;
+      if (!Object.prototype.hasOwnProperty.call(nextMap, source)) {
+        nextMap = { ...nextMap, [source]: {} };
+        filtersRef.current = nextMap;
+        setFiltersBySource(nextMap);
+      }
+      activeSourceRef.current = source;
+      setActiveSource(source);
+      setVisitedSources((current) =>
+        current.includes(source) ? current : [...current, source]
+      );
+      const nextParams = buildExploreParams(
+        source,
+        nextMap[source] ?? {},
+        optionsRef.current[source],
+        defaultSourceRef.current
+      );
+      const nextSearch = nextParams.toString();
+      if (nextSearch === lastWrittenRef.current) return;
+      lastWrittenRef.current = nextSearch;
+      setParamsRef.current(nextParams, { replace: true });
+    },
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    exploreSources()
+      .then((result) => {
+        if (cancelled) return;
+        const available = result.sources ?? [];
+        setSources(available);
+        setSourcesError("");
+        const fallback =
+          result.defaultSource ||
+          available[0]?.id ||
+          "tmdb";
+        defaultSourceRef.current = fallback;
+        const ids = new Set(available.map((source) => source.id));
+        if (!ids.has(activeSourceRef.current)) {
+          selectSource(fallback);
+        }
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setSourcesError(
+            caught instanceof Error ? caught.message : "元数据源加载失败"
+          );
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectSource]);
+
+  useEffect(() => {
+    if (sources.length === 0) return;
+    const ids = new Set(sources.map((source) => source.id));
+    setVisitedSources((current) => {
+      const filtered = current.filter((source) => ids.has(source));
+      return filtered.length ? filtered : [activeSourceRef.current];
+    });
+  }, [sources]);
+
+  useEffect(() => {
+    if (currentSearch === lastWrittenRef.current) return;
+    lastWrittenRef.current = currentSearch;
+    const nextParams = new URLSearchParams(currentSearch);
+    const source =
+      (nextParams.get("source") ?? "").trim() || defaultSourceRef.current;
+    const parsed = parseExploreFilters(nextParams);
+    const nextMap = { ...filtersRef.current, [source]: parsed };
+    filtersRef.current = nextMap;
+    setFiltersBySource(nextMap);
+    activeSourceRef.current = source;
+    setActiveSource(source);
+    setVisitedSources((current) =>
+      current.includes(source) ? current : [...current, source]
+    );
+  }, [currentSearch]);
+
+  useEffect(() => {
+    saveExploreSession({
+      version: 1,
+      activeSource,
+      filtersBySource
+    });
+  }, [activeSource, filtersBySource]);
+
+  useEffect(() => {
+    const container = scrollRef.current;
+    if (!container || !pageActive) return;
+    const handleScroll = () => {
+      scrollBySource.current[activeSource] = container.scrollTop;
+    };
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => container.removeEventListener("scroll", handleScroll);
+  }, [activeSource, pageActive, scrollRef]);
+
+  useLayoutEffect(() => {
+    const container = scrollRef.current;
+    if (!container || !pageActive) return;
+    container.scrollTop = scrollBySource.current[activeSource] ?? 0;
+  }, [activeSource, pageActive, scrollRef]);
+
+  const sourceLabel =
+    sources.find((source) => source.id === activeSource)?.label ??
+    (activeSource === "tmdb" ? "TMDB" : activeSource);
+
+  return (
+    <section className="explore-page">
+      <ErrorBox message={sourcesError} />
+      {sources.length > 0 ? (
+        <nav className="explore-source-tabs" aria-label="探索来源">
+          {sources.map((source) => {
+            const selected = source.id === activeSource;
+            return (
+              <button
+                key={source.id}
+                type="button"
+                className={`explore-source-tab${selected ? " is-active" : ""}`}
+                aria-pressed={selected}
+                onClick={() => selectSource(source.id)}
+              >
+                {source.label}
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
+
+      {visitedSources.map((source) => (
+        <div
+          key={source}
+          hidden={source !== activeSource}
+          className="explore-source-panel"
+          data-source={source}
+        >
+          <ExploreSourcePanel
+            source={source}
+            label={source === activeSource ? sourceLabel : source}
+            filters={filtersBySource[source] ?? {}}
+            onFiltersChange={commitFilters}
+            onOptionsLoaded={handleOptionsLoaded}
+          />
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function ExploreSourcePanel({
+  source,
+  label,
+  filters,
+  onFiltersChange,
+  onOptionsLoaded
+}: {
+  source: string;
+  label: string;
+  filters: ExploreFilters;
+  onFiltersChange: (
+    source: string,
+    filters: ExploreFilters,
+    options?: ExploreOptions
+  ) => void;
+  onOptionsLoaded: (source: string, options: ExploreOptions) => void;
+}) {
+  const filtersRef = useRef(filters);
+  filtersRef.current = filters;
+  const optionsRef = useRef<ExploreOptions | null>(null);
+  const rawMediaType = (filters.mediaType?.[0] ?? "").trim().toLowerCase();
+  const mediaType = rawMediaType === "tv" ? "tv" : "movie";
+  const loadedKey = `${source}:${mediaType}`;
   const [options, setOptions] = useState<ExploreOptions | null>(null);
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [optionsError, setOptionsError] = useState("");
+  const [loadedFor, setLoadedFor] = useState("");
   const [items, setItems] = useState<SearchResultItem[]>([]);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
@@ -54,22 +315,34 @@ export default function ExplorePage() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
-  const [ratingDraft, setRatingDraft] = useState(filters.minRating);
-  const [votesDraft, setVotesDraft] = useState(String(filters.minVotes));
   const requestToken = useRef(0);
+  const optionsReady = options !== null && loadedFor === loadedKey;
+  const filtersKey = exploreFiltersKey(filters);
 
   useEffect(() => {
     let cancelled = false;
     setOptions(null);
+    optionsRef.current = null;
     setOptionsLoading(true);
     setOptionsError("");
-    void exploreOptions("tmdb", filters.mediaType)
+    setLoadedFor("");
+    void exploreOptions(source, { mediaType: [mediaType] })
       .then((result) => {
-        if (!cancelled) setOptions(result);
+        if (cancelled) return;
+        optionsRef.current = result;
+        setOptions(result);
+        onOptionsLoaded(source, result);
+        const normalized = normalizeExploreFilters(result, filtersRef.current);
+        if (!sameExploreFilters(normalized, filtersRef.current)) {
+          onFiltersChange(source, normalized, result);
+        }
+        setLoadedFor(`${source}:${mediaType}`);
       })
       .catch((caught) => {
         if (!cancelled) {
-          setOptionsError(caught instanceof Error ? caught.message : "筛选条件加载失败");
+          setOptionsError(
+            caught instanceof Error ? caught.message : "筛选条件加载失败"
+          );
         }
       })
       .finally(() => {
@@ -78,10 +351,24 @@ export default function ExplorePage() {
     return () => {
       cancelled = true;
     };
-  }, [filters.mediaType]);
+  }, [source, mediaType, onFiltersChange, onOptionsLoaded]);
 
   useEffect(() => {
     const token = ++requestToken.current;
+    if (!optionsReady) {
+      setItems([]);
+      setLoading(true);
+      setLoadingMore(false);
+      return;
+    }
+    const currentOptions = optionsRef.current;
+    const exploreQuery = buildExploreParams(
+      source,
+      filters,
+      currentOptions ?? undefined,
+      "",
+      true
+    ).toString();
     setLoading(true);
     setLoadingMore(false);
     setError("");
@@ -89,9 +376,9 @@ export default function ExplorePage() {
     setPage(1);
     setTotalPages(0);
     setTotalResults(0);
-    void exploreMetadata(filters, "tmdb", 1)
+    void exploreMetadata(filters, source, 1)
       .then(async (result) => {
-        const nextItems = await enrichItems(result.items ?? [], currentQuery);
+        const nextItems = await enrichItems(result.items ?? [], exploreQuery);
         if (token !== requestToken.current) return;
         setItems(nextItems);
         setPage(result.page);
@@ -105,38 +392,7 @@ export default function ExplorePage() {
       .finally(() => {
         if (token === requestToken.current) setLoading(false);
       });
-  }, [filtersKey]);
-
-  useEffect(() => {
-    setRatingDraft(filters.minRating);
-    setVotesDraft(String(filters.minVotes));
-  }, [filters.minRating, filters.minVotes]);
-
-  function updateFilters(patch: Partial<ExploreFilters>) {
-    const next = { ...filters, ...patch };
-    if (patch.mediaType && patch.mediaType !== filters.mediaType) {
-      next.genres = [];
-    }
-    setParams(writeFilters(next));
-  }
-
-  function toggleGenre(id: number) {
-    const genres = filters.genres.includes(id)
-      ? filters.genres.filter((genre) => genre !== id)
-      : [...filters.genres, id].sort((left, right) => left - right);
-    updateFilters({ genres });
-  }
-
-  function commitRating() {
-    const value = Math.min(10, Math.max(0, ratingDraft));
-    if (value !== filters.minRating) updateFilters({ minRating: value });
-  }
-
-  function commitVotes() {
-    const parsed = Number(votesDraft);
-    const value = Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : 0;
-    if (value !== filters.minVotes) updateFilters({ minVotes: value });
-  }
+  }, [source, filtersKey, optionsReady]);
 
   async function refreshStatuses() {
     if (!items.length) return;
@@ -175,13 +431,20 @@ export default function ExplorePage() {
   }
 
   async function loadMore() {
-    if (loadingMore || loading || page >= totalPages) return;
+    if (!optionsReady || loadingMore || loading || page >= totalPages) return;
     const token = requestToken.current;
+    const exploreQuery = buildExploreParams(
+      source,
+      filters,
+      optionsRef.current ?? undefined,
+      "",
+      true
+    ).toString();
     setLoadingMore(true);
     setError("");
     try {
-      const result = await exploreMetadata(filters, "tmdb", page + 1);
-      const nextItems = await enrichItems(result.items ?? [], currentQuery);
+      const result = await exploreMetadata(filters, source, page + 1);
+      const nextItems = await enrichItems(result.items ?? [], exploreQuery);
       if (token !== requestToken.current) return;
       setItems((current) => mergeItems(current, nextItems));
       setPage(result.page);
@@ -197,112 +460,129 @@ export default function ExplorePage() {
   }
 
   return (
-    <section className="explore-page">
-      <header className="explore-header">
-        <div>
-          <h1>探索</h1>
-          <p>按类型、热度、评分、风格和语言查找 TMDB 作品。</p>
-        </div>
-      </header>
-
-      <ErrorBox message={optionsError === error ? "" : optionsError} />
+    <>
+      <ErrorBox message={optionsError} />
       {options ? (
         <ExploreFilterPanel
           options={options}
           filters={filters}
-          ratingDraft={ratingDraft}
-          votesDraft={votesDraft}
-          onMediaTypeChange={(mediaType) => updateFilters({ mediaType })}
-          onSortChange={(sort) => updateFilters({ sort })}
-          onGenreToggle={toggleGenre}
-          onLanguageChange={(language) => updateFilters({ language })}
-          onRatingDraftChange={setRatingDraft}
-          onRatingCommit={commitRating}
-          onRatingAll={() => updateFilters({ minRating: 0 })}
-          onVotesDraftChange={setVotesDraft}
-          onVotesCommit={commitVotes}
-          onReset={() => setParams(new URLSearchParams())}
+          onChange={(next) => onFiltersChange(source, next, options)}
+          onReset={() =>
+            onFiltersChange(
+              source,
+              normalizeExploreFilters(options, options.defaults),
+              options
+            )
+          }
         />
-      ) : optionsLoading && !loading ? (
+      ) : optionsLoading ? (
         <Loading />
       ) : null}
 
-      <ErrorBox message={error} />
-      {loading ? (
-        <Loading />
-      ) : error && items.length === 0 ? null : items.length === 0 ? (
-        <EmptyState
-          icon={<SearchIcon size={25} />}
-          title="没有符合条件的作品"
-          description="放宽评分、语言或风格条件后再试。"
-        />
-      ) : (
+      {optionsReady ? (
         <>
-          <div className="explore-results-head">
-            <div>
-              <h2>探索结果</h2>
-              <span>共 {totalResults.toLocaleString()} 部</span>
-            </div>
-          </div>
-          <div className="search-poster-grid">
-            {items.map((item) => (
-              <SearchResultCard
-                key={item.key}
-                item={item}
-                onChanged={() => void refreshStatuses()}
-              />
-            ))}
-          </div>
-          {page < totalPages ? (
-            <div className="explore-load-more">
-              <Button
-                type="button"
-                size="sm"
-                disabled={loadingMore}
-                onClick={() => void loadMore()}
-              >
-                {loadingMore ? <LoaderCircle className="animate-spin" /> : null}
-                {loadingMore ? "加载中…" : "加载更多"}
-              </Button>
-            </div>
-          ) : null}
+          <ErrorBox message={error} />
+          {loading ? (
+            <Loading />
+          ) : error && items.length === 0 ? null : items.length === 0 ? (
+            <EmptyState
+              icon={<SearchIcon size={25} />}
+              title="没有符合条件的作品"
+              description={`放宽${label}的筛选条件后再试。`}
+            />
+          ) : (
+            <>
+              <div className="explore-results-head">
+                <div>
+                  <h2>探索结果</h2>
+                  <span>共 {totalResults.toLocaleString()} 部</span>
+                </div>
+              </div>
+              <div className="search-poster-grid">
+                {items.map((item) => (
+                  <SearchResultCard
+                    key={item.key}
+                    item={item}
+                    onChanged={() => void refreshStatuses()}
+                  />
+                ))}
+              </div>
+              {page < totalPages ? (
+                <div className="explore-load-more">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={loadingMore}
+                    onClick={() => void loadMore()}
+                  >
+                    {loadingMore ? <LoaderCircle className="animate-spin" /> : null}
+                    {loadingMore ? "加载中…" : "加载更多"}
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
         </>
-      )}
-    </section>
+      ) : null}
+    </>
   );
 }
 
 function ExploreFilterPanel({
   options,
   filters,
-  ratingDraft,
-  votesDraft,
-  onMediaTypeChange,
-  onSortChange,
-  onGenreToggle,
-  onLanguageChange,
-  onRatingDraftChange,
-  onRatingCommit,
-  onRatingAll,
-  onVotesDraftChange,
-  onVotesCommit,
+  onChange,
   onReset
 }: {
   options: ExploreOptions;
   filters: ExploreFilters;
-  ratingDraft: number;
-  votesDraft: string;
-  onMediaTypeChange: (value: "movie" | "tv") => void;
-  onSortChange: (value: string) => void;
-  onGenreToggle: (id: number) => void;
-  onLanguageChange: (value: string) => void;
-  onRatingDraftChange: (value: number) => void;
-  onRatingCommit: () => void;
-  onRatingAll: () => void;
-  onVotesDraftChange: (value: string) => void;
-  onVotesCommit: () => void;
+  onChange: (filters: ExploreFilters) => void;
   onReset: () => void;
 }) {
+  const filtersKey = exploreFiltersKey(filters);
+  const [drafts, setDrafts] = useState<Record<string, string>>(() =>
+    numberDrafts(options, filters)
+  );
+
+  useEffect(() => {
+    setDrafts(numberDrafts(options, filters));
+  }, [filtersKey, options]);
+
+  function currentValues(group: ExploreFilter) {
+    return filters[group.key] ?? options.defaults[group.key] ?? [];
+  }
+
+  function selectOption(group: ExploreFilter, value: string) {
+    const current = currentValues(group);
+    if (group.type === "multi") {
+      const next = current.includes(value)
+        ? current.filter((item) => item !== value)
+        : [...current, value];
+      onChange({ ...filters, [group.key]: next });
+      return;
+    }
+    if (group.required && current[0] === value) return;
+    const next = {
+      ...filters,
+      [group.key]: current[0] === value ? [] : [value]
+    };
+    if (group.key === "mediaType") next.genres = [];
+    onChange(next);
+  }
+
+  function commitNumber(group: ExploreFilter, raw: string) {
+    const normalized = normalizeExploreFilters(options, {
+      ...filters,
+      [group.key]: [raw]
+    });
+    const nextValue = normalized[group.key] ?? [];
+    setDrafts((current) => ({
+      ...current,
+      [group.key]: nextValue[0] ?? ""
+    }));
+    onChange({ ...filters, [group.key]: nextValue });
+  }
+
   return (
     <section className="explore-filters" aria-label="探索筛选">
       <div className="explore-filters-head">
@@ -315,100 +595,132 @@ function ExploreFilterPanel({
           重置
         </Button>
       </div>
-      <FilterRow label="类型">
-        {options.mediaTypes.map((option) => (
-          <FilterChip
-            key={option.value}
-            active={filters.mediaType === option.value}
-            onClick={() => onMediaTypeChange(option.value as "movie" | "tv")}
-          >
-            {option.label}
-          </FilterChip>
-        ))}
-      </FilterRow>
-      <FilterRow label="排序">
-        {options.sorts.map((option) => (
-          <FilterChip
-            key={option.value}
-            active={filters.sort === option.value}
-            onClick={() => onSortChange(option.value)}
-          >
-            {option.label}
-          </FilterChip>
-        ))}
-      </FilterRow>
-      <FilterRow label="风格">
-        {options.genres.map((genre) => (
-          <FilterChip
-            key={genre.id}
-            active={filters.genres.includes(genre.id)}
-            onClick={() => onGenreToggle(genre.id)}
-          >
-            {genre.name}
-          </FilterChip>
-        ))}
-      </FilterRow>
-      <FilterRow label="语言">
-        <FilterChip active={!filters.language} onClick={() => onLanguageChange("")}>
-          全部
-        </FilterChip>
-        {options.languages.map((option) => (
-          <FilterChip
-            key={option.value}
-            active={filters.language === option.value}
-            onClick={() => onLanguageChange(option.value)}
-          >
-            {option.label}
-          </FilterChip>
-        ))}
-      </FilterRow>
-      <FilterRow label="评分">
-        <div className="explore-rating-controls">
-          <button
-            type="button"
-            className={`explore-rating-all${filters.minRating === 0 ? " is-active" : ""}`}
-            onClick={onRatingAll}
-          >
-            ★ 全部
-          </button>
-          <input
-            type="range"
-            min={0}
-            max={10}
-            step={0.5}
-            value={ratingDraft}
-            aria-label="最低评分"
-            onChange={(event) => onRatingDraftChange(Number(event.target.value))}
-            onPointerUp={onRatingCommit}
-            onKeyUp={onRatingCommit}
-            onBlur={onRatingCommit}
-          />
-          <span className="explore-rating-value">
-            {ratingDraft > 0 ? `≥ ${ratingDraft.toFixed(1)}` : "不限"}
-          </span>
-          <label className="explore-votes">
-            人数 ≥
-            <input
-              type="number"
-              min={0}
-              step={1}
-              inputMode="numeric"
-              value={votesDraft}
-              aria-label="最低评价人数"
-              onChange={(event) => onVotesDraftChange(event.target.value)}
-              onBlur={onVotesCommit}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                }
-              }}
-            />
-          </label>
-        </div>
-      </FilterRow>
+      {options.filters.map((group) => {
+        const current = currentValues(group);
+        if (group.type === "range") {
+          const min = group.min ?? 0;
+          const max = group.max ?? 10;
+          const step = group.step ?? 0.5;
+          const draft = Number(drafts[group.key] ?? current[0] ?? min);
+          const value = Number.isFinite(draft) ? draft : min;
+          return (
+            <FilterRow key={group.key} label={group.label}>
+              <div className="explore-rating-controls">
+                <button
+                  type="button"
+                  className={`explore-rating-all${Number(current[0]) <= min ? " is-active" : ""}`}
+                  onClick={() => {
+                    setDrafts((existing) => ({
+                      ...existing,
+                      [group.key]: String(min)
+                    }));
+                    onChange({ ...filters, [group.key]: [String(min)] });
+                  }}
+                >
+                  ★ 全部
+                </button>
+                <input
+                  type="range"
+                  min={min}
+                  max={max}
+                  step={step}
+                  value={value}
+                  aria-label={group.label}
+                  onChange={(event) =>
+                    setDrafts((existing) => ({
+                      ...existing,
+                      [group.key]: event.target.value
+                    }))
+                  }
+                  onPointerUp={(event) =>
+                    commitNumber(group, event.currentTarget.value)
+                  }
+                  onKeyUp={(event) =>
+                    commitNumber(group, event.currentTarget.value)
+                  }
+                  onBlur={(event) =>
+                    commitNumber(group, event.currentTarget.value)
+                  }
+                />
+                <span className="explore-rating-value">
+                  {value > min ? `≥ ${value}` : "不限"}
+                </span>
+              </div>
+            </FilterRow>
+          );
+        }
+        if (group.type === "number") {
+          const fallback = options.defaults[group.key]?.[0] ?? String(group.min ?? "");
+          return (
+            <FilterRow key={group.key} label={group.label}>
+              <div className="explore-rating-controls">
+                <label className="explore-votes">
+                  {group.prefix ?? "≥"}
+                  <input
+                    type="number"
+                    min={group.min}
+                    max={group.max}
+                    step={group.step ?? 1}
+                    inputMode="numeric"
+                    value={drafts[group.key] ?? current[0] ?? fallback}
+                    aria-label={group.label}
+                    onChange={(event) =>
+                      setDrafts((existing) => ({
+                        ...existing,
+                        [group.key]: event.target.value
+                      }))
+                    }
+                    onBlur={(event) =>
+                      commitNumber(group, event.currentTarget.value)
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+            </FilterRow>
+          );
+        }
+        return (
+          <FilterRow key={group.key} label={group.label}>
+            {group.allLabel ? (
+              <FilterChip
+                active={current.length === 0}
+                onClick={() => onChange({ ...filters, [group.key]: [] })}
+              >
+                {group.allLabel}
+              </FilterChip>
+            ) : null}
+            {(group.options ?? []).map((option) => (
+              <FilterChip
+                key={option.value}
+                active={current.includes(option.value)}
+                onClick={() => selectOption(group, option.value)}
+              >
+                {option.label}
+              </FilterChip>
+            ))}
+          </FilterRow>
+        );
+      })}
     </section>
   );
+}
+
+function numberDrafts(options: ExploreOptions, filters: ExploreFilters) {
+  const drafts: Record<string, string> = {};
+  for (const group of options.filters) {
+    if (group.type !== "range" && group.type !== "number") continue;
+    drafts[group.key] =
+      filters[group.key]?.[0] ??
+      options.defaults[group.key]?.[0] ??
+      String(group.min ?? "");
+  }
+  return drafts;
 }
 
 function FilterRow({ label, children }: { label: string; children: React.ReactNode }) {
@@ -439,62 +751,6 @@ function FilterChip({
       {children}
     </button>
   );
-}
-
-function readFilters(params: URLSearchParams): ExploreFilters {
-  const mediaType = params.get("mediaType") === "tv" ? "tv" : "movie";
-  const rawSort = params.get("sort") ?? "";
-  const sort = SORT_VALUES.has(rawSort) ? rawSort : DEFAULT_FILTERS.sort;
-  const genres = [
-    ...new Set(
-      (params.get("genres") ?? "")
-        .split(",")
-        .map((value) => Number(value.trim()))
-        .filter((value) => Number.isInteger(value) && value > 0)
-    )
-  ]
-    .sort((left, right) => left - right)
-    .slice(0, 20);
-  const rawLanguage = (params.get("language") ?? "").trim().toLowerCase();
-  const language = /^[a-z]{2}$/.test(rawLanguage) ? rawLanguage : "";
-  const rawRating = Number(params.get("minRating"));
-  const minRating =
-    Number.isFinite(rawRating) && rawRating >= 0 && rawRating <= 10
-      ? rawRating
-      : DEFAULT_FILTERS.minRating;
-  const rawVotes = params.get("minVotes");
-  const parsedVotes = rawVotes === null ? DEFAULT_FILTERS.minVotes : Number(rawVotes);
-  const minVotes =
-    Number.isFinite(parsedVotes) && parsedVotes >= 0
-      ? Math.floor(parsedVotes)
-      : DEFAULT_FILTERS.minVotes;
-  return { mediaType, sort, genres, language, minRating, minVotes };
-}
-
-function writeFilters(filters: ExploreFilters) {
-  const params = new URLSearchParams();
-  if (filters.mediaType !== DEFAULT_FILTERS.mediaType) {
-    params.set("mediaType", filters.mediaType);
-  }
-  if (filters.sort !== DEFAULT_FILTERS.sort) params.set("sort", filters.sort);
-  if (filters.genres.length) params.set("genres", filters.genres.join(","));
-  if (filters.language) params.set("language", filters.language);
-  if (filters.minRating > 0) params.set("minRating", String(filters.minRating));
-  if (filters.minVotes !== DEFAULT_FILTERS.minVotes) {
-    params.set("minVotes", String(filters.minVotes));
-  }
-  return params;
-}
-
-function filtersToKey(filters: ExploreFilters) {
-  return [
-    filters.mediaType,
-    filters.sort,
-    filters.genres.join(","),
-    filters.language,
-    filters.minRating,
-    filters.minVotes
-  ].join("|");
 }
 
 async function enrichItems(

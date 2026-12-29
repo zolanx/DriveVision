@@ -180,13 +180,8 @@ type DiscoverGroup struct {
 }
 
 type ExploreQuery struct {
-	MediaType string
-	Sort      string
-	GenreIDs  []int
-	Language  string
-	MinRating float64
-	MinVotes  int
-	Page      int
+	Filters map[string][]string `json:"filters"`
+	Page    int                 `json:"page"`
 }
 
 type ExplorePage struct {
@@ -201,19 +196,32 @@ type ExploreOption struct {
 	Label string `json:"label"`
 }
 
-type ExploreDefaults struct {
-	MediaType string  `json:"mediaType"`
-	Sort      string  `json:"sort"`
-	MinRating float64 `json:"minRating"`
-	MinVotes  int     `json:"minVotes"`
+type ExploreFilter struct {
+	Key      string          `json:"key"`
+	Label    string          `json:"label"`
+	Type     string          `json:"type"`
+	Options  []ExploreOption `json:"options,omitempty"`
+	Required bool            `json:"required,omitempty"`
+	AllLabel string          `json:"allLabel,omitempty"`
+	Min      *float64        `json:"min,omitempty"`
+	Max      *float64        `json:"max,omitempty"`
+	Step     float64         `json:"step,omitempty"`
+	Prefix   string          `json:"prefix,omitempty"`
 }
 
 type ExploreOptions struct {
-	MediaTypes []ExploreOption `json:"mediaTypes"`
-	Sorts      []ExploreOption `json:"sorts"`
-	Languages  []ExploreOption `json:"languages"`
-	Genres     []Genre         `json:"genres"`
-	Defaults   ExploreDefaults `json:"defaults"`
+	Filters  []ExploreFilter     `json:"filters"`
+	Defaults map[string][]string `json:"defaults"`
+}
+
+type ExploreSource struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+type ExploreSourcesResult struct {
+	Sources       []ExploreSource `json:"sources"`
+	DefaultSource string          `json:"defaultSource"`
 }
 
 type CloudAccountView struct {

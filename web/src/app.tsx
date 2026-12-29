@@ -8,24 +8,9 @@ import {
   type Session
 } from "./api";
 import { AppShell } from "./components/app-shell";
-import AccountsPage from "./pages/accounts";
-import CalendarPage from "./pages/calendar";
-import DiscoverPage from "./pages/discover";
-import ExplorePage from "./pages/explore";
-import LibraryPage from "./pages/library";
+import { KeepAliveRoutes } from "./components/keep-alive-routes";
 import LoginPage from "./pages/login";
-import LogsPage from "./pages/logs";
-import MediaOrganizePage from "./pages/media-organize";
-import MediaPage from "./pages/media";
-import NotificationsPage from "./pages/notifications";
-import PluginsPage from "./pages/plugins";
-import ProfilePage from "./pages/profile";
-import SearchPage from "./pages/search";
-import SettingsPage from "./pages/settings";
-import SubscriptionPage from "./pages/subscription";
-import SubscriptionsPage from "./pages/subscriptions";
-import TaskDetailPage from "./pages/task-detail";
-import TasksPage from "./pages/tasks";
+import { clearExploreSession } from "./lib/explore-session";
 
 interface AuthState {
   session: Session;
@@ -82,6 +67,10 @@ export default function App() {
     return () => document.removeEventListener("click", handleClick, true);
   }, [desktop]);
 
+  useEffect(() => {
+    if (!loading && !session.authenticated) clearExploreSession();
+  }, [loading, session.authenticated]);
+
   const signOut = async () => {
     await logout();
     setSession({ authenticated: false });
@@ -113,28 +102,7 @@ export default function App() {
           element={
             session.authenticated ? (
               <AppShell session={session} onSignedOut={() => setSession({ authenticated: false })}>
-                <Routes>
-                  <Route path="/" element={<Navigate to="/discover" replace />} />
-                  <Route path="/discover" element={<DiscoverPage />} />
-                  <Route path="/explore" element={<ExplorePage />} />
-                  <Route path="/search" element={<SearchPage />} />
-                  <Route path="/subscriptions" element={<SubscriptionsPage />} />
-                  <Route path="/subscription" element={<SubscriptionPage />} />
-                  <Route path="/media" element={<MediaPage />} />
-                  <Route path="/library" element={<LibraryPage />} />
-                  <Route path="/media-organize" element={<MediaOrganizePage />} />
-                  <Route path="/inspections" element={<Navigate to="/tasks?kind=inspection" replace />} />
-                  <Route path="/tasks" element={<TasksPage />} />
-                  <Route path="/tasks/:kind/:id" element={<TaskDetailPage />} />
-                  <Route path="/notifications" element={<NotificationsPage />} />
-                  <Route path="/accounts" element={<AccountsPage />} />
-                  <Route path="/calendar" element={<CalendarPage />} />
-                  <Route path="/logs" element={<LogsPage />} />
-                  <Route path="/profile" element={<ProfilePage />} />
-                  <Route path="/plugins" element={<PluginsPage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+                <KeepAliveRoutes />
               </AppShell>
             ) : (
               <Navigate to="/login" replace />

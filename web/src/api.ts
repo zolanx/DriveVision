@@ -240,14 +240,7 @@ export interface DiscoverGroup {
   items: MetadataSummary[];
 }
 
-export interface ExploreFilters {
-  mediaType: "movie" | "tv";
-  sort: string;
-  genres: number[];
-  language: string;
-  minRating: number;
-  minVotes: number;
-}
+export type ExploreFilters = Record<string, string[]>;
 
 export interface ExplorePage {
   items: MetadataSummary[];
@@ -261,17 +254,32 @@ export interface ExploreOption {
   label: string;
 }
 
+export interface ExploreFilter {
+  key: string;
+  label: string;
+  type: "single" | "multi" | "range" | "number";
+  options?: ExploreOption[];
+  required?: boolean;
+  allLabel?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  prefix?: string;
+}
+
 export interface ExploreOptions {
-  mediaTypes: ExploreOption[];
-  sorts: ExploreOption[];
-  languages: ExploreOption[];
-  genres: Array<{ id: number; name: string }>;
-  defaults: {
-    mediaType: "movie" | "tv";
-    sort: string;
-    minRating: number;
-    minVotes: number;
-  };
+  filters: ExploreFilter[];
+  defaults: Record<string, string[]>;
+}
+
+export interface ExploreSource {
+  id: string;
+  label: string;
+}
+
+export interface ExploreSources {
+  sources: ExploreSource[];
+  defaultSource: string;
 }
 
 export interface SubscriptionSeason {
@@ -994,21 +1002,24 @@ export const exploreMetadata = (
 ) => {
   const params = new URLSearchParams({
     source,
-    mediaType: filters.mediaType,
-    sort: filters.sort,
-    minRating: String(filters.minRating),
-    minVotes: String(filters.minVotes),
     page: String(page)
   });
-  if (filters.genres.length) params.set("genres", filters.genres.join(","));
-  if (filters.language) params.set("language", filters.language);
+  for (const [key, values] of Object.entries(filters)) {
+    if (values.length) params.set(key, values.join(","));
+  }
   return get<ExplorePage>(`/api/metadata/explore?${params}`);
 };
 
-export const exploreOptions = (source = "tmdb", mediaType: "movie" | "tv" = "movie") => {
-  const params = new URLSearchParams({ source, mediaType });
+export const exploreOptions = (source = "tmdb", filters: ExploreFilters = {}) => {
+  const params = new URLSearchParams({ source });
+  for (const [key, values] of Object.entries(filters)) {
+    if (values.length) params.set(key, values.join(","));
+  }
   return get<ExploreOptions>(`/api/metadata/explore/options?${params}`);
 };
+
+export const exploreSources = () =>
+  get<ExploreSources>("/api/metadata/explore/sources");
 
 export const searchMetadata = (query: string, source?: string, page = 1) => {
   const params = new URLSearchParams({ query, page: String(page) });
@@ -1504,6 +1515,7 @@ export function subscribeLogs(
   handlers: {
     onEntries: (entries: LogEntry[], cursor: string) => void;
     onStatus?: (status: "connected" | "reconnecting") => void;
+    onCursor?: (cursor: string) => void;
   }
 ): () => void {
   let stopped = false;
@@ -1540,7 +1552,10 @@ export function subscribeLogs(
             if (data) {
               try {
                 const payload = JSON.parse(data) as { entries?: LogEntry[]; cursor?: string };
-                if (payload.cursor) currentCursor = payload.cursor;
+                if (payload.cursor) {
+                  currentCursor = payload.cursor;
+                  handlers.onCursor?.(currentCursor);
+                }
                 if (Array.isArray(payload.entries) && payload.entries.length > 0) {
                   handlers.onEntries(payload.entries, currentCursor);
                 }
