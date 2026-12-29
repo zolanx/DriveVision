@@ -266,9 +266,14 @@ func (s *Server) handleGetNotificationSettings(w http.ResponseWriter, r *http.Re
 		writeAppError(w, err)
 		return
 	}
+	definitions, err := s.service.NotificationDefinitions(r.Context())
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"channels":    channels,
-		"definitions": domain.NotificationChannelDefinitions(),
+		"definitions": definitions,
 		"events":      domain.NotificationEvents(),
 		"groups":      domain.NotificationEventGroups(),
 	})

@@ -199,13 +199,14 @@ func (s *Service) enqueueDeliveries(ctx context.Context, notification store.Noti
 }
 
 type ChannelView struct {
-	ID         int64     `json:"id"`
-	Kind       string    `json:"kind"`
-	Name       string    `json:"name"`
-	Enabled    bool      `json:"enabled"`
-	EventCodes []string  `json:"eventCodes"`
-	Configured bool      `json:"configured"`
-	CreatedAt  time.Time `json:"createdAt"`
+	CapabilityID *string   `json:"capabilityId,omitempty"`
+	ID           int64     `json:"id"`
+	Kind         string    `json:"kind"`
+	Name         string    `json:"name"`
+	Enabled      bool      `json:"enabled"`
+	EventCodes   []string  `json:"eventCodes"`
+	Configured   bool      `json:"configured"`
+	CreatedAt    time.Time `json:"createdAt"`
 }
 
 func (s *Service) ListNotificationChannels(ctx context.Context) ([]ChannelView, error) {
@@ -232,7 +233,7 @@ func (s *Service) ListNotificationChannels(ctx context.Context) ([]ChannelView, 
 	output := make([]ChannelView, 0, len(rows))
 	for _, row := range rows {
 		output = append(output, ChannelView{
-			ID: row.ID, Kind: row.Kind, Name: row.Name, Enabled: row.Enabled,
+			ID: row.ID, Kind: row.Kind, CapabilityID: row.CapabilityID, Name: row.Name, Enabled: row.Enabled,
 			EventCodes: decodeStringArray(row.EventCodes), Configured: row.ConfigEncrypted != "",
 			CreatedAt: row.CreatedAt,
 		})
@@ -275,11 +276,13 @@ func (s *Service) ReorderNotificationChannels(ctx context.Context, ids []int64) 
 }
 
 type ChannelInput struct {
-	Kind       string         `json:"kind"`
-	Name       string         `json:"name"`
-	Enabled    *bool          `json:"enabled"`
-	EventCodes []string       `json:"eventCodes"`
-	Config     map[string]any `json:"config"`
+	CreateInstance bool           `json:"createInstance"`
+	CapabilityID   string         `json:"capabilityId"`
+	Kind           string         `json:"kind"`
+	Name           string         `json:"name"`
+	Enabled        *bool          `json:"enabled"`
+	EventCodes     []string       `json:"eventCodes"`
+	Config         map[string]any `json:"config"`
 }
 
 type NotificationEventView struct {
@@ -297,6 +300,8 @@ type NotificationEventGroupView struct {
 }
 
 type NotificationChannelDefinitionView struct {
+	CapabilityID      string                  `json:"capabilityId"`
+	Available         bool                    `json:"available"`
 	Kind              string                  `json:"kind"`
 	Label             string                  `json:"label"`
 	Description       string                  `json:"description"`
@@ -366,10 +371,111 @@ func NotificationChannelDefinitions() []NotificationChannelDefinitionView {
 	}}
 }
 
+// NotificationDefinitions joins installed notification plugins with their instance fields.
+func (s *Service) NotificationDefinitions(ctx context.Context) ([]NotificationChannelDefinitionView, error) {
+	installations, err := s.Store.ListPluginInstallations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	capabilities, err := s.Store.ListPluginCapabilities(ctx, "notification-channel")
+	if err != nil {
+		return nil, err
+	}
+	byPlugin := make(map[string][]store.PluginCapability)
+	for _, capability := range capabilities {
+		byPlugin[capability.PluginID] = append(byPlugin[capability.PluginID], capability)
+	}
+	result := []NotificationChannelDefinitionView{}
+	for _, plugin := range installations {
+		var manifest struct {
+			Name, Type, Description string
+			Permissions             struct{ NotificationChannel bool }
+		}
+		if err := json.Unmarshal([]byte(plugin.Manifest), &manifest); err != nil {
+			return nil, err
+		}
+		if manifest.Type != "notification-channel" && !manifest.Permissions.NotificationChannel {
+			continue
+		}
+		base := NotificationChannelDefinitionView{Kind: plugin.PluginID, CapabilityID: plugin.PluginID, Label: manifest.Name, Description: manifest.Description, Available: plugin.Enabled, ConfigFields: []NotificationFieldView{}, DefaultEventCodes: []string{}}
+		if plugin.PluginID == "wecom_robot" {
+			builtin := NotificationChannelDefinitions()[0]
+			base.ConfigFields = builtin.ConfigFields
+			base.DefaultEventCodes = builtin.DefaultEventCodes
+		}
+		caps := byPlugin[plugin.PluginID]
+		if len(caps) == 0 {
+			result = append(result, base)
+			continue
+		}
+		for _, c := range caps {
+			// Older installations stored the full registration array in each capability row.
+			var fields []struct {
+				ID                string
+				ConfigFields      []NotificationFieldView
+				DefaultEventCodes []string
+			}
+			descriptor := strings.TrimSpace(c.Descriptor)
+			if descriptor != "" {
+				if !strings.HasPrefix(descriptor, "[") {
+					descriptor = "[" + descriptor + "]"
+				}
+				if err := json.Unmarshal([]byte(descriptor), &fields); err != nil {
+					return nil, err
+				}
+			}
+			def := base
+			def.CapabilityID = c.CapabilityID
+			if len(caps) > 1 {
+				def.Label = base.Label + " · " + c.Label
+			}
+			for _, f := range fields {
+				if f.ID == c.CapabilityID {
+					if f.ConfigFields != nil {
+						def.ConfigFields = f.ConfigFields
+					}
+					if f.DefaultEventCodes != nil {
+						def.DefaultEventCodes = f.DefaultEventCodes
+					}
+					break
+				}
+			}
+			result = append(result, def)
+		}
+	}
+	return result, nil
+}
+
 func (s *Service) SaveNotificationChannel(ctx context.Context, id int64, input ChannelInput) (*ChannelView, error) {
 	kind := strings.TrimSpace(input.Kind)
 	name := strings.TrimSpace(input.Name)
 	var row store.NotificationChannel
+	if input.CreateInstance {
+		if id != 0 {
+			return nil, NewError("VALIDATION_ERROR", "仅新实例支持此操作。")
+		}
+		defs, err := s.NotificationDefinitions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		var selected *NotificationChannelDefinitionView
+		for i := range defs {
+			d := &defs[i]
+			if d.Available && d.Kind == kind && d.CapabilityID == input.CapabilityID {
+				selected = d
+				break
+			}
+		}
+		if selected == nil {
+			return nil, NewError("NOTIFICATION_CHANNEL_INVALID", "通知插件不可用，请刷新后重试。")
+		}
+		name = selected.Label
+		disabled := false
+		input.Enabled = &disabled
+		input.EventCodes = selected.DefaultEventCodes
+		input.Config = nil
+		row.CapabilityID = &selected.CapabilityID
+	}
 	if id > 0 {
 		if err := s.Store.DB.WithContext(ctx).First(&row, id).Error; err != nil {
 			return nil, NewError("NOTIFICATION_CHANNEL_NOT_FOUND", "通知渠道不存在。")
@@ -423,9 +529,12 @@ func (s *Service) SaveNotificationChannel(ctx context.Context, id int64, input C
 	if err != nil {
 		return nil, NewError("NOTIFICATION_CHANNEL_INVALID", "通知渠道配置无效。")
 	}
-	encrypted, err := s.Encrypt(string(configBody))
-	if err != nil {
-		return nil, err
+	encrypted := ""
+	if !input.CreateInstance {
+		encrypted, err = s.Encrypt(string(configBody))
+		if err != nil {
+			return nil, err
+		}
 	}
 	if id > 0 {
 		updates := map[string]any{
@@ -440,14 +549,14 @@ func (s *Service) SaveNotificationChannel(ctx context.Context, id int64, input C
 		row.EventCodes = store.JSONString(eventCodes)
 	} else {
 		row = store.NotificationChannel{
-			Kind: kind, Name: name, Enabled: enabled, ConfigEncrypted: encrypted,
+			Kind: kind, CapabilityID: row.CapabilityID, Name: name, Enabled: enabled, ConfigEncrypted: encrypted,
 			EventCodes: store.JSONString(eventCodes), CreatedAt: now, UpdatedAt: now,
 		}
 		if err := s.Store.DB.WithContext(ctx).Create(&row).Error; err != nil {
 			return nil, err
 		}
 	}
-	return &ChannelView{ID: row.ID, Kind: row.Kind, Name: row.Name, Enabled: row.Enabled, EventCodes: eventCodes, Configured: true, CreatedAt: row.CreatedAt}, nil
+	return &ChannelView{ID: row.ID, Kind: row.Kind, CapabilityID: row.CapabilityID, Name: row.Name, Enabled: row.Enabled, EventCodes: eventCodes, Configured: encrypted != "", CreatedAt: row.CreatedAt}, nil
 }
 
 func (s *Service) DeleteNotificationChannel(ctx context.Context, id int64) error {

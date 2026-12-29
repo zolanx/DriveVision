@@ -1598,6 +1598,7 @@ export const testProxy = (input: {
 }) => post<{ ok: boolean; latencyMs: number; viaProxy: boolean; route: string }>("/api/settings/proxy/test", input);
 
 export interface NotificationChannel {
+  capabilityId?: string;
   id: number;
   kind: string;
   name: string;
@@ -1622,6 +1623,8 @@ export interface NotificationEventGroup {
 }
 
 export interface NotificationChannelDefinition {
+  capabilityId: string;
+  available: boolean;
   kind: string;
   label: string;
   description: string;
@@ -1652,6 +1655,10 @@ export const listChannels = async () => {
 };
 export const getNotificationSettings = () =>
   get<NotificationSettings>("/api/settings/notifications");
+export const createNotificationInstance = (definition: NotificationChannelDefinition) =>
+  post<NotificationChannel>("/api/settings/notifications/channels", {
+    kind: definition.kind, capabilityId: definition.capabilityId, createInstance: true
+  });
 export const createChannel = (input: {
   kind: string;
   name: string;

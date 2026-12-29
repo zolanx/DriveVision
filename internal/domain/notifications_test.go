@@ -408,3 +408,45 @@ func TestNotificationChannelUpdatePreservesOmittedFields(t *testing.T) {
 		t.Fatalf("config was not preserved: %#v", config)
 	}
 }
+
+func TestNotificationInstancesAreIndependent(t *testing.T) {
+	service, db, _ := notificationTestService(t)
+	ctx := context.Background()
+	plugin := &store.PluginInstallation{PluginID: "example", Manifest: `{"name":"Example","type":"notification-channel"}`, Status: "installed", Enabled: true, Config: "{}", SourceMetadata: "{}"}
+	if err := db.SavePluginInstallation(ctx, plugin); err != nil {
+		t.Fatal(err)
+	}
+	caps := []store.PluginCapability{{CapabilityID: "example.send", Type: "notification-channel", Descriptor: `[{"id":"example.send","configFields":[{"key":"target","required":true}],"defaultEventCodes":["inspection.failed"]}]`}}
+	if err := db.ReplacePluginCapabilities(ctx, "example", "1", caps); err != nil {
+		t.Fatal(err)
+	}
+	create := ChannelInput{Kind: "example", CapabilityID: "example.send", CreateInstance: true}
+	for i := 0; i < 2; i++ {
+		ch, err := service.SaveNotificationChannel(ctx, 0, create)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ch.Name != "Example" || ch.Enabled || ch.Configured || len(ch.EventCodes) != 1 {
+			t.Fatalf("unexpected new instance: %+v", ch)
+		}
+	}
+	channels, err := service.ListNotificationChannels(ctx)
+	if err != nil || len(channels) != 2 {
+		t.Fatalf("read instances: %v %v", channels, err)
+	}
+	_, err = service.SaveNotificationChannel(ctx, channels[0].ID, ChannelInput{Name: "Edited", Config: map[string]any{"target": "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	channels, err = service.ListNotificationChannels(ctx)
+	if err != nil || !channels[0].Configured || channels[0].Name != "Edited" || channels[1].Configured || channels[1].Name != "Example" {
+		t.Fatalf("unexpected saved instances: %v %v", channels, err)
+	}
+	plugin.Enabled = false
+	if err := db.SavePluginInstallation(ctx, plugin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SaveNotificationChannel(ctx, 0, create); err == nil {
+		t.Fatal("disabled plugin accepted new instance")
+	}
+}
