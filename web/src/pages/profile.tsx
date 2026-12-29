@@ -273,18 +273,20 @@ export default function ProfilePage() {
       {!loading && loadError ? <ErrorBox message={loadError} /> : null}
       {!loading && profile ? (
         <Tabs defaultValue="profile">
-          <TabsList className="sticky top-14 z-20 flex h-auto w-fit max-w-full flex-wrap">
-            <TabsTrigger value="profile" disabled={saving}>
-              <UserRound className="size-4" />
-              基本资料
-            </TabsTrigger>
-            {desktop ? null : (
-              <TabsTrigger value="security" disabled={saving}>
-                <ShieldCheck className="size-4" />
-                安全
+          <div className="page-tabs">
+            <TabsList className="flex w-fit max-w-full flex-wrap">
+              <TabsTrigger value="profile" disabled={saving}>
+                <UserRound className="size-4" />
+                基本资料
               </TabsTrigger>
-            )}
-          </TabsList>
+              {desktop ? null : (
+                <TabsTrigger value="security" disabled={saving}>
+                  <ShieldCheck className="size-4" />
+                  安全
+                </TabsTrigger>
+              )}
+            </TabsList>
+          </div>
 
           <TabsContent value="profile">
             <Card className="max-w-2xl p-5">

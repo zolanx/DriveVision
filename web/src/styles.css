@@ -286,7 +286,6 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 
 .app-main {
   width: 100%;
-  max-width: 1440px;
   height: calc(100vh - 56px);
   min-height: 0;
   overflow: hidden;
@@ -299,10 +298,12 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 }
 
 .app-page-scroll {
+  --page-inset: 16px;
+  --page-top: 10px;
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 20px 16px;
+  padding: 0 var(--page-inset) 20px;
 }
 
 .app-page-scroll[hidden] {
@@ -311,17 +312,20 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 
 .app-page-content {
   min-width: 0;
+  padding-top: var(--page-top);
 }
 
 @media (min-width: 640px) {
   .app-page-scroll {
-    padding: 24px;
+    --page-inset: 24px;
+    padding-bottom: 24px;
   }
 }
 
 @media (min-width: 1024px) {
   .app-page-scroll {
-    padding: 28px 32px;
+    --page-inset: 32px;
+    padding-bottom: 28px;
   }
 }
 
@@ -576,15 +580,21 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
   background: var(--surface-hover);
 }
 
-.search-tabs {
+/* The search field ends 10px above the scroll area. Cover that area's
+   entire top edge, including the space above and beside the tabs. */
+.page-tabs {
   position: sticky;
-  top: 56px;
+  top: 0;
   z-index: 20;
+  margin: calc(-1 * var(--page-top)) calc(-1 * var(--page-inset)) 0;
+  padding: var(--page-top) var(--page-inset) 8px;
+  background: var(--canvas);
+}
+
+.search-tabs {
   display: flex;
   gap: 2px;
   overflow-x: auto;
-  padding-block: 8px;
-  background: var(--canvas);
   scrollbar-width: none;
 }
 
@@ -748,8 +758,22 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 }
 
 .search-poster-caption {
-  display: block;
-  min-width: 0;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 38px 10px 44px;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.18), rgb(0 0 0 / 0.72) 45%, rgb(0 0 0 / 0.94));
+  color: var(--media-overlay-ink);
+  transition: opacity 160ms ease;
+}
+
+@media (hover: hover) {
+  .search-poster-frame:not(:hover, :focus-within) img:not([hidden]) + .search-poster-caption {
+    opacity: 0;
+  }
 }
 
 .search-poster-frame {
@@ -829,20 +853,35 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
   height: 32px;
 }
 
-.search-poster-title {
-  margin: 10px 0 0;
+.search-poster-title,
+.search-poster-overview {
+  display: -webkit-box;
+  margin: 0;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+}
+
+.search-poster-title {
   font-size: 15px;
-  font-weight: 500;
+  font-weight: 700;
   line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-line-clamp: 2;
+}
+
+.search-poster-overview,
+.search-poster-meta {
+  color: rgb(255 255 255 / 0.82);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.search-poster-overview {
+  -webkit-line-clamp: 3;
 }
 
 .search-poster-meta {
-  margin-top: 2px;
-  color: var(--ink-muted);
-  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -852,14 +891,9 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 }
 
 .explore-source-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 4px 0;
-  background: var(--canvas);
 }
 
 .explore-source-tab {
@@ -908,30 +942,6 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
-}
-
-.explore-filters-head,
-.explore-filters-head > div {
-  display: flex;
-  align-items: center;
-}
-
-.explore-filters-head {
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 2px;
-}
-
-.explore-filters-head > div {
-  gap: 7px;
-  color: var(--ink-secondary);
-}
-
-.explore-filters-head h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 600;
 }
 
 .explore-filter-row {

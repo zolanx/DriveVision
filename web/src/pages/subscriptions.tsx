@@ -73,7 +73,7 @@ export default function SubscriptionsPage() {
 
   return (
     <>
-      <ErrorBox message={error} />
+      {entries.length === 0 && <ErrorBox message={error} />}
       {entries.length === 0 ? (
         <EmptyState
           icon={<Clapperboard size={25} />}
@@ -91,6 +91,7 @@ export default function SubscriptionsPage() {
       ) : (
         <div className="grid gap-5">
           <Tabs
+            className="page-tabs"
             value={filter}
             onValueChange={(value) =>
               setFilter(value as SubscriptionFilter)
@@ -113,6 +114,7 @@ export default function SubscriptionsPage() {
               ))}
             </TabsList>
           </Tabs>
+          <ErrorBox message={error} />
           {visibleEntries.length === 0 ? (
             <EmptyState
               icon={<Clapperboard size={25} />}

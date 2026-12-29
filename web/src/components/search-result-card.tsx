@@ -9,6 +9,7 @@ export interface SearchResultItem {
   href: string;
   title: string;
   year: number | null;
+  overview: string;
   mediaType: MediaType;
   posterUrl: string | null;
   rating: string | null;
@@ -40,14 +41,19 @@ export function SearchResultCard({
         >
           {item.posterUrl ? (
             <img
+              key={item.posterUrl}
               src={item.posterUrl}
               alt=""
               loading="lazy"
               referrerPolicy="no-referrer"
+              onError={(event) => { event.currentTarget.hidden = true; }}
             />
-          ) : (
-            <div className="poster-placeholder">{item.title.slice(0, 1)}</div>
-          )}
+          ) : null}
+          <div className="search-poster-caption">
+            <span className="search-poster-meta">{item.year ?? "年份未知"}</span>
+            <h2 className="search-poster-title">{item.title}</h2>
+            {item.overview && <p className="search-poster-overview">{item.overview}</p>}
+          </div>
         </Link>
         <span className="search-poster-type">
           {mediaTypeLabel(item.mediaType)}
@@ -79,10 +85,6 @@ export function SearchResultCard({
           />
         ) : null}
       </div>
-      <Link to={item.href} className="search-poster-caption">
-        <h2 className="search-poster-title">{item.title}</h2>
-        <div className="search-poster-meta">{item.year ?? "年份未知"}</div>
-      </Link>
     </article>
   );
 }

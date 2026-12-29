@@ -6,12 +6,7 @@ import {
   useState
 } from "react";
 import { useSearchParams } from "react-router-dom";
-import {
-  LoaderCircle,
-  RotateCcw,
-  Search as SearchIcon,
-  SlidersHorizontal
-} from "lucide-react";
+import { LoaderCircle, Search as SearchIcon } from "lucide-react";
 import {
   exploreMetadata,
   exploreOptions,
@@ -241,9 +236,8 @@ export default function ExplorePage() {
 
   return (
     <section className="explore-page">
-      <ErrorBox message={sourcesError} />
       {sources.length > 0 ? (
-        <nav className="explore-source-tabs" aria-label="探索来源">
+        <nav className="page-tabs explore-source-tabs" aria-label="探索来源">
           {sources.map((source) => {
             const selected = source.id === activeSource;
             return (
@@ -261,6 +255,7 @@ export default function ExplorePage() {
         </nav>
       ) : null}
 
+      <ErrorBox message={sourcesError} />
       {visitedSources.map((source) => (
         <div
           key={source}
@@ -467,13 +462,6 @@ function ExploreSourcePanel({
           options={options}
           filters={filters}
           onChange={(next) => onFiltersChange(source, next, options)}
-          onReset={() =>
-            onFiltersChange(
-              source,
-              normalizeExploreFilters(options, options.defaults),
-              options
-            )
-          }
         />
       ) : optionsLoading ? (
         <Loading />
@@ -531,13 +519,11 @@ function ExploreSourcePanel({
 function ExploreFilterPanel({
   options,
   filters,
-  onChange,
-  onReset
+  onChange
 }: {
   options: ExploreOptions;
   filters: ExploreFilters;
   onChange: (filters: ExploreFilters) => void;
-  onReset: () => void;
 }) {
   const filtersKey = exploreFiltersKey(filters);
   const [drafts, setDrafts] = useState<Record<string, string>>(() =>
@@ -585,16 +571,6 @@ function ExploreFilterPanel({
 
   return (
     <section className="explore-filters" aria-label="探索筛选">
-      <div className="explore-filters-head">
-        <div>
-          <SlidersHorizontal size={15} aria-hidden="true" />
-          <h2>筛选条件</h2>
-        </div>
-        <Button type="button" variant="ghost" size="sm" onClick={onReset}>
-          <RotateCcw />
-          重置
-        </Button>
-      </div>
       {options.filters.map((group) => {
         const current = currentValues(group);
         if (group.type === "range") {
@@ -789,6 +765,7 @@ async function enrichItems(
       href,
       title: item.title,
       year: item.year,
+      overview: item.overview?.trim() ?? "",
       mediaType: item.mediaType,
       posterUrl: imageUrl(item.source, item.posterPath, "small"),
       rating: item.voteAverage > 0 ? item.voteAverage.toFixed(1) : null,

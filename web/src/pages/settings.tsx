@@ -724,17 +724,19 @@ export default function SettingsPage() {
           if (nextTab === "resources") void loadResourcePlugins();
         }}
       >
-        <TabsList className="sticky top-14 z-20 flex h-auto w-fit max-w-full flex-wrap">
-          {tabs.filter((tab) => tab.id !== "desktop" || desktop).map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <TabsTrigger key={tab.id} value={tab.id} disabled={pendingGroup !== null}>
-                <Icon className="size-4" />
-                {tab.label}
-              </TabsTrigger>
-            );
-          })}
-        </TabsList>
+        <div className="page-tabs">
+          <TabsList className="flex w-fit max-w-full flex-wrap">
+            {tabs.filter((tab) => tab.id !== "desktop" || desktop).map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <TabsTrigger key={tab.id} value={tab.id} disabled={pendingGroup !== null}>
+                  <Icon className="size-4" />
+                  {tab.label}
+                </TabsTrigger>
+              );
+            })}
+          </TabsList>
+        </div>
 
         <TabsContent value="system" className="space-y-4">
           <Card className="p-4">

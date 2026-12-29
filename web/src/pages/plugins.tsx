@@ -1259,10 +1259,9 @@ export default function PluginsPage() {
 
   return (
     <section>
-      <ErrorBox message={error} />
       <Tabs value={tab} onValueChange={handleTabChange}>
-        <div className="sticky top-14 z-20 flex flex-wrap items-center justify-between gap-2">
-          <TabsList className="w-fit max-w-full">
+        <div className="page-tabs flex flex-wrap items-center justify-between gap-2">
+          <TabsList className="w-fit max-w-full flex-wrap">
             <TabsTrigger value="builtin">内置 {builtinPlugins.length}</TabsTrigger>
             <TabsTrigger value="installed">已安装 {installedPlugins.length}</TabsTrigger>
             <TabsTrigger
@@ -1306,6 +1305,7 @@ export default function PluginsPage() {
             </Button>
           </div>
         </div>
+        <ErrorBox message={error} />
         <TabsContent value="builtin">
           {loading ? (
             <Loading />

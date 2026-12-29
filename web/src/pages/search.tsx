@@ -137,6 +137,7 @@ export default function SearchPage() {
               href: mediaDetailHref(identity, { from: "search", q: query }),
               title: item.title,
               year: item.year,
+              overview: item.overview?.trim() ?? "",
               mediaType: item.mediaType,
               posterUrl: imageUrl(item.source, item.posterPath, "small"),
               rating:
@@ -231,14 +232,20 @@ export default function SearchPage() {
     return <SearchStart />;
   }
 
-  return (
+  const searchNotice = (
     <>
-      {query && strippedQuery !== query ? (
+      {strippedQuery !== query ? (
         <p className="m-0 mb-3 text-meta text-ink-muted">
           已按「{strippedQuery}」搜索
         </p>
       ) : null}
       {notice ? <p className="m-0 mb-3 text-meta text-ink-muted">{notice}</p> : null}
+    </>
+  );
+
+  return (
+    <>
+      {(loading || error || !activeGroup || totalItems === 0) && searchNotice}
       <ErrorBox message={error} />
       {loading ? (
         <Loading />
@@ -250,31 +257,34 @@ export default function SearchPage() {
         />
       ) : activeGroup ? (
         <section className="grid gap-4">
-          <div className="search-tabs" role="tablist" aria-label="搜索数据源">
-            {groups.map((group, index) => {
-              const active = group.source === activeGroup.source;
-              return (
-                <button
-                  key={group.source}
-                  id={`search-tab-${index}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  aria-controls="search-results-panel"
-                  className={`search-tab${active ? " is-active" : ""}`}
-                  onClick={() => setActiveSource(group.source)}
-                >
-                  <span>{group.label}</span>
-                  <span className="search-tab-count">{group.items.length}</span>
-                </button>
-              );
-            })}
+          <div className="page-tabs">
+            <div className="search-tabs" role="tablist" aria-label="搜索数据源">
+              {groups.map((group, index) => {
+                const active = group.source === activeGroup.source;
+                return (
+                  <button
+                    key={group.source}
+                    id={`search-tab-${index}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-controls="search-results-panel"
+                    className={`search-tab${active ? " is-active" : ""}`}
+                    onClick={() => setActiveSource(group.source)}
+                  >
+                    <span>{group.label}</span>
+                    <span className="search-tab-count">{group.items.length}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           <div
             id="search-results-panel"
             role="tabpanel"
             aria-labelledby={`search-tab-${groups.indexOf(activeGroup)}`}
           >
+            {searchNotice}
             {activeGroup.items.length > 0 ? (
               <div className="search-poster-grid">
                 {activeGroup.items.map((item) => (

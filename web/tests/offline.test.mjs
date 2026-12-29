@@ -240,6 +240,18 @@ test("A08-A11 探索来源独立保留条件、结果与菜单状态", async t =
     return element.scrollTop;
   });
   assert.ok(tmdbScroll > 0);
+  const tabs = await page.getByRole("navigation", { name: "探索来源" }).evaluate(bar => {
+    const scroll = bar.closest(".app-page-scroll").getBoundingClientRect();
+    const search = document.querySelector("form[role=search]").getBoundingClientRect();
+    return {
+      gap: bar.querySelector("button").getBoundingClientRect().top - search.bottom,
+      bottomPadding: bar.getBoundingClientRect().bottom - bar.lastElementChild.getBoundingClientRect().bottom,
+      coversTop: [scroll.left + 1, scroll.right - 4].every(x =>
+        bar.contains(document.elementFromPoint(x, scroll.top + 1))
+      )
+    };
+  });
+  assert.deepEqual(tabs, { gap: 20, bottomPadding: 8, coversTop: true });
 
   await page.getByRole("button", { name: "豆瓣", exact: true }).click();
   await page.getByText("豆瓣默认结果").waitFor();
