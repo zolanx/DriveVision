@@ -771,8 +771,10 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 }
 
 @media (hover: hover) {
-  .search-poster-frame:not(:hover, :focus-within) img:not([hidden]) + .search-poster-caption {
+  .search-poster-frame:not(:hover, :focus-within) img:not([hidden]) + .search-poster-caption,
+  .search-poster-frame:not(:hover, :focus-within) .search-poster-heart {
     opacity: 0;
+    pointer-events: none;
   }
 }
 
@@ -797,6 +799,7 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 }
 
 .search-poster-type,
+.search-poster-status,
 .search-poster-rating {
   position: absolute;
   z-index: 2;
@@ -816,6 +819,14 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
 
 .search-poster-type {
   left: 8px;
+}
+
+.search-poster-status {
+  right: 8px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  justify-content: center;
 }
 
 .search-poster-rating {
@@ -851,6 +862,7 @@ html[data-input-modality="keyboard"] :is(button, a, [role="tab"]):focus-visible 
   bottom: 8px;
   width: 32px;
   height: 32px;
+  transition: opacity 160ms ease, border-color 160ms ease;
 }
 
 .search-poster-title,

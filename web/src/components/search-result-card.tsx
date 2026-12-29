@@ -1,3 +1,4 @@
+import { CircleCheck, Heart } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { MediaIdentity, MediaType } from "@/lib/media-routes";
 import { mediaTypeLabel } from "@/lib/media-routes";
@@ -58,7 +59,19 @@ export function SearchResultCard({
         <span className="search-poster-type">
           {mediaTypeLabel(item.mediaType)}
         </span>
-        {item.rating ? (
+        {item.fullyIngested || item.subscribed ? (
+          <span
+            className="search-poster-status"
+            role="img"
+            aria-label={item.fullyIngested ? "完整入库" : "已订阅"}
+          >
+            {item.fullyIngested ? (
+              <CircleCheck size={18} className="text-success" aria-hidden="true" />
+            ) : (
+              <Heart size={17} className="text-heart" fill="currentColor" aria-hidden="true" />
+            )}
+          </span>
+        ) : item.rating ? (
           <span className="search-poster-rating" title={`${item.rating} / 10`}>
             {item.rating}
           </span>
@@ -78,7 +91,6 @@ export function SearchResultCard({
             mediaType={item.mediaType}
             title={item.title}
             subscribed={item.subscribed}
-            fullyIngested={item.fullyIngested}
             overlay
             className="search-poster-heart"
             onChanged={onChanged}

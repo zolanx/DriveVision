@@ -22,8 +22,8 @@ const account = {
   offlineDownload: { protocols: ["ed2k", "magnet"] }
 };
 
-async function openPage(t, path, responses) {
-  const page = await browser.newPage();
+async function openPage(t, path, responses, pageOptions) {
+  const page = await browser.newPage(pageOptions);
   t.after(() => page.close());
   page.setDefaultTimeout(4000);
   const api = {
@@ -179,6 +179,77 @@ function exploreItem(source, externalId, mediaType, title) {
     popularity: 10, voteAverage: 8.2
   };
 }
+
+test("A04 搜索结果卡片按入库、订阅、评分展示，悬停或聚焦后可操作", async t => {
+  let subscribed = false;
+  const page = await openPage(t, "/search?q=test", {
+    "GET /api/settings": { metadataProviders: [{ id: "tmdb", capabilities: { season: true } }] },
+    "GET /api/metadata/search": { items: [
+      exploreItem("tmdb", "1", "movie", "电影"),
+      exploreItem("tmdb", "2", "tv", "剧集"),
+      exploreItem("tmdb", "3", "movie", "已入库"),
+      { ...exploreItem("tmdb", "4", "movie", "暂无评分"), voteAverage: 0 }
+    ] },
+    "POST /api/media-status/batch": route => {
+      const { items } = route.request().postDataJSON();
+      return route.fulfill({ json: items.map(identity => ({
+        identity,
+        subscribed: identity.externalId === "1" ? subscribed : identity.externalId !== "4",
+        subscribedSeasons: identity.externalId === "2" ? [1, 2] : [],
+        fullyIngested: identity.externalId === "3"
+      })) });
+    },
+    "POST /api/subscriptions": route => {
+      subscribed = true;
+      return route.fulfill({ json: {} });
+    },
+    "POST /api/subscriptions/cancel": route => {
+      subscribed = false;
+      return route.fulfill({ json: { deletedSeasons: [0] } });
+    },
+    "GET /api/subscriptions/options": { title: "剧集", seasons: [] }
+  });
+
+  const cards = page.locator(".search-poster-card");
+  const movie = cards.first();
+  const button = movie.getByRole("button");
+  await movie.getByText("8.2").waitFor();
+  assert.equal(await cards.locator(".search-poster-rating").count(), 1);
+  assert.equal(await cards.locator(".search-poster-status").count(), 2);
+  await cards.nth(2).getByRole("img", { name: "完整入库" }).waitFor();
+  const series = cards.nth(1);
+  await series.getByRole("img", { name: "已订阅" }).waitFor();
+  await series.getByText("S1 · S2").waitFor();
+  assert.equal(await button.textContent(), "");
+  assert.equal(await button.evaluate(el => getComputedStyle(el).opacity), "0");
+  assert.equal(await button.evaluate(el => getComputedStyle(el).pointerEvents), "none");
+  await movie.getByRole("link").focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await button.evaluate(el => el.matches(":focus-visible")), true);
+  await page.keyboard.press("Enter");
+  await movie.getByRole("img", { name: "已订阅" }).waitFor();
+  assert.equal(await movie.locator(".search-poster-rating").count(), 0);
+  await movie.hover();
+  await movie.getByRole("button", { name: "取消订阅《电影》" }).click();
+  await movie.getByText("8.2").waitFor();
+  await series.hover();
+  await series.getByRole("button", { name: "管理《剧集》的订阅" }).click();
+  await page.getByRole("dialog", { name: "订阅《剧集》" }).waitFor();
+});
+
+test("A04 触屏探索页直接显示搜索结果卡片的图标按钮", async t => {
+  const page = await openPage(t, "/explore", {
+    "GET /api/metadata/explore/sources": { sources: [{ id: "tmdb", label: "TMDB" }], defaultSource: "tmdb" },
+    "GET /api/metadata/explore/options": tmdbExploreOptions,
+    "GET /api/metadata/explore": {
+      items: [exploreItem("tmdb", "1", "movie", "电影")], page: 1, totalPages: 1, totalResults: 1
+    },
+    "POST /api/media-status/batch": []
+  }, { hasTouch: true, viewport: { width: 390, height: 844 } });
+  const button = page.getByRole("button", { name: "订阅《电影》" });
+  assert.equal(await button.evaluate(el => getComputedStyle(el).opacity), "1");
+  assert.equal(await button.textContent(), "");
+});
 
 test("A08-A11 探索来源独立保留条件、结果与菜单状态", async t => {
   const requests = [];
