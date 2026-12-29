@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   Bell,
+  ChevronDown,
   CircleCheck,
   CircleX,
   Clock,
@@ -41,7 +42,6 @@ import {
   testProxy,
   triggerInspection,
   type DesktopNotificationPrefs,
-  type MetadataProvider,
   type NamingPart,
   type PluginRow,
   type Settings
@@ -59,6 +59,7 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input, Label, Textarea } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
@@ -78,7 +79,7 @@ const tabs = [
   { id: "strm", label: "STRM", icon: FileVideo },
   { id: "resources", label: "资源", icon: Database },
   { id: "notifications", label: "通知", icon: Bell },
-  { id: "metadata", label: "搜索 & 订阅", icon: Tags },
+  { id: "metadata", label: "元数据源", icon: Tags },
   { id: "desktop", label: "桌面端", icon: Monitor }
 ] as const;
 
@@ -192,8 +193,8 @@ export default function SettingsPage() {
   const [inspectionTimeError, setInspectionTimeError] = useState("");
   const [triggeringInspection, setTriggeringInspection] = useState(false);
   const [pendingPreset, setPendingPreset] = useState<(typeof directoryPresets)[number] | null>(null);
-  const [resourcePlugins, setResourcePlugins] = useState<PluginRow[]>([]);
-  const [resourceSettingsPlugin, setResourceSettingsPlugin] = useState<PluginRow | null>(null);
+  const [plugins, setPlugins] = useState<PluginRow[]>([]);
+  const [settingsPlugin, setSettingsPlugin] = useState<PluginRow | null>(null);
   const [desktopDataDir, setDesktopDataDir] = useState("");
   const [openingDataDir, setOpeningDataDir] = useState(false);
   const [desktopPort, setDesktopPort] = useState(0);
@@ -281,7 +282,7 @@ export default function SettingsPage() {
       setForm({ ...value, proxyNoProxy: normalizeProxyNoProxy(value.proxyNoProxy) });
       setInspectionDraft(nextAvailableInspectionTime(value.inspectionTimes ?? []));
       setSourcePreferencesText((value.sourcePreferences ?? []).join(", "));
-      setResourcePlugins(pluginRows.filter(isEnabledResourceSource));
+      setPlugins(pluginRows);
       setProxyPasswordDraft("");
       setGithubProxyPasswordDraft("");
       setClearProxyPassword(false);
@@ -294,15 +295,15 @@ export default function SettingsPage() {
     }
   }
 
-  async function loadResourcePlugins() {
+  async function loadPlugins() {
     try {
       const pluginRows = await listPlugins();
       if (mountedRef.current) {
-        setResourcePlugins(pluginRows.filter(isEnabledResourceSource));
+        setPlugins(pluginRows);
       }
     } catch (caught) {
       if (mountedRef.current) {
-        toast.error(caught instanceof Error ? caught.message : "资源来源加载失败");
+        toast.error(caught instanceof Error ? caught.message : "插件加载失败");
       }
     }
   }
@@ -713,6 +714,11 @@ export default function SettingsPage() {
   if (loading) return <Loading />;
   if (!settings || !form) return <ErrorBox message={error || "设置加载失败"} />;
 
+  const resourcePlugins = plugins.filter(isEnabledResourceSource);
+  const metadataPlugins = plugins.filter((plugin) => plugin.enabled && plugin.manifest.type === "metadata-provider");
+  const searchProviders = form.metadataProviders.filter((provider) => provider.capabilities.search);
+  const selectedProviders = searchProviders.filter((provider) => form.searchMetadataSources.includes(provider.id));
+
   return (
     <section className="space-y-4">
       <Tabs
@@ -721,7 +727,7 @@ export default function SettingsPage() {
           const nextTab = value as SettingsTab;
           setActiveTab(nextTab);
           setError("");
-          if (nextTab === "resources") void loadResourcePlugins();
+          if (nextTab === "resources" || nextTab === "metadata") void loadPlugins();
         }}
       >
         <div className="page-tabs">
@@ -1395,10 +1401,10 @@ export default function SettingsPage() {
           ) : (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
               {resourcePlugins.map((plugin) => (
-                <ResourceSourceCard
+                <SourcePluginCard
                   key={plugin.id}
                   plugin={plugin}
-                  onClick={() => setResourceSettingsPlugin(plugin)}
+                  onClick={() => setSettingsPlugin(plugin)}
                 />
               ))}
             </div>
@@ -1410,39 +1416,37 @@ export default function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="metadata" className="space-y-4">
-          <div>
-            <h2 className="m-0 text-[15px] font-semibold">搜索 & 订阅</h2>
-            <p className="mb-0 mt-1 text-xs text-ink-muted">选择参与搜索的元数据源；来源参数在「插件」页的插件设置中维护。</p>
-          </div>
           <Card className="p-4">
-            <Label>搜索数据源</Label>
-            <div className="mt-2 grid gap-1 rounded-control border border-line bg-surface-inset p-2 sm:grid-cols-2">
-              {form.metadataProviders.filter((provider) => provider.capabilities.search).map((provider) => {
-                const checked = form.searchMetadataSources.includes(provider.id);
-                return (
-                  <label key={provider.id} className="flex items-start gap-2 rounded-control px-2 py-1.5 text-xs hover:bg-surface-hover">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
+            <h2 id="search-source-label" className="m-0 text-[15px] font-semibold">搜索数据源</h2>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button className="mt-2 w-1/2 justify-between" aria-labelledby="search-source-label search-source-value" disabled={!searchProviders.length}>
+                  <span id="search-source-value" className="truncate">
+                    {selectedProviders.map((provider) => provider.name).join("、") || (searchProviders.length ? "选择数据源" : "暂无可用数据源")}
+                  </span>
+                  <ChevronDown className="size-4 shrink-0" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start" className="max-h-64 w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto">
+                {searchProviders.map((provider) => {
+                  const checked = form.searchMetadataSources.includes(provider.id);
+                  return (
+                    <DropdownMenuCheckboxItem
+                      key={provider.id}
                       checked={checked}
-                      onChange={() =>
-                        update(
-                          "searchMetadataSources",
-                          checked
-                            ? form.searchMetadataSources.filter((id) => id !== provider.id)
-                            : [...form.searchMetadataSources, provider.id]
-                        )
-                      }
-                    />
-                    <span>
-                      <strong className="block text-ink">{provider.name}</strong>
-                      <span className="block text-[11px] text-ink-muted">{provider.description}</span>
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-            <span className="mt-1 block text-[11px] text-ink-muted">可多选；至少保留一个搜索数据源。</span>
+                      disabled={checked && selectedProviders.length === 1}
+                      onSelect={(event) => event.preventDefault()}
+                      onCheckedChange={(selected) => update("searchMetadataSources", selected
+                        ? [...form.searchMetadataSources, provider.id]
+                        : form.searchMetadataSources.filter((id) => id !== provider.id))}
+                    >
+                      {provider.name}
+                    </DropdownMenuCheckboxItem>
+                  );
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <span className="mt-1 block text-[11px] text-ink-muted">可多选，至少保留一个搜索数据源。</span>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button variant="primary" size="sm" onClick={() => saveGroup("metadata")} disabled={pendingGroup !== null}>
                 {pendingGroup === "metadata" ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
@@ -1456,9 +1460,10 @@ export default function SettingsPage() {
           </Card>
           <div>
             <h3 className="mb-2 mt-0 text-sm font-semibold">元数据源</h3>
-            <div className="grid gap-3 md:grid-cols-2">
-              {form.metadataProviders.map((provider) => (
-                <MetadataProviderCard key={provider.id} provider={provider} />
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-3">
+              {metadataPlugins.length === 0 && <p className="text-xs text-ink-muted">暂无已启用的元数据源</p>}
+              {metadataPlugins.map((plugin) => (
+                <SourcePluginCard key={plugin.id} plugin={plugin} onClick={() => setSettingsPlugin(plugin)} />
               ))}
             </div>
           </div>
@@ -1600,14 +1605,14 @@ export default function SettingsPage() {
         ) : null}
       </Tabs>
 
-      {resourceSettingsPlugin ? (
+      {settingsPlugin ? (
         <PluginSettingsDialog
-          plugin={resourceSettingsPlugin}
+          plugin={settingsPlugin}
           open
           onOpenChange={(open) => {
-            if (!open) setResourceSettingsPlugin(null);
+            if (!open) setSettingsPlugin(null);
           }}
-          onSaved={loadResourcePlugins}
+          onSaved={loadPlugins}
         />
       ) : null}
 
@@ -1872,10 +1877,10 @@ function TestResult({ result }: { result: { ok: boolean; message: string } }) {
   );
 }
 
-function ResourceSourceCard({ plugin, onClick }: { plugin: PluginRow; onClick: () => void }) {
+function SourcePluginCard({ plugin, onClick }: { plugin: PluginRow; onClick: () => void }) {
   const manifest = plugin.manifest;
   const type = manifest.type;
-  const typeLabel = type ? (type === "resource-source" ? "资源来源" : type) : "";
+  const typeLabel = type === "resource-source" ? "资源来源" : "元数据源";
   return (
     <Card className="h-[150px] min-w-0 max-w-[350px] overflow-hidden transition-colors hover:border-line-strong">
       <button
@@ -1926,49 +1931,6 @@ function ResourceSourceCard({ plugin, onClick }: { plugin: PluginRow; onClick: (
           </Badge>
         </div>
       </button>
-    </Card>
-  );
-}
-
-function MetadataProviderCard({ provider }: { provider: MetadataProvider }) {
-  const secretFields = provider.fields.filter((field) => field.secret);
-  const configured = secretFields.filter((field) => provider.secretConfigured[field.key]).length;
-  const secretLabel = secretFields.length === 0
-    ? "无需密钥"
-    : configured === 0
-      ? "未配置"
-      : configured === secretFields.length
-        ? "已配置"
-        : `${configured}/${secretFields.length} 已配置`;
-  const secretVariant = secretFields.length === 0
-    ? "default"
-    : configured === 0
-      ? "default"
-      : configured === secretFields.length
-        ? "success"
-        : "warning";
-  const capabilities = [
-    provider.capabilities.discover ? "发现" : "",
-    provider.capabilities.search ? "搜索" : "",
-    provider.capabilities.detail ? "详情" : "",
-    provider.capabilities.season ? "季集" : "",
-    provider.capabilities.imageUrl ? "图片" : ""
-  ].filter(Boolean).join(" · ");
-  return (
-    <Card className="p-4">
-      <div className="flex items-start gap-2">
-        <span className={`mt-1 size-2 shrink-0 rounded-full ${secretLabel === "已配置" || secretLabel === "无需密钥" ? "bg-success" : "border border-ink-muted"}`} />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <strong className="text-sm">{provider.name}</strong>
-            <Badge variant={secretVariant as "default" | "success" | "warning"}>{secretLabel}</Badge>
-            <Badge variant={provider.required ? "info" : "default"}>{provider.required ? "必需内置" : provider.version}</Badge>
-            <Badge>只读</Badge>
-          </div>
-          <p className="mb-0 mt-1 text-xs text-ink-muted">{provider.description}</p>
-          <p className="mb-0 mt-2 text-[11px] text-ink-muted">{capabilities}</p>
-        </div>
-      </div>
     </Card>
   );
 }
