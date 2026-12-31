@@ -1078,14 +1078,18 @@ export const updateSubscriptionTarget = (input: {
 }) => patch<{ updatedSeasons: number[] }>("/api/subscriptions/target", input);
 
 export const ignoreRemaining = (input: {
-  metadataSource: string;
-  externalId: string;
-  mediaType: string;
-  seasonNumber?: number;
-}) => post<{ ignoredSeasons: number[] }>("/api/subscriptions/ignore-remaining", input);
+  subscriptionId: number;
+}) =>
+  post<{ subscriptionId: number; seasonNumber: number }>(
+    "/api/subscriptions/ignore-remaining",
+    input
+  );
 
-export const restoreIgnored = (input: { metadataSource: string; externalId: string; mediaType: string }) =>
-  post<{ restoredSeasons: number[] }>("/api/subscriptions/restore-ignored", input);
+export const restoreIgnored = (input: { subscriptionId: number }) =>
+  post<{ subscriptionId: number; seasonNumber: number }>(
+    "/api/subscriptions/restore-ignored",
+    input
+  );
 
 export const subscriptionOptions = (metadataSource: string, mediaType: string, externalId: string) =>
   get<SubscriptionOptions>(
@@ -1362,6 +1366,10 @@ export const testPlugin = (
     `/api/plugins/${encodeURIComponent(id)}/action`,
     { action: "test", params }
   );
+export const connectRe0 = (action: "begin" | "poll" | "disconnect") =>
+  post<{ result: PluginTestResult & { url?: string } }>("/api/plugins/re0/action", {
+    action: "auth." + action, params: {}
+  });
 export const pluginReadme = (id: string) =>
   get<{ markdown: string }>(`/api/plugins/${encodeURIComponent(id)}/readme`);
 export const pluginData = (id: string) =>

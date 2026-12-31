@@ -209,28 +209,20 @@ func (s *Server) handleIgnoreRemaining(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		MetadataSource string `json:"metadataSource"`
-		ExternalID     string `json:"externalId"`
-		MediaType      string `json:"mediaType"`
-		SeasonNumber   *int   `json:"seasonNumber"`
+		SubscriptionID int64 `json:"subscriptionId"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求参数不合法。")
 		return
 	}
-	identity, err := s.service.ResolveIdentity(domain.Identity{
-		MetadataSource: input.MetadataSource, ExternalID: input.ExternalID, MediaType: input.MediaType,
+	season, err := s.service.IgnoreRemaining(r.Context(), input.SubscriptionID, session.Username)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"subscriptionId": input.SubscriptionID, "seasonNumber": season,
 	})
-	if err != nil {
-		writeAppError(w, err)
-		return
-	}
-	seasons, err := s.service.IgnoreRemaining(r.Context(), identity, input.SeasonNumber, session.Username)
-	if err != nil {
-		writeAppError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ignoredSeasons": seasons})
 }
 
 func (s *Server) handleRestoreIgnored(w http.ResponseWriter, r *http.Request) {
@@ -242,27 +234,20 @@ func (s *Server) handleRestoreIgnored(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		MetadataSource string `json:"metadataSource"`
-		ExternalID     string `json:"externalId"`
-		MediaType      string `json:"mediaType"`
+		SubscriptionID int64 `json:"subscriptionId"`
 	}
 	if err := decodeJSON(r, &input); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求参数不合法。")
 		return
 	}
-	identity, err := s.service.ResolveIdentity(domain.Identity{
-		MetadataSource: input.MetadataSource, ExternalID: input.ExternalID, MediaType: input.MediaType,
+	season, err := s.service.RestoreIgnored(r.Context(), input.SubscriptionID, session.Username)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"subscriptionId": input.SubscriptionID, "seasonNumber": season,
 	})
-	if err != nil {
-		writeAppError(w, err)
-		return
-	}
-	seasons, err := s.service.RestoreIgnored(r.Context(), identity, session.Username)
-	if err != nil {
-		writeAppError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"restoredSeasons": seasons})
 }
 
 func (s *Server) handleSubscriptionOptions(w http.ResponseWriter, r *http.Request) {

@@ -352,56 +352,121 @@ func (s *Service) UpdateSubscriptionTarget(ctx context.Context, identity Identit
 	return seasons, nil
 }
 
-func (s *Service) IgnoreRemaining(ctx context.Context, identity Identity, seasonNumber *int, actor string) ([]int, error) {
-	identity, err := s.ResolveIdentity(identity)
-	if err != nil {
-		return nil, err
+func (s *Service) IgnoreRemaining(ctx context.Context, subscriptionID int64, actor string) (int, error) {
+	if subscriptionID <= 0 {
+		return 0, NewError("VALIDATION_ERROR", "订阅 ID 不合法。")
 	}
-	query := s.Store.DB.WithContext(ctx).
-		Where("metadata_source = ? AND media_type = ? AND external_id = ? AND status = 'active'", identity.MetadataSource, identity.MediaType, identity.ExternalID)
-	if seasonNumber != nil {
-		query = query.Where("season_number = ?", *seasonNumber)
-	}
-	var rows []store.Subscription
-	if err := query.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	seasons := make([]int, 0, len(rows))
-	now := time.Now().UTC()
-	for _, row := range rows {
-		if err := s.Store.DB.WithContext(ctx).Model(&row).Updates(map[string]any{
-			"status": "completed", "completion_mode": "manual", "updated_at": now,
-		}).Error; err != nil {
-			return nil, err
+	var row store.Subscription
+	if err := s.Store.DB.WithContext(ctx).First(&row, subscriptionID).Error; err != nil {
+		if store.IsNotFound(err) {
+			return 0, NewError("MEDIA_NOT_FOUND", "订阅不存在。")
 		}
-		seasons = append(seasons, row.SeasonNumber)
+		return 0, err
 	}
-	s.writeAudit(ctx, "subscription", identity.ExternalID, "ignore_remaining", actor, map[string]any{"seasons": seasons})
-	return seasons, nil
+	if row.Status != "active" {
+		return 0, NewError("VALIDATION_ERROR", "只有订阅中的季可以忽略剩余。")
+	}
+	hasRemaining, err := s.subscriptionHasRemaining(ctx, row)
+	if err != nil {
+		return 0, err
+	}
+	if !hasRemaining {
+		return 0, NewError("VALIDATION_ERROR", "该订阅没有可忽略的剩余未入库集。")
+	}
+	now := time.Now().UTC()
+	if actor == "" {
+		actor = "管理员"
+	}
+	if err := s.Store.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&store.Subscription{}).
+			Where("id = ? AND status = 'active'", row.ID).
+			Updates(map[string]any{"status": "completed", "completion_mode": "manual", "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return NewError("VALIDATION_ERROR", "该订阅状态已经变化。")
+		}
+		return tx.Create(&store.AuditLog{
+			EntityType: "subscription", EntityID: row.ExternalID, Action: "ignore_remaining", Actor: actor,
+			Detail:    store.JSONString(map[string]any{"subscriptionId": row.ID, "season": row.SeasonNumber}),
+			CreatedAt: now,
+		}).Error
+	}); err != nil {
+		return 0, err
+	}
+	return row.SeasonNumber, nil
 }
 
-func (s *Service) RestoreIgnored(ctx context.Context, identity Identity, actor string) ([]int, error) {
-	identity, err := s.ResolveIdentity(identity)
-	if err != nil {
-		return nil, err
+func (s *Service) RestoreIgnored(ctx context.Context, subscriptionID int64, actor string) (int, error) {
+	if subscriptionID <= 0 {
+		return 0, NewError("VALIDATION_ERROR", "订阅 ID 不合法。")
 	}
-	var rows []store.Subscription
-	if err := s.Store.DB.WithContext(ctx).
-		Where("metadata_source = ? AND media_type = ? AND external_id = ? AND status = 'completed' AND completion_mode = 'manual'", identity.MetadataSource, identity.MediaType, identity.ExternalID).
-		Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	seasons := make([]int, 0, len(rows))
-	for _, row := range rows {
-		if err := s.Store.DB.WithContext(ctx).Model(&row).Updates(map[string]any{
-			"status": "active", "completion_mode": "automatic", "updated_at": time.Now().UTC(),
-		}).Error; err != nil {
-			return nil, err
+	var row store.Subscription
+	if err := s.Store.DB.WithContext(ctx).First(&row, subscriptionID).Error; err != nil {
+		if store.IsNotFound(err) {
+			return 0, NewError("MEDIA_NOT_FOUND", "订阅不存在。")
 		}
-		seasons = append(seasons, row.SeasonNumber)
+		return 0, err
 	}
-	s.writeAudit(ctx, "subscription", identity.ExternalID, "restore_ignored", actor, map[string]any{"seasons": seasons})
-	return seasons, nil
+	if row.Status != "completed" || row.CompletionMode != "manual" {
+		return 0, NewError("VALIDATION_ERROR", "只有手动完成的季可以撤回忽略。")
+	}
+	now := time.Now().UTC()
+	if actor == "" {
+		actor = "管理员"
+	}
+	if err := s.Store.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&store.Subscription{}).
+			Where("id = ? AND status = 'completed' AND completion_mode = 'manual'", row.ID).
+			Updates(map[string]any{"status": "active", "completion_mode": "automatic", "updated_at": now})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return NewError("VALIDATION_ERROR", "该订阅状态已经变化。")
+		}
+		return tx.Create(&store.AuditLog{
+			EntityType: "subscription", EntityID: row.ExternalID, Action: "restore_ignored", Actor: actor,
+			Detail:    store.JSONString(map[string]any{"subscriptionId": row.ID, "season": row.SeasonNumber}),
+			CreatedAt: now,
+		}).Error
+	}); err != nil {
+		return 0, err
+	}
+	return row.SeasonNumber, nil
+}
+
+func (s *Service) subscriptionHasRemaining(ctx context.Context, subscription store.Subscription) (bool, error) {
+	if subscription.MediaType == "movie" {
+		var count int64
+		if err := s.Store.DB.WithContext(ctx).Model(&store.CoverageRecord{}).
+			Where("metadata_source = ? AND media_type = ? AND external_id = ? AND state = 'present'",
+				subscription.MetadataSource, subscription.MediaType, subscription.ExternalID).
+			Count(&count).Error; err != nil {
+			return false, err
+		}
+		return count == 0, nil
+	}
+	var episodes []store.Episode
+	if err := s.Store.DB.WithContext(ctx).
+		Where("metadata_source = ? AND external_id = ? AND season_number = ?",
+			subscription.MetadataSource, subscription.ExternalID, subscription.SeasonNumber).
+		Find(&episodes).Error; err != nil {
+		return false, err
+	}
+	if len(episodes) == 0 {
+		return true, nil
+	}
+	var coverage []store.CoverageRecord
+	if err := s.Store.DB.WithContext(ctx).
+		Where("metadata_source = ? AND media_type = 'tv' AND external_id = ? AND season_number = ? AND state = 'present'",
+			subscription.MetadataSource, subscription.ExternalID, subscription.SeasonNumber).
+		Find(&coverage).Error; err != nil {
+		return false, err
+	}
+	complete, _ := seasonCoverageState(episodes, coverage, subscription.SeasonNumber)
+	return !complete, nil
 }
 
 func (s *Service) ReconcileSeasons(ctx context.Context, identity Identity, toggles []SeasonToggle, subscriberSource, subscriberName, actor string) (*ReconcileResult, error) {
@@ -506,7 +571,7 @@ func isMovieReleased(releaseDate *string, today string) bool {
 	return releaseDate != nil && *releaseDate != "" && *releaseDate <= today
 }
 
-func subscriptionShouldComplete(mediaType string, releaseDate *string, metadataStatus string, episodes []store.Episode, coverage []store.CoverageRecord, seasonNumber int, today string) bool {
+func subscriptionShouldComplete(mediaType string, releaseDate *string, episodes []store.Episode, coverage []store.CoverageRecord, seasonNumber int, today string, episodeSetComplete bool) bool {
 	if mediaType == "movie" {
 		if !isMovieReleased(releaseDate, today) {
 			return false
@@ -518,26 +583,32 @@ func subscriptionShouldComplete(mediaType string, releaseDate *string, metadataS
 		}
 		return false
 	}
-	if !isSeriesFinished(metadataStatus) {
+	if !episodeSetComplete {
 		return false
 	}
+	complete, hasEpisodes := seasonCoverageState(episodes, coverage, seasonNumber)
+	return hasEpisodes && complete
+}
+
+func seasonCoverageState(episodes []store.Episode, coverage []store.CoverageRecord, seasonNumber int) (bool, bool) {
 	covered := map[string]bool{}
 	for _, record := range coverage {
 		if record.State == "present" {
 			covered[fmt.Sprintf("%d:%d", record.SeasonNumber, record.EpisodeNumber)] = true
 		}
 	}
-	aired := 0
+	seen := map[int]bool{}
+	complete := true
 	for _, episode := range episodes {
-		if episode.SeasonNumber != seasonNumber || !isAired(episode.AirDate, today) {
+		if episode.SeasonNumber != seasonNumber || episode.EpisodeNumber <= 0 || seen[episode.EpisodeNumber] {
 			continue
 		}
-		aired++
+		seen[episode.EpisodeNumber] = true
 		if !covered[fmt.Sprintf("%d:%d", episode.SeasonNumber, episode.EpisodeNumber)] {
-			return false
+			complete = false
 		}
 	}
-	return aired > 0
+	return complete, len(seen) > 0
 }
 
 func todayInZone(_ *time.Location) string { return time.Now().Format("2006-01-02") }

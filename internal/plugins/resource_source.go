@@ -43,6 +43,8 @@ var (
 )
 
 type resourceSearchParams struct {
+	TMDBID         int64    `json:"tmdbId,omitempty"`
+	Year           *int     `json:"year,omitempty"`
 	OfflineOnly    bool     `json:"offlineOnly,omitempty"`
 	CapabilityID   string   `json:"capabilityId"`
 	Query          string   `json:"query"`
@@ -53,8 +55,9 @@ type resourceSearchParams struct {
 }
 
 type resourceCandidate struct {
-	Type          string `json:"type,omitempty"`
-	URL           string `json:"url,omitempty"`
+	Deferred      *domain.DeferredResource `json:"deferred,omitempty"`
+	Type          string                   `json:"type,omitempty"`
+	URL           string                   `json:"url,omitempty"`
 	key           string
 	CloudClientID string          `json:"cloudClientId"`
 	ShareURL      string          `json:"shareUrl"`
@@ -267,6 +270,8 @@ func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSe
 			defer waitGroup.Done()
 			started := time.Now()
 			params := resourceSearchParams{
+				TMDBID:         request.TMDBID,
+				Year:           request.Year,
 				CapabilityID:   entry.capability.CapabilityID,
 				Query:          request.Query,
 				OfflineOnly:    request.OfflineOnly,
@@ -318,6 +323,7 @@ func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSe
 			}
 			seen[candidate.key] = len(response.Candidates)
 			response.Candidates = append(response.Candidates, domain.ResourceSearchCandidate{
+				Deferred:      candidate.Deferred,
 				Type:          candidate.Type,
 				URL:           candidate.URL,
 				Sources:       []string{source},
@@ -338,6 +344,37 @@ func (m *Manager) SearchResources(ctx context.Context, request domain.ResourceSe
 }
 
 func (m *Manager) invokeResourceSearch(ctx context.Context, pluginID string, params resourceSearchParams) ([]resourceCandidate, error) {
+	if pluginID == "re0" && params.TMDBID == 0 && m.service != nil {
+		if strings.TrimSpace(params.Query) == "" {
+			return nil, nil
+		}
+		items, err := m.service.SearchMetadata(ctx, "tmdb", params.Query, 1)
+		if err != nil {
+			return nil, err
+		}
+		matchedID := int64(0)
+		ambiguous := false
+		for _, item := range items {
+			if item.MediaType != params.MediaType || (params.Year != nil && (item.Year == nil || *item.Year != *params.Year)) {
+				continue
+			}
+			if !strings.EqualFold(item.Title, params.Query) && !strings.EqualFold(item.OriginalTitle, params.Query) {
+				continue
+			}
+			id, err := strconv.ParseInt(item.ExternalID, 10, 64)
+			if err != nil || id <= 0 {
+				continue
+			}
+			if matchedID != 0 && matchedID != id {
+				ambiguous = true
+				break
+			}
+			matchedID = id
+		}
+		if !ambiguous {
+			params.TMDBID = matchedID
+		}
+	}
 	raw, err := m.Invoke(ctx, pluginID, "resource.search", params)
 	if err != nil {
 		return nil, err
@@ -374,6 +411,34 @@ func (m *Manager) invokeResourceSearch(ctx context.Context, pluginID string, par
 				continue
 			}
 			candidate.Size = strconv.FormatUint(size, 10)
+		}
+		if deferred := candidate.Deferred; deferred != nil {
+			if candidate.Title == "" || deferred.ID == "" || deferred.Points < 0 || deferred.Site == "" {
+				continue
+			}
+			deferred.PluginID = pluginID
+			deferred.Title = candidate.Title
+			deferred.Episodes = candidate.EpisodeRange
+			if deferred.Episodes == "" {
+				deferred.Episodes = resourceEpisodeRange(candidate.Title)
+			}
+			deferred.Season = params.SeasonNumber
+			deferred.MediaType = params.MediaType
+			deferred.TMDBID = params.TMDBID
+			if candidate.Type == "share" {
+				if params.OfflineOnly || domain.FindCloudClient(candidate.CloudClientID) == nil ||
+					(params.CloudClientIDs != nil && !slices.Contains(params.CloudClientIDs, candidate.CloudClientID)) {
+					continue
+				}
+			} else if !params.OfflineOnly || (candidate.Type != "ed2k" && candidate.Type != "magnet") {
+				continue
+			}
+			candidate.key = deferred.Key()
+			deferred.Resolve = func(ctx context.Context) ([]string, error) { return m.resolveResource(ctx, deferred) }
+			deferred.Report = func(ctx context.Context, success bool) { m.reportResource(ctx, deferred, success) }
+			candidate.ShareURL, candidate.URL = "", ""
+			output = append(output, candidate)
+			continue
 		}
 		normalized, ok := normalizePluginResourceCandidate(candidate, params.CloudClientIDs)
 		if ok && params.OfflineOnly == (normalized.Type != "share") {

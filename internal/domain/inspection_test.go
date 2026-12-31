@@ -25,6 +25,21 @@ func TestBuildMediaSearchQueries(t *testing.T) {
 	}
 }
 
+func TestEpisodeCoverageRank(t *testing.T) {
+	rank := func(title string, missing ...int) int {
+		return episodeCoverageRank(title, ParseEpisodeRange(title), 1, missing)
+	}
+	if rank("S01E02", 2) <= rank("全12集", 2) {
+		t.Fatal("a single missing episode should prefer a single file")
+	}
+	if rank("S01E01-E12", 2, 5, 8) <= rank("S01E01-E06", 2, 5, 8) {
+		t.Fatal("prefer coverage of more missing episodes")
+	}
+	if rank("S02E01", 1) != 0 || rank("更新至08集", 1, 2) != 0 {
+		t.Fatal("wrong season or unspecified range cannot establish coverage")
+	}
+}
+
 func TestParseEpisodeRange(t *testing.T) {
 	cases := map[string]string{
 		"示例剧 S01E05":        "S1E5",

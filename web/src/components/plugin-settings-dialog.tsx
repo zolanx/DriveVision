@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { CircleCheck, CircleX, ChevronDown, LoaderCircle, Wifi } from "lucide-react";
 import {
   getPlugin,
+  connectRe0,
+  pluginData,
   savePluginConfig,
   testPlugin,
   type PluginRow,
@@ -29,6 +31,61 @@ import { useToast } from "@/components/ui/toast";
 import { validateCron } from "@/lib/cron";
 
 type ConfigField = NonNullable<PluginRow["manifest"]["configFields"]>[number];
+
+function Re0Connection({ enabled, onSaved, restore }: {
+  enabled: boolean;
+  onSaved: () => Promise<void>;
+  restore: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [url, setUrl] = useState("");
+  const [history, setHistory] = useState<string[]>([]);
+
+  async function connect(action: Parameters<typeof connectRe0>[0]) {
+    setBusy(true);
+    try {
+      const { result } = await connectRe0(action);
+      setMessage(result.message);
+      setUrl(result.url?.startsWith("https://") ? result.url : "");
+      if (result.ok && action !== "begin") await onSaved();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "连接失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function records() {
+    try {
+      const { items } = await pluginData("re0");
+      const rows = items.filter(item => item.collection === "unlock-history")
+        .map(item => item.value as Record<string, string>)
+        .sort((a, b) => Date.parse(b.Time) - Date.parse(a.Time));
+      setHistory(rows.map(row => [
+        new Date(row.Time).toLocaleString(), row.Title, row.Episodes || (Number(row.Season) > 0 ? "第 " + row.Season + " 季" : ""),
+        row.Points + " 积分", row.State, row.Transfer ? "处理" + row.Transfer : ""
+      ].filter(Boolean).join(" · ")));
+      setMessage(rows.length ? "" : "暂无积分记录");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "读取失败");
+    }
+  }
+
+  return <section className="grid gap-2 border-t pt-3 text-xs">
+    <p>{enabled ? "更改接入方式或站点后，先保存配置。登录成功后点击「完成连接」。" : "请先启用 RE0 插件。"}</p>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" disabled={!enabled || busy} onClick={() => void connect("begin")}>授权登录</Button>
+      <Button size="sm" disabled={!enabled || busy} onClick={() => void connect("poll")}>完成连接</Button>
+      <Button size="sm" disabled={!enabled || busy} onClick={() => void connect("disconnect")}>解除授权</Button>
+      <Button size="sm" onClick={restore}>恢复默认站点</Button>
+      <Button size="sm" onClick={() => void records()}>积分记录</Button>
+    </div>
+    {url && <a className="underline" href={url} target="_blank" rel="noreferrer">打开 RE0 授权页</a>}
+    <p role="status">{busy ? "正在连接…" : message}</p>
+    <div className="max-h-44 overflow-y-auto">{history.map((line, index) => <p key={index} className="py-1">{line}</p>)}</div>
+  </section>;
+}
 
 function fieldText(field: ConfigField, values: Record<string, unknown>) {
   return String(values[field.key] ?? field.defaultValue ?? "");
@@ -370,6 +427,10 @@ export function PluginSettingsDialog({
                 {saving ? "保存中…" : "保存配置"}
               </Button>
             </div>
+            {plugin.id === "re0" && (
+              <Re0Connection enabled={plugin.enabled} onSaved={onSaved}
+                restore={() => setValues(current => ({ ...current, site: "https://re0.me" }))} />
+            )}
             {testResult ? (
               <span
                 className={`mt-2 flex items-start gap-1.5 text-[11px] ${testResult.ok ? "text-success" : "text-danger"}`}

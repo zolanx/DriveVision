@@ -35,6 +35,7 @@ type Service struct {
 	ImportSearchMetadata    func(ctx context.Context, query string) ([]MetadataSummary, error)
 	ImportMetadataDetail    func(ctx context.Context, mediaType, externalID string) (*MetadataDetail, error)
 	ImportMetadataSeason    func(ctx context.Context, externalID string, seasonNumber int) ([]MetadataEpisode, error)
+	SubscriptionSeason      func(ctx context.Context, source, externalID string, seasonNumber int) ([]MetadataEpisode, error)
 	PluginNotification      PluginNotificationFunc
 	NotificationObserver    func(NotificationView)
 	ResourceSearch          ResourceSearchFunc

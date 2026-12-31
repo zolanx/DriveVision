@@ -105,7 +105,7 @@ func (s *Service) registerOfflineVideo(ctx context.Context, item store.OfflineIt
 	if targetFileID == "" {
 		targetFileID = file.FileID
 	}
-	return s.Store.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = s.Store.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		var row store.CloudFile
 		err := tx.Where("cloud_account_id = ? AND remote_file_id = ?", item.AccountID, targetFileID).First(&row).Error
@@ -169,4 +169,17 @@ func (s *Service) registerOfflineVideo(ctx context.Context, item store.OfflineIt
 		file.UpdatedAt = now
 		return tx.Save(file).Error
 	})
+	if err != nil {
+		return err
+	}
+	if file.MediaType == "tv" && file.SeasonNumber > 0 {
+		var subscription store.Subscription
+		if findErr := s.Store.DB.WithContext(ctx).
+			Where("metadata_source = ? AND media_type = 'tv' AND external_id = ? AND season_number = ? AND status = 'active'",
+				file.MetadataSource, file.ExternalID, file.SeasonNumber).
+			First(&subscription).Error; findErr == nil {
+			s.completeSubscriptionIfEligible(ctx, subscription)
+		}
+	}
+	return nil
 }

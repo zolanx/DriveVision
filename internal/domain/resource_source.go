@@ -6,6 +6,8 @@ import (
 )
 
 type ResourceSearchRequest struct {
+	TMDBID         int64    `json:"tmdbId,omitempty"`
+	Year           *int     `json:"year,omitempty"`
 	OfflineOnly    bool     `json:"offlineOnly,omitempty"`
 	Query          string   `json:"query"`
 	CloudClientIDs []string `json:"cloudClientIds"`
@@ -15,16 +17,17 @@ type ResourceSearchRequest struct {
 }
 
 type ResourceSearchCandidate struct {
-	Type          string          `json:"type,omitempty"`
-	URL           string          `json:"url,omitempty"`
-	Sources       []string        `json:"sources,omitempty"`
-	CloudClientID string          `json:"cloudClientId"`
-	ShareURL      string          `json:"shareUrl"`
-	Title         string          `json:"title"`
-	Size          string          `json:"size"`
-	EpisodeRange  string          `json:"episodeRange"`
-	Raw           json.RawMessage `json:"raw,omitempty"`
-	Source        string          `json:"source"`
+	Deferred      *DeferredResource `json:"deferred,omitempty"`
+	Type          string            `json:"type,omitempty"`
+	URL           string            `json:"url,omitempty"`
+	Sources       []string          `json:"sources,omitempty"`
+	CloudClientID string            `json:"cloudClientId"`
+	ShareURL      string            `json:"shareUrl"`
+	Title         string            `json:"title"`
+	Size          string            `json:"size"`
+	EpisodeRange  string            `json:"episodeRange"`
+	Raw           json.RawMessage   `json:"raw,omitempty"`
+	Source        string            `json:"source"`
 }
 
 type ResourceSourceReport struct {

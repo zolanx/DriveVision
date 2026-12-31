@@ -50,6 +50,7 @@ type Manager struct {
 	provider       func(string) cloudprovider.Provider
 	resource       *resourceSourceRuntime
 	offlineClients sync.Map // plugin ID -> verifiedOfflineClient
+	resourceLocks  sync.Map
 	loginMu        sync.Mutex
 	loginSessions  map[string]cloudLoginSession
 }
@@ -211,6 +212,9 @@ func (m *Manager) InstallWithProgress(ctx context.Context, reader io.ReaderAt, s
 		Source:      source,
 		PackagePath: &targetDir,
 	}
+	if previous != nil && manifest.ID == "re0" {
+		row.Config = previous.Config
+	}
 	if err := m.store.SavePluginInstallation(ctx, row); err != nil {
 		_ = os.RemoveAll(targetDir)
 		if backupDir != "" {
@@ -313,6 +317,13 @@ func (m *Manager) Uninstall(ctx context.Context, pluginID string, purgeData bool
 	if purgeData {
 		if err := m.store.ClearPluginData(ctx, pluginID); err != nil {
 			return err
+		}
+	}
+	if pluginID == "re0" {
+		for _, name := range []string{"session", "pairing"} {
+			if err := m.store.DeletePluginSecret(ctx, pluginID, name); err != nil {
+				return err
+			}
 		}
 	}
 	if err := m.store.DeletePluginInstallation(ctx, pluginID); err != nil {
@@ -436,6 +447,9 @@ func (m *Manager) Get(ctx context.Context, pluginID string) (*store.PluginInstal
 }
 
 func (m *Manager) Invoke(ctx context.Context, pluginID, method string, params any) (json.RawMessage, error) {
+	if pluginID == "re0" && strings.HasPrefix(method, "auth.") {
+		defer m.lockResource(pluginID)()
+	}
 	return m.invoke(ctx, pluginID, method, params, false, nil, nil)
 }
 
@@ -472,7 +486,8 @@ func (m *Manager) invoke(
 	host := &pluginHost{
 		manager: m, manifest: manifest,
 		configOverride: configOverride, secretOverride: secretOverride,
-		readOnly: method == "resource.test",
+		readOnly:   method == "resource.test",
+		invocation: method,
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -497,6 +512,9 @@ func (m *Manager) UpdateConfig(ctx context.Context, pluginID string, patch map[s
 }
 
 func (m *Manager) UpdateConfigWithClear(ctx context.Context, pluginID string, patch map[string]any, clearSecrets []string) (*store.PluginInstallation, error) {
+	if pluginID == "re0" {
+		defer m.lockResource(pluginID)()
+	}
 	row, err := m.store.GetPluginInstallation(ctx, pluginID)
 	if err != nil {
 		return nil, domain.NewError("PLUGIN_NOT_FOUND", "插件尚未安装。")
@@ -556,6 +574,25 @@ func (m *Manager) UpdateConfigWithClear(ctx context.Context, pluginID string, pa
 	}
 	if err := validateResourceSourceConfig(manifest, config); err != nil {
 		return nil, err
+	}
+	if pluginID == "re0" {
+		if _, err := resourceLimits(config); err != nil {
+			return nil, err
+		}
+		mode, site, _ := strings.Cut(re0Binding(config), "|")
+		endpoint, parseErr := url.Parse(site)
+		if (mode != "网页会话" && mode != "官方统一授权") || parseErr != nil || endpoint.Scheme != "https" || endpoint.User != nil || endpoint.Path != "" || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Host == "" {
+			return nil, domain.NewError("PLUGIN_CONFIG_INVALID", "请选择接入方式并填写 HTTPS 站点根地址。")
+		}
+		var previous map[string]any
+		_ = json.Unmarshal([]byte(row.Config), &previous)
+		if re0Binding(previous) != re0Binding(config) {
+			for _, key := range []string{"session", "pairing"} {
+				if err := m.store.DeletePluginSecret(ctx, pluginID, key); err != nil {
+					return nil, err
+				}
+			}
+		}
 	}
 	for key, text := range newSecrets {
 		encrypted, err := domain.EncryptSecret(text, m.encryptionKey)
@@ -730,6 +767,9 @@ func (m *Manager) ConfigView(row store.PluginInstallation, manifest Manifest) ma
 }
 
 func (m *Manager) Configured(row store.PluginInstallation, manifest Manifest) bool {
+	if row.PluginID == "re0" {
+		return m.re0SessionReady(row)
+	}
 	values := map[string]any{}
 	_ = json.Unmarshal([]byte(row.Config), &values)
 	for _, field := range manifest.ConfigFields {

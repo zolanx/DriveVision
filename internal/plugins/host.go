@@ -35,6 +35,7 @@ type pluginHost struct {
 	configOverride         map[string]any
 	secretOverride         map[string]string
 	readOnly               bool
+	invocation             string
 }
 
 const (
@@ -58,6 +59,11 @@ func (h *pluginHost) Call(ctx context.Context, pluginID, method string, raw json
 		return nil, hostError("PLUGIN_UNAUTHORIZED", "测试连接不能修改插件数据。")
 	}
 	switch method {
+	case "re0.request":
+		if pluginID != "re0" || !h.manifest.Permissions.ResourceSource || !h.manifest.Permissions.HTTP {
+			return nil, hostError("PLUGIN_UNAUTHORIZED", "未授权的连接请求。")
+		}
+		return h.re0Request(ctx, params)
 	case "config.get":
 		row, err := h.manager.store.GetPluginInstallation(ctx, pluginID)
 		if err != nil {

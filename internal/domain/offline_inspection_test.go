@@ -9,6 +9,11 @@ import (
 )
 
 func TestInspectionSubmitsOfflineCandidatesAndSkipsActiveTargets(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { checkOfflineTargets(t, false) })
+	t.Run("deferred collection", func(t *testing.T) { checkOfflineTargets(t, true) })
+}
+
+func checkOfflineTargets(t *testing.T, deferred bool) {
 	env := newImportTestEnv(t)
 	ctx := context.Background()
 	fake := &fakeOffline{status: "downloading"}
@@ -40,9 +45,26 @@ func TestInspectionSubmitsOfflineCandidatesAndSkipsActiveTargets(t *testing.T) {
 	if err := env.db.DB.Create(&subscription).Error; err != nil {
 		t.Fatal(err)
 	}
+	resolutions := 0
 	env.service.ResourceSearch = func(_ context.Context, request ResourceSearchRequest) (ResourceSearchResponse, error) {
 		if !request.OfflineOnly {
 			return ResourceSearchResponse{}, nil
+		}
+		if request.TMDBID != 900 {
+			t.Errorf("expected TMDB ID 900, got %d", request.TMDBID)
+		}
+		if deferred {
+			ref := &DeferredResource{PluginID: "re0", ID: "pack", Title: "Offline Show S01E01-02", Season: 1, MediaType: "tv", TMDBID: 900, Points: 5}
+			ref.Resolve = func(context.Context) ([]string, error) {
+				resolutions++
+				return []string{"ed2k://|file|Offline.Show.S01E01.mkv|101|00000000000000000000000000000001|/", "ed2k://|file|Offline.Show.S01E02.mkv|102|00000000000000000000000000000002|/"}, nil
+			}
+			ref.Report = func(_ context.Context, ok bool) {
+				if !ok {
+					t.Error("submission failed")
+				}
+			}
+			return ResourceSearchResponse{AvailableSources: 1, Candidates: []ResourceSearchCandidate{{Type: "ed2k", Title: ref.Title, EpisodeRange: "S01E01-02", Deferred: ref}}}, nil
 		}
 		return ResourceSearchResponse{
 			Candidates: []ResourceSearchCandidate{
@@ -82,6 +104,9 @@ func TestInspectionSubmitsOfflineCandidatesAndSkipsActiveTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	env.service.processInspectionTask(ctx, task2)
+	if deferred && resolutions != 1 {
+		t.Fatalf("expected one unlock for two episodes, got %d", resolutions)
+	}
 	var count int64
 	_ = env.db.DB.Model(&store.OfflineBatch{}).Count(&count).Error
 	if count != batches {

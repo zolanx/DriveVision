@@ -207,11 +207,6 @@ function TvSubscriptionCard({
   const subscribedSeasons = entry.seasons.filter(
     (season) => season.subscriptionStatus
   );
-  const hasIgnored = entry.seasons.some(
-    (season) =>
-      season.subscriptionStatus === "completed" &&
-      season.completionMode === "manual"
-  );
   const cancelableSeasons = cancelableFor(entry);
   const progress = aired > 0 ? Math.min(100, (covered / aired) * 100) : 0;
   const posterUrl = imageUrl(entry.metadataSource, entry.posterPath, "small");
@@ -286,7 +281,6 @@ function TvSubscriptionCard({
           mediaType={entry.mediaType}
           title={entry.title}
           active={active}
-          hasIgnored={hasIgnored}
           seasons={cancelableSeasons}
           onChanged={onChanged}
         />
@@ -305,11 +299,6 @@ function SubscriptionCard({
   onChanged: () => void;
 }) {
   const active = entry.subscriptionStatus === "active";
-  const hasIgnored = entry.seasons.some(
-    (season) =>
-      season.subscriptionStatus === "completed" &&
-      season.completionMode === "manual"
-  );
   const total = entry.seasons.reduce(
     (sum, season) => sum + season.totalEpisodes - season.ignoredEpisodes,
     0
@@ -412,7 +401,6 @@ function SubscriptionCard({
           mediaType={entry.mediaType}
           title={entry.title}
           active={active}
-          hasIgnored={hasIgnored}
           seasons={cancelableSeasons}
           onChanged={onChanged}
         />

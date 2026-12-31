@@ -3,7 +3,6 @@ package domain
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 )
 
 type inspectionOfflineCandidate struct {
+	Deferred     *DeferredResource
 	Protocol     string
 	URL          string
 	Key          string
@@ -47,11 +47,9 @@ func (s *Service) searchInspectionOfflineCandidates(ctx context.Context, task st
 		}
 		seenQuery[normalized] = true
 		executed++
-		request := ResourceSearchRequest{
-			OfflineOnly: true, Query: strings.TrimSpace(query),
-			MediaType: subscription.MediaType, SeasonNumber: subscription.SeasonNumber,
-			EpisodeNumbers: append([]int(nil), missing...),
-		}
+		request := inspectionSearchRequest(subscription, missing)
+		request.OfflineOnly = true
+		request.Query = strings.TrimSpace(query)
 		response, err := s.ResourceSearch(ctx, request)
 		for _, report := range response.Reports {
 			s.logResourceSourceReport(task.RunID, report)
@@ -75,9 +73,15 @@ func (s *Service) searchInspectionOfflineCandidates(ctx context.Context, task st
 			if !contains(allowed, kind) {
 				continue
 			}
-			link, linkErr := offline.ParseLink(strings.TrimSpace(item.URL))
-			if linkErr != nil || link.Protocol != kind {
-				continue
+			var link offline.Link
+			if item.Deferred != nil {
+				link.Key = item.Deferred.Key()
+			} else {
+				parsed, linkErr := offline.ParseLink(strings.TrimSpace(item.URL))
+				if linkErr != nil || parsed.Protocol != kind {
+					continue
+				}
+				link = parsed
 			}
 			title := strings.TrimSpace(item.Title)
 			if title == "" {
@@ -94,6 +98,7 @@ func (s *Service) searchInspectionOfflineCandidates(ctx context.Context, task st
 			}
 			episodeRange := parseResourceEpisodeRange(item.EpisodeRange, title)
 			candidate := inspectionOfflineCandidate{
+				Deferred: item.Deferred,
 				Protocol: kind, URL: link.URL, Key: link.Key, Title: title,
 				SizeBytes: ptrInt64(size), EpisodeRange: episodeRange,
 				Sources: append([]string(nil), item.Sources...),
@@ -154,8 +159,18 @@ func (s *Service) searchInspectionOfflineCandidates(ctx context.Context, task st
 			filtered = preferred
 		}
 	}
+	ranks := make(map[string]int, len(filtered))
+	for _, candidate := range filtered {
+		ranks[candidate.Key] = episodeCoverageRank(candidate.Title, candidate.EpisodeRange, subscription.SeasonNumber, missing)
+	}
 	sort.SliceStable(filtered, func(i, j int) bool {
 		left, right := filtered[i], filtered[j]
+		if left.Deferred.PaidLast() != right.Deferred.PaidLast() {
+			return right.Deferred.PaidLast()
+		}
+		if ranks[left.Key] != ranks[right.Key] {
+			return ranks[left.Key] > ranks[right.Key]
+		}
 		leftProtocol := offlineProtocolRank(settings.OfflineDownload.Protocol, left.Protocol)
 		rightProtocol := offlineProtocolRank(settings.OfflineDownload.Protocol, right.Protocol)
 		if settings.OfflineDownload.Protocol != "auto" && leftProtocol != rightProtocol {
@@ -227,7 +242,7 @@ func offlineProtocolRank(preference, protocol string) int {
 
 func offlineLooksSingle(candidate inspectionOfflineCandidate) bool {
 	title := candidate.Title
-	if regexp.MustCompile(`(?i)全\s*\d+\s*集|合集|季全|Complete`).MatchString(title) {
+	if collectionTitle.MatchString(title) {
 		return false
 	}
 	if candidate.EpisodeRange != nil {
@@ -293,10 +308,23 @@ func (s *Service) processInspectionOffline(ctx context.Context, task store.Inspe
 			continue
 		}
 		handled := false
+		var resolved []string
 		for _, account := range offlineAccounts {
 			caps, capErr := s.offlineAccount(ctx, account.ID)
 			if capErr != nil || !caps.Supports(candidate.Protocol) {
 				continue
+			}
+			if ref := candidate.Deferred; ref != nil && resolved == nil {
+				if !ref.CanResolve(candidate.EpisodeRange, remaining) {
+					break
+				}
+				var resolveErr error
+				resolved, resolveErr = ref.Resolve(ctx)
+				if resolveErr != nil {
+					s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "离线候选解锁失败。", "reason="+quoteLogValue(resolveErr.Error()))
+					break
+				}
+				s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "离线资源解锁成功。", "points="+strconv.Itoa(ref.Spent))
 			}
 			input := OfflineSubmitInput{
 				RequestID: fmt.Sprintf("inspection:%d:%d:%s:%d", task.RunID, task.ID, candidate.Key, account.ID),
@@ -309,6 +337,40 @@ func (s *Service) processInspectionOffline(ctx context.Context, task store.Inspe
 			}
 			if len(episodes) == 1 {
 				input.Items[0].EpisodeNumber = episodes[0]
+			}
+			if resolved != nil {
+				input.Items = nil
+				for _, raw := range resolved {
+					link, err := offline.ParseLink(raw)
+					if err != nil || link.Protocol != candidate.Protocol {
+						continue
+					}
+					item := OfflineInputItem{URL: link.URL, Name: candidate.Title, Episodes: episodes, Sources: candidate.Sources}
+					if len(resolved) > 1 && subscription.MediaType == "tv" {
+						span := ParseEpisodeRange(link.Name)
+						if span == nil {
+							continue
+						}
+						item.Episodes = offlineCandidateEpisodes(inspectionOfflineCandidate{EpisodeRange: span}, subscription, remaining)
+						if len(item.Episodes) == 0 {
+							continue
+						}
+						item.Name = link.Name
+					}
+					if len(item.Episodes) == 1 {
+						item.EpisodeNumber = item.Episodes[0]
+					}
+					input.Items = append(input.Items, item)
+				}
+				if len(input.Items) == 0 {
+					break
+				}
+				if len(resolved) > 1 && subscription.MediaType == "tv" {
+					episodes = nil
+					for _, item := range input.Items {
+						episodes = append(episodes, item.Episodes...)
+					}
+				}
 			}
 			batchID, submitErr := s.SubmitOffline(ctx, input)
 			if submitErr != nil {
@@ -352,6 +414,9 @@ func (s *Service) processInspectionOffline(ctx context.Context, task store.Inspe
 				"remaining="+formatIntList(remaining))
 			handled = true
 			break
+		}
+		if resolved != nil {
+			candidate.Deferred.Report(ctx, handled)
 		}
 		if handled && len(remaining) == 0 {
 			break

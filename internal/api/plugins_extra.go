@@ -149,6 +149,9 @@ func (s *Server) handleExportPluginData(w http.ResponseWriter, r *http.Request) 
 	}
 	secrets := make(map[string]string, len(secretRows))
 	for _, secret := range secretRows {
+		if id == "re0" && (secret.Key == "session" || secret.Key == "pairing") {
+			continue
+		}
 		plain, err := domain.DecryptSecret(secret.ValueEncrypted, s.cfg.CredentialEncryptionKey)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "PLUGIN_BACKUP_FAILED", "插件密钥无法解密，不能导出。")
@@ -434,6 +437,9 @@ func (s *Server) handlePluginAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch input.Action {
+	case "resource.resolve":
+		writeAppError(w, domain.NewError("FORBIDDEN", "仅巡检可请求资源解锁。"))
+		return
 	case "run":
 		ctx, cancel := contextWithTimeout(r, 30*time.Second)
 		defer cancel()

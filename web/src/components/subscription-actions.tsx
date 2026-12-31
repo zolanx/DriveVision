@@ -19,16 +19,24 @@ import {
 } from "@/components/subscription-cancel-dialog";
 import { useToast } from "@/components/ui/toast";
 
-type PendingAction = "ignore" | "restore" | "cancel" | null;
+export type SubscriptionActionSeason = {
+  id: number;
+  seasonNumber: number;
+  status: "active" | "completed";
+  completionMode: "automatic" | "manual";
+};
+
+type PendingAction = {
+  kind: "ignore" | "restore" | "cancel";
+  subscriptionId?: number;
+};
 
 export function SubscriptionActions({
   metadataSource,
   externalId,
   mediaType,
   title,
-  hasSubscriptions,
-  hasActive,
-  hasIgnored,
+  subscriptions,
   seasons,
   onChanged
 }: {
@@ -36,23 +44,35 @@ export function SubscriptionActions({
   externalId: string;
   mediaType: MediaType;
   title: string;
-  hasSubscriptions: boolean;
-  hasActive: boolean;
-  hasIgnored: boolean;
+  subscriptions: SubscriptionActionSeason[];
   seasons: CancelableSeason[];
   onChanged?: () => void;
 }) {
   const toast = useToast();
-  const [pending, setPending] = useState<PendingAction>(null);
-  const [ignoreOpen, setIgnoreOpen] = useState(false);
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [ignoreTarget, setIgnoreTarget] =
+    useState<SubscriptionActionSeason | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
+  const activeSeasons = subscriptions.filter(
+    (season) => season.status === "active"
+  );
+  const manualSeasons = subscriptions.filter(
+    (season) =>
+      season.status === "completed" && season.completionMode === "manual"
+  );
 
-  async function ignore() {
-    setPending("ignore");
+  function seasonLabel(season: SubscriptionActionSeason) {
+    return mediaType === "movie" ? "电影" : `第 ${season.seasonNumber} 季`;
+  }
+
+  async function ignore(target: SubscriptionActionSeason) {
+    setPending({ kind: "ignore", subscriptionId: target.id });
     try {
-      await ignoreRemaining({ metadataSource, externalId, mediaType });
-      setIgnoreOpen(false);
-      toast.success("已忽略剩余未入库的集，订阅已完成。");
+      await ignoreRemaining({ subscriptionId: target.id });
+      setIgnoreTarget(null);
+      toast.success(
+        `已忽略《${title}》${seasonLabel(target)}的剩余剧集，该季订阅已完成。`
+      );
       onChanged?.();
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "忽略剩余失败。");
@@ -61,11 +81,13 @@ export function SubscriptionActions({
     }
   }
 
-  async function restore() {
-    setPending("restore");
+  async function restore(target: SubscriptionActionSeason) {
+    setPending({ kind: "restore", subscriptionId: target.id });
     try {
-      await restoreIgnored({ metadataSource, externalId, mediaType });
-      toast.success("已撤回忽略，订阅恢复为订阅中。");
+      await restoreIgnored({ subscriptionId: target.id });
+      toast.success(
+        `已撤回《${title}》${seasonLabel(target)}的忽略，该季恢复为订阅中。`
+      );
       onChanged?.();
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : "撤回忽略失败。");
@@ -75,7 +97,7 @@ export function SubscriptionActions({
   }
 
   async function cancel(seasonNumbers: number[], cancelOffline: boolean) {
-    setPending("cancel");
+    setPending({ kind: "cancel" });
     try {
       await cancelSubscriptions({
         metadataSource,
@@ -98,41 +120,51 @@ export function SubscriptionActions({
     }
   }
 
-  if (!hasSubscriptions) return null;
+  if (subscriptions.length === 0) return null;
 
   return (
     <>
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        {hasActive ? (
+        {activeSeasons.map((target) => (
           <Button
+            key={`ignore-${target.id}`}
             type="button"
             size="sm"
             disabled={pending !== null}
-            onClick={() => setIgnoreOpen(true)}
+            onClick={() => setIgnoreTarget(target)}
           >
-            {pending === "ignore" ? (
+            {pending?.kind === "ignore" &&
+            pending.subscriptionId === target.id ? (
               <LoaderCircle className="size-4 animate-spin" />
             ) : (
               <CheckCircle2 className="size-4" />
             )}
-            {pending === "ignore" ? "忽略中" : "忽略剩余"}
+            {pending?.kind === "ignore" &&
+            pending.subscriptionId === target.id
+              ? "忽略中"
+              : `忽略${seasonLabel(target)}剩余`}
           </Button>
-        ) : null}
-        {hasIgnored ? (
+        ))}
+        {manualSeasons.map((target) => (
           <Button
+            key={`restore-${target.id}`}
             type="button"
             size="sm"
             disabled={pending !== null}
-            onClick={() => void restore()}
+            onClick={() => void restore(target)}
           >
-            {pending === "restore" ? (
+            {pending?.kind === "restore" &&
+            pending.subscriptionId === target.id ? (
               <LoaderCircle className="size-4 animate-spin" />
             ) : (
               <RotateCcw className="size-4" />
             )}
-            {pending === "restore" ? "撤回中" : "撤回忽略"}
+            {pending?.kind === "restore" &&
+            pending.subscriptionId === target.id
+              ? "撤回中"
+              : `撤回${seasonLabel(target)}忽略`}
           </Button>
-        ) : null}
+        ))}
         <Button
           type="button"
           size="sm"
@@ -140,24 +172,34 @@ export function SubscriptionActions({
           disabled={pending !== null}
           onClick={() => setCancelOpen(true)}
         >
-          {pending === "cancel" ? (
+          {pending?.kind === "cancel" ? (
             <LoaderCircle className="size-4 animate-spin" />
           ) : (
             <Trash2 className="size-4" />
           )}
-          {pending === "cancel" ? "取消中" : "取消订阅"}
+          {pending?.kind === "cancel" ? "取消中" : "取消订阅"}
         </Button>
       </div>
       <ConfirmDialog
-        open={ignoreOpen}
+        open={ignoreTarget !== null}
         onOpenChange={(next) => {
-          if (pending === null) setIgnoreOpen(next);
+          if (pending === null && !next) setIgnoreTarget(null);
         }}
-        title={`忽略《${title}》的剩余剧集`}
-        description="将忽略当前作品全部活跃订阅中剩余未入库的集，并结束这些订阅。已入库文件保留。"
+        title={
+          ignoreTarget
+            ? `忽略《${title}》${seasonLabel(ignoreTarget)}的剩余剧集`
+            : `忽略《${title}》的剩余剧集`
+        }
+        description={
+          ignoreTarget
+            ? `只忽略${seasonLabel(ignoreTarget)}当前和以后剩余未入库的集，并完成该季订阅。其他季和已入库文件保持不变。`
+            : ""
+        }
         confirmLabel="忽略剩余"
-        pending={pending === "ignore"}
-        onConfirm={() => void ignore()}
+        pending={pending?.kind === "ignore"}
+        onConfirm={() => {
+          if (ignoreTarget) void ignore(ignoreTarget);
+        }}
       />
       <SubscriptionCancelDialog
         open={cancelOpen}
@@ -167,8 +209,10 @@ export function SubscriptionActions({
         title={`取消《${title}》的订阅`}
         mediaType={mediaType}
         seasons={seasons}
-        pending={pending === "cancel"}
-        onConfirm={(seasonNumbers, cancelOffline) => void cancel(seasonNumbers, cancelOffline)}
+        pending={pending?.kind === "cancel"}
+        onConfirm={(seasonNumbers, cancelOffline) =>
+          void cancel(seasonNumbers, cancelOffline)
+        }
       />
     </>
   );

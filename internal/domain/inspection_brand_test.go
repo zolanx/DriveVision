@@ -86,6 +86,54 @@ func TestInspectionBrandPlansUseOnlyTargetAccountWhenSelected(t *testing.T) {
 	}
 }
 
+func TestDeferredShareAfterFailedTransfer(t *testing.T) {
+	service, db, _ := notificationTestService(t)
+	ctx := context.Background()
+	seedInspectionCloudPlugin(t, db, "quark", true)
+	account := seedInspectionCloudAccount(t, db, "quark", "connected")
+	subscription, task := seedInspectionSubscriptionAndTask(t, db)
+	var events []string
+	ref := &DeferredResource{PluginID: "re0", Site: "https://re0.me", ID: "example", TMDBID: 102382, MediaType: "movie", Points: 5}
+	ref.Resolve = func(context.Context) ([]string, error) {
+		events = append(events, "unlock")
+		return []string{"https://pan.quark.cn/s/second?pwd=1234"}, nil
+	}
+	ref.Report = func(_ context.Context, ok bool) {
+		if !ok {
+			t.Error("transfer should succeed")
+		}
+		events = append(events, "report")
+	}
+	service.ResourceSearch = func(context.Context, ResourceSearchRequest) (ResourceSearchResponse, error) {
+		return ResourceSearchResponse{AvailableSources: 2, Candidates: []ResourceSearchCandidate{
+			{CloudClientID: "quark", Type: "share", Title: "超凡蜘蛛侠2 2014", Deferred: ref},
+			{CloudClientID: "quark", Title: "超凡蜘蛛侠2 2014", ShareURL: "https://pan.quark.cn/s/free"},
+		}}, nil
+	}
+	service.CloudTransfer = func(_ context.Context, _ int64, link, code, target string) (map[string]any, error) {
+		if link == "https://pan.quark.cn/s/free" {
+			events = append(events, "free")
+			return nil, NewError("SHARE_INVALID", "分享失效")
+		}
+		if link != "https://pan.quark.cn/s/second" || code != "1234" {
+			t.Fatal("wrong resolved link")
+		}
+		events = append(events, "transfer")
+		return map[string]any{"files": []any{map[string]any{"name": "超凡蜘蛛侠2.2014.mkv", "fid": "file-1", "isDirectory": false, "size": float64(1024)}}}, nil
+	}
+	settings, err := service.GetSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.ModelConfigs = nil
+	plan := inspectionBrandPlan{CloudClientID: "quark", Accounts: []store.CloudAccount{account}}
+	titles := []string{subscription.Title}
+	service.processInspectionBrand(ctx, task, subscription, settings, plan, titles, titles, 0, nil)
+	if fmt.Sprint(events) != "[free unlock transfer report]" {
+		t.Fatalf("sequence %v", events)
+	}
+}
+
 func TestInspectionFallsBackToNextBrandWhenFirstBrandHasNoCandidates(t *testing.T) {
 	service, db, _ := notificationTestService(t)
 	ctx := context.Background()

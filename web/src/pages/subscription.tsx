@@ -169,23 +169,15 @@ function SubscriptionDetailView({
   }, [identity.metadataSource, identity.mediaType, identity.externalId]);
 
   const allSubscriptions = useMemo(() => {
-    const statusBySeason = new Map<number, "active" | "completed">();
-    for (const row of status?.subscriptions ?? []) {
-      const sourceSeasons =
-        row.sourceSeasonNumbers.length > 0
-          ? row.sourceSeasonNumbers
-          : [row.seasonNumber];
-      for (const seasonNumber of sourceSeasons) {
-        const existing = statusBySeason.get(seasonNumber);
-        if (!existing || (existing === "completed" && row.status === "active")) {
-          statusBySeason.set(seasonNumber, row.status);
-        }
-      }
-    }
-    return [...statusBySeason.entries()]
-      .map(([seasonNumber, subscriptionStatus]) => ({
-        seasonNumber,
-        status: subscriptionStatus
+    return (status?.subscriptions ?? [])
+      .map((row) => ({
+        id: row.id,
+        seasonNumber: row.seasonNumber,
+        status: row.status,
+        completionMode:
+          row.completionMode === "manual"
+            ? ("manual" as const)
+            : ("automatic" as const)
       }))
       .sort((left, right) => left.seasonNumber - right.seasonNumber);
   }, [status]);
@@ -215,12 +207,6 @@ function SubscriptionDetailView({
     };
   }, [currentSubscription?.id]);
   const currentTarget = currentSubscription?.targetCloudAccountId ?? null;
-  const hasActiveSubscriptions =
-    status?.subscriptions.some((row) => row.status === "active") ?? false;
-  const hasIgnoredSubscriptions =
-    status?.subscriptions.some(
-      (row) => row.status === "completed" && row.completionMode === "manual"
-    ) ?? false;
 
   if (loading) return <Loading />;
   if (!detail) {
@@ -339,9 +325,7 @@ function SubscriptionDetailView({
               externalId={identity.externalId}
               mediaType={identity.mediaType}
               title={detail.title}
-              hasSubscriptions={allSubscriptions.length > 0}
-              hasActive={hasActiveSubscriptions}
-              hasIgnored={hasIgnoredSubscriptions}
+              subscriptions={allSubscriptions}
               seasons={allSubscriptions}
               onChanged={() => void load(false)}
             />

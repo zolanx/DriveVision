@@ -47,15 +47,16 @@ type InspectionTaskView struct {
 }
 
 type ShareCandidate struct {
-	CloudClientID string  `json:"cloudClientId"`
-	ShareURL      string  `json:"shareUrl"`
-	ShareURLHash  string  `json:"shareUrlHash"`
-	Title         string  `json:"title"`
-	AccessCode    *string `json:"accessCode"`
-	SizeBytes     *int64  `json:"sizeBytes"`
-	EpisodeRange  *string `json:"episodeRange"`
-	PublishedAt   *string `json:"publishedAt"`
-	Source        *string `json:"source"`
+	Deferred      *DeferredResource `json:"-"`
+	CloudClientID string            `json:"cloudClientId"`
+	ShareURL      string            `json:"shareUrl"`
+	ShareURLHash  string            `json:"shareUrlHash"`
+	Title         string            `json:"title"`
+	AccessCode    *string           `json:"accessCode"`
+	SizeBytes     *int64            `json:"sizeBytes"`
+	EpisodeRange  *string           `json:"episodeRange"`
+	PublishedAt   *string           `json:"publishedAt"`
+	Source        *string           `json:"source"`
 }
 
 type CloudTransferFunc func(ctx context.Context, accountID int64, shareURL, accessCode, targetPath string) (map[string]any, error)
@@ -92,6 +93,7 @@ func (s *Service) TriggerInspection(ctx context.Context, trigger string, target 
 		_ = s.Store.ReleaseLock(ctx, "inspection", owner)
 		return nil, err
 	}
+	s.reopenAutomaticCompletedSubscriptions(ctx, target)
 	query := s.Store.DB.WithContext(ctx).Where("status = 'active'")
 	if target != nil {
 		query = query.Where("metadata_source = ? AND media_type = ? AND external_id = ?",
@@ -417,6 +419,9 @@ func (s *Service) processInspectionTask(ctx context.Context, task store.Inspecti
 		s.failInspectionTask(ctx, task, "INTERNAL_ERROR", err.Error(), true)
 		return
 	}
+	if subscription.MediaType == "tv" {
+		_, _, _ = s.refreshSubscriptionSeason(ctx, subscription)
+	}
 	missing, covered, known, err := s.inspectionCoverage(ctx, subscription)
 	if err != nil {
 		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "缺集判定失败。", "error="+quoteLogValue(err.Error()))
@@ -649,14 +654,25 @@ func isAccountFailoverError(err error) bool {
 	return false
 }
 
-func (s *Service) processInspectionBrand(ctx context.Context, task store.InspectionTask, subscription store.Subscription, settings *Settings, plan inspectionBrandPlan, titles, queries []string, numberOfSeasons int, missing []int) inspectionBrandResult {
-	brand := plan.CloudClientID
-	searchRequest := ResourceSearchRequest{
-		CloudClientIDs: []string{brand},
+func inspectionSearchRequest(subscription store.Subscription, missing []int) ResourceSearchRequest {
+	request := ResourceSearchRequest{
+		Year:           subscription.Year,
 		MediaType:      subscription.MediaType,
 		SeasonNumber:   subscription.SeasonNumber,
 		EpisodeNumbers: append([]int(nil), missing...),
 	}
+	if subscription.MetadataSource == "tmdb" {
+		if id, err := strconv.ParseInt(subscription.ExternalID, 10, 64); err == nil && id > 0 {
+			request.TMDBID = id
+		}
+	}
+	return request
+}
+
+func (s *Service) processInspectionBrand(ctx context.Context, task store.InspectionTask, subscription store.Subscription, settings *Settings, plan inspectionBrandPlan, titles, queries []string, numberOfSeasons int, missing []int) inspectionBrandResult {
+	brand := plan.CloudClientID
+	searchRequest := inspectionSearchRequest(subscription, missing)
+	searchRequest.CloudClientIDs = []string{brand}
 	rawCandidates, searchErr := s.searchCandidateQueries(ctx, task.RunID, searchRequest, queries, 2)
 	if searchErr != nil && len(rawCandidates) == 0 {
 		s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "网盘品牌资源搜索失败，跳过该品牌。",
@@ -664,7 +680,7 @@ func (s *Service) processInspectionBrand(ctx context.Context, task store.Inspect
 		return inspectionBrandResult{Status: "incomplete", Remaining: missing}
 	}
 	rawCandidates = filterCandidatesForCloudClient(rawCandidates, brand)
-	pool := s.selectCandidatePool(ctx, rawCandidates, titles, settings.SourcePreferences, subscription.SeasonNumber, 12)
+	pool := s.selectCandidatePool(ctx, rawCandidates, titles, settings.SourcePreferences, subscription.SeasonNumber, missing, 12)
 	s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "候选资源搜索完成。",
 		"cloudClientId="+brand, "queries="+strconv.Itoa(len(queries)),
 		"candidates="+strconv.Itoa(len(rawCandidates)), "matched="+strconv.Itoa(len(pool)))
@@ -722,6 +738,9 @@ func (s *Service) processInspectionBrand(ctx context.Context, task store.Inspect
 					s.markCandidateFailed(ctx, candidate, false)
 					return inspectionTransferOutcome{Message: appErr.Message, Remaining: missing}
 				}
+				if candidate.Raw.Deferred != nil {
+					return inspectionTransferOutcome{Message: transferErr.Error(), Remaining: missing}
+				}
 				fatalErr = transferErr
 				return inspectionTransferOutcome{Message: transferErr.Error(), Remaining: missing}
 			}
@@ -767,7 +786,7 @@ func (s *Service) processInspectionBrand(ctx context.Context, task store.Inspect
 					return nil, err
 				}
 				found = filterCandidatesForCloudClient(found, brand)
-				found = s.selectCandidatePool(ctx, found, titles, settings.SourcePreferences, subscription.SeasonNumber, 12)
+				found = s.selectCandidatePool(ctx, found, titles, settings.SourcePreferences, subscription.SeasonNumber, missing, 12)
 				known := map[string]bool{}
 				for _, candidate := range stored {
 					known[candidate.Raw.ShareURLHash] = true
@@ -783,7 +802,7 @@ func (s *Service) processInspectionBrand(ctx context.Context, task store.Inspect
 			},
 			TransferCandidate: func(candidateID int64) AgentTransferView {
 				for _, candidate := range stored {
-					if candidate.ID != candidateID {
+					if candidate.ID != candidateID || candidate.Raw.Deferred.PaidLast() {
 						continue
 					}
 					outcome := transferCandidate(candidate)
@@ -869,10 +888,16 @@ func (s *Service) completeSubscriptionIfEligible(ctx context.Context, subscripti
 	if subscription.Status != "active" {
 		return
 	}
-	metadataStatus := ""
+	if subscription.MediaType == "tv" {
+		episodes, ok, err := s.refreshSubscriptionSeason(ctx, subscription)
+		if err != nil || !ok {
+			return
+		}
+		s.reconcileSubscriptionCompletion(ctx, subscription, episodes)
+		return
+	}
 	var releaseDate *string
 	if detail := s.inspectionMetadataDetail(ctx, subscription); detail != nil {
-		metadataStatus = detail.Status
 		releaseDate = detail.ReleaseDate
 	} else {
 		var item store.MediaItem
@@ -880,16 +905,7 @@ func (s *Service) completeSubscriptionIfEligible(ctx context.Context, subscripti
 			Where("metadata_source = ? AND media_type = ? AND external_id = ?",
 				subscription.MetadataSource, subscription.MediaType, subscription.ExternalID).
 			First(&item).Error; err == nil {
-			metadataStatus = item.MetadataStatus
 			releaseDate = item.ReleaseDate
-		}
-	}
-	var episodes []store.Episode
-	if subscription.MediaType == "tv" {
-		if err := s.Store.DB.WithContext(ctx).
-			Where("metadata_source = ? AND external_id = ?", subscription.MetadataSource, subscription.ExternalID).
-			Find(&episodes).Error; err != nil {
-			return
 		}
 	}
 	var coverage []store.CoverageRecord
@@ -899,9 +915,97 @@ func (s *Service) completeSubscriptionIfEligible(ctx context.Context, subscripti
 		Find(&coverage).Error; err != nil {
 		return
 	}
-	if !subscriptionShouldComplete(subscription.MediaType, releaseDate, metadataStatus, episodes, coverage, subscription.SeasonNumber, todayInZone(s.Config.TimeZone)) {
+	if !subscriptionShouldComplete(subscription.MediaType, releaseDate, nil, coverage, subscription.SeasonNumber, todayInZone(s.Config.TimeZone), true) {
 		return
 	}
+	s.markSubscriptionCompleted(ctx, subscription)
+}
+
+func (s *Service) refreshSubscriptionSeason(ctx context.Context, subscription store.Subscription) ([]store.Episode, bool, error) {
+	if subscription.MediaType != "tv" {
+		return nil, false, nil
+	}
+	loadSeason := s.SubscriptionSeason
+	if loadSeason == nil {
+		loadSeason = s.MetadataSeason
+	}
+	episodes, err := loadSeason(ctx, subscription.MetadataSource, subscription.ExternalID, subscription.SeasonNumber)
+	if err != nil {
+		return nil, false, err
+	}
+	filtered := make([]MetadataEpisode, 0, len(episodes))
+	rows := make([]store.Episode, 0, len(episodes))
+	seen := map[int]bool{}
+	for _, episode := range episodes {
+		if episode.SeasonNumber != subscription.SeasonNumber || episode.EpisodeNumber <= 0 || seen[episode.EpisodeNumber] {
+			continue
+		}
+		seen[episode.EpisodeNumber] = true
+		filtered = append(filtered, episode)
+		rows = append(rows, store.Episode{
+			MetadataSource: subscription.MetadataSource, ExternalID: subscription.ExternalID,
+			SeasonNumber: episode.SeasonNumber, EpisodeNumber: episode.EpisodeNumber,
+		})
+	}
+	if len(filtered) == 0 {
+		return nil, false, nil
+	}
+	item, err := s.ensureSubscriptionMediaItem(ctx, subscription)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := s.saveEpisodes(ctx, item, filtered); err != nil {
+		return nil, false, err
+	}
+	return rows, true, nil
+}
+
+func (s *Service) reconcileSubscriptionCompletion(ctx context.Context, subscription store.Subscription, episodes []store.Episode) {
+	if subscription.MediaType != "tv" {
+		return
+	}
+	var coverage []store.CoverageRecord
+	if err := s.Store.DB.WithContext(ctx).
+		Where("metadata_source = ? AND media_type = 'tv' AND external_id = ? AND season_number = ? AND state = 'present'",
+			subscription.MetadataSource, subscription.ExternalID, subscription.SeasonNumber).
+		Find(&coverage).Error; err != nil {
+		return
+	}
+	complete, hasEpisodes := seasonCoverageState(episodes, coverage, subscription.SeasonNumber)
+	if !hasEpisodes {
+		return
+	}
+	if subscription.Status == "active" && complete {
+		s.markSubscriptionCompleted(ctx, subscription)
+		return
+	}
+	if subscription.Status == "completed" && subscription.CompletionMode == "automatic" && !complete {
+		_ = s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
+			Where("id = ? AND status = 'completed' AND completion_mode = 'automatic'", subscription.ID).
+			Updates(map[string]any{"status": "active", "updated_at": time.Now().UTC()}).Error
+	}
+}
+
+func (s *Service) reopenAutomaticCompletedSubscriptions(ctx context.Context, target *Identity) {
+	query := s.Store.DB.WithContext(ctx).
+		Where("media_type = 'tv' AND status = 'completed' AND completion_mode = 'automatic'")
+	if target != nil {
+		query = query.Where("metadata_source = ? AND external_id = ?", target.MetadataSource, target.ExternalID)
+	}
+	var rows []store.Subscription
+	if err := query.Find(&rows).Error; err != nil {
+		return
+	}
+	for _, row := range rows {
+		episodes, ok, err := s.refreshSubscriptionSeason(ctx, row)
+		if err != nil || !ok {
+			continue
+		}
+		s.reconcileSubscriptionCompletion(ctx, row, episodes)
+	}
+}
+
+func (s *Service) markSubscriptionCompleted(ctx context.Context, subscription store.Subscription) {
 	now := time.Now().UTC()
 	result := s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
 		Where("id = ? AND status = 'active'", subscription.ID).
@@ -926,6 +1030,10 @@ func (s *Service) completeSubscriptionIfEligible(ctx context.Context, subscripti
 func agentCandidateViews(candidates []inspectionCandidate) []AgentCandidateView {
 	output := make([]AgentCandidateView, 0, len(candidates))
 	for _, candidate := range candidates {
+		// The agent can reorder results. Leave budgeted fallbacks to the ordered transfer loop.
+		if candidate.Raw.Deferred.PaidLast() {
+			continue
+		}
 		output = append(output, AgentCandidateView{
 			ID: candidate.ID, Title: candidate.Raw.Title,
 			SizeBytes: candidate.Raw.SizeBytes, EpisodeRange: candidate.Raw.EpisodeRange,
@@ -1130,6 +1238,27 @@ func (s *Service) transferInspectionCandidate(ctx context.Context, task store.In
 		return outcome, nil
 	}
 	missing = remaining
+	if ref := candidate.Raw.Deferred; ref != nil {
+		if !ref.CanResolve(candidate.Raw.EpisodeRange, missing) {
+			outcome.Message = "付费候选的目标季集无法确认。"
+			return outcome, nil
+		}
+		resolved, resolveErr := ref.Resolve(ctx)
+		if resolveErr != nil {
+			outcome.Message = resolveErr.Error()
+			s.TaskLog(applog.LevelWarning, "inspection", task.RunID, "跳过解锁候选。", "reason="+quoteLogValue(outcome.Message))
+			return outcome, nil
+		}
+		before := outcome.Recorded
+		defer func() { ref.Report(ctx, outcome.Recorded > before) }()
+		linked, ok := normalizeShareCandidate(ResourceSearchCandidate{ShareURL: resolved[0], Title: candidate.Raw.Title})
+		if !ok || linked.CloudClientID != account.CloudClientID {
+			outcome.Message = "解锁链接与目标网盘不匹配。"
+			return outcome, nil
+		}
+		candidate.Raw.ShareURL, candidate.Raw.AccessCode = linked.ShareURL, linked.AccessCode
+		s.TaskLog(applog.LevelInfo, "inspection", task.RunID, "资源解锁成功。", "points="+strconv.Itoa(ref.Spent))
+	}
 	var result map[string]any
 	stagingPath := ""
 	transferPath := targetPath
@@ -1445,7 +1574,7 @@ func BuildMediaSearchQueries(title string, aliases []string, mediaType string, s
 	return output
 }
 
-func (s *Service) selectCandidatePool(ctx context.Context, candidates []ShareCandidate, titles, preferences []string, seasonNumber, limit int) []ShareCandidate {
+func (s *Service) selectCandidatePool(ctx context.Context, candidates []ShareCandidate, titles, preferences []string, seasonNumber int, missing []int, limit int) []ShareCandidate {
 	seen := map[string]bool{}
 	deadHashes := map[string]bool{}
 	deadKeys := map[string]bool{}
@@ -1491,7 +1620,18 @@ func (s *Service) selectCandidatePool(ctx context.Context, candidates []ShareCan
 			pool = preferred
 		}
 	}
+	ranks := make(map[string]int, len(pool))
+	for _, candidate := range pool {
+		ranks[candidate.ShareURLHash] = episodeCoverageRank(candidate.Title, candidate.EpisodeRange, seasonNumber, missing)
+	}
 	sort.SliceStable(pool, func(i, j int) bool {
+		if pool[i].Deferred.PaidLast() != pool[j].Deferred.PaidLast() {
+			return pool[j].Deferred.PaidLast()
+		}
+		left, right := ranks[pool[i].ShareURLHash], ranks[pool[j].ShareURLHash]
+		if left != right {
+			return left > right
+		}
 		return candidateScore(pool[i], seasonNumber) > candidateScore(pool[j], seasonNumber)
 	})
 	if limit > 0 && len(pool) > limit {
@@ -1511,12 +1651,58 @@ func SourcePreferenceMatches(title string, preferences []string) bool {
 	return false
 }
 
+var collectionTitle = regexp.MustCompile(`(?i)全\s*\d+\s*集|合集|季全|Complete`)
+var coverageRange = regexp.MustCompile(`(?i)^(?:S(\d{1,2})E)?(\d{1,4})(?:-(?:S(\d{1,2})E)?(\d{1,4}))?$`)
+
+func episodeCoverageRank(title string, span *string, season int, missing []int) int {
+	if season <= 0 || len(missing) == 0 {
+		return 0
+	}
+	// An unspecified range matches any episode during filtering, but does not prove coverage.
+	var parts []string
+	if span != nil {
+		parts = coverageRange.FindStringSubmatch(strings.TrimSpace(*span))
+	}
+	if parts == nil {
+		if collectionTitle.MatchString(title) && len(missing) > 1 {
+			return len(missing)
+		}
+		return 0
+	}
+	startSeason, endSeason := season, season
+	if parts[1] != "" {
+		startSeason, _ = strconv.Atoi(parts[1])
+		endSeason = startSeason
+	}
+	if parts[3] != "" {
+		endSeason, _ = strconv.Atoi(parts[3])
+	}
+	if season < startSeason || season > endSeason {
+		return 0
+	}
+	start, _ := strconv.Atoi(parts[2])
+	end := start
+	if parts[4] != "" {
+		end, _ = strconv.Atoi(parts[4])
+	}
+	covered := 0
+	for _, target := range missing {
+		if (season > startSeason || target >= start) && (season < endSeason || target <= end) {
+			covered++
+		}
+	}
+	if len(missing) == 1 && covered == 1 && startSeason == endSeason && start == end {
+		return 2
+	}
+	return covered
+}
+
 func candidateScore(candidate ShareCandidate, seasonNumber int) int {
 	score := 2
 	if candidate.EpisodeRange != nil && *candidate.EpisodeRange != "" {
 		score = 1
 	}
-	if regexp.MustCompile(`(?i)全\s*\d+\s*集|合集|季全|Complete`).MatchString(candidate.Title) {
+	if collectionTitle.MatchString(candidate.Title) {
 		score += 3
 	}
 	if candidate.SizeBytes != nil {
@@ -1698,6 +1884,14 @@ func (s *Service) logResourceSourceReport(taskID int64, report ResourceSourceRep
 }
 
 func normalizeShareCandidate(item ResourceSearchCandidate) (ShareCandidate, bool) {
+	if item.Deferred != nil {
+		if item.Type != "share" {
+			return ShareCandidate{}, false
+		}
+		return ShareCandidate{Deferred: item.Deferred, CloudClientID: item.CloudClientID,
+			ShareURLHash: item.Deferred.Key(), Title: item.Title, Source: &item.Source,
+			SizeBytes: parseSizeBytes(item.Size), EpisodeRange: parseResourceEpisodeRange(item.EpisodeRange, item.Title)}, true
+	}
 	parsed, err := url.Parse(strings.TrimSpace(item.ShareURL))
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return ShareCandidate{}, false
