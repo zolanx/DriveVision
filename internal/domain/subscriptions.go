@@ -286,20 +286,42 @@ func (s *Service) CancelSubscriptions(ctx context.Context, identity Identity, se
 		query = query.Where("season_number IN ?", seasonNumbers)
 	}
 	var rows []store.Subscription
-	if err := query.Find(&rows).Error; err != nil {
+	if err := query.Order("season_number ASC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	deleted := make([]int, 0, len(rows))
+	subscriptionIDs := make([]int64, 0, len(rows))
 	for _, row := range rows {
-		if row.Status != "active" {
-			continue
-		}
-		if err := s.Store.DB.WithContext(ctx).Delete(&row).Error; err != nil {
-			return nil, err
-		}
 		deleted = append(deleted, row.SeasonNumber)
+		subscriptionIDs = append(subscriptionIDs, row.ID)
 	}
-	s.writeAudit(ctx, "subscription", identity.ExternalID, "cancel", actor, map[string]any{"seasonNumbers": deleted})
+	if len(subscriptionIDs) == 0 {
+		return deleted, nil
+	}
+	if actor == "" {
+		actor = "管理员"
+	}
+	if err := s.Store.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("subscription_id IN ?", subscriptionIDs).Delete(&store.SubscriptionSource{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("subscription_id IN ?", subscriptionIDs).Delete(&store.InspectionTask{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("id IN ?", subscriptionIDs).Delete(&store.Subscription{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&store.AuditLog{
+			EntityType: "subscription",
+			EntityID:   identity.ExternalID,
+			Action:     "cancel",
+			Actor:      actor,
+			Detail:     store.JSONString(map[string]any{"seasonNumbers": deleted}),
+			CreatedAt:  time.Now().UTC(),
+		}).Error
+	}); err != nil {
+		return nil, err
+	}
 	return deleted, nil
 }
 
@@ -311,7 +333,7 @@ func (s *Service) CancelSubscriptionsWithOffline(ctx context.Context, identity I
 	var subscriptionIDs []int64
 	if cancelOffline {
 		query := s.Store.DB.WithContext(ctx).Model(&store.Subscription{}).
-			Where("metadata_source = ? AND media_type = ? AND external_id = ? AND status = 'active'",
+			Where("metadata_source = ? AND media_type = ? AND external_id = ?",
 				resolved.MetadataSource, resolved.MediaType, resolved.ExternalID)
 		if len(seasonNumbers) > 0 {
 			query = query.Where("season_number IN ?", seasonNumbers)

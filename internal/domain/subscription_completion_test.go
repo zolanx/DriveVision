@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -300,6 +301,117 @@ func TestIgnoreRemainingRejectsSeasonWithoutRemainingEpisodes(t *testing.T) {
 	}
 	if reloaded.Status != "active" || reloaded.CompletionMode != "automatic" {
 		t.Fatalf("subscription = %s/%s, want active/automatic", reloaded.Status, reloaded.CompletionMode)
+	}
+}
+
+func TestCancelSubscriptionsDeletesAllStatusesAndRelatedData(t *testing.T) {
+	service, db, _ := notificationTestService(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	subscriber := "admin"
+	specs := []struct {
+		season         int
+		status         string
+		completionMode string
+	}{
+		{season: 1, status: "completed", completionMode: "automatic"},
+		{season: 2, status: "active", completionMode: "automatic"},
+		{season: 3, status: "completed", completionMode: "manual"},
+	}
+	subscriptions := map[int]int64{}
+	sources := map[int]int64{}
+	tasks := map[int]int64{}
+	for _, spec := range specs {
+		subscription := store.Subscription{
+			MetadataSource: "test", ExternalID: "series-cancel", MediaType: "tv",
+			SeasonNumber: spec.season, Title: "测试剧", Status: spec.status,
+			CompletionMode: spec.completionMode, SubscriberSource: "system",
+			SubscriberName: &subscriber, CreatedAt: now, UpdatedAt: now,
+		}
+		if err := db.DB.Create(&subscription).Error; err != nil {
+			t.Fatalf("create subscription: %v", err)
+		}
+		source := store.SubscriptionSource{
+			SubscriptionID: subscription.ID, MetadataSource: "test", MediaType: "tv",
+			ExternalID: "series-cancel", SourceSeasonNumber: spec.season,
+			SubscriberSource: "system", SubscriberName: &subscriber,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := db.DB.Create(&source).Error; err != nil {
+			t.Fatalf("create subscription source: %v", err)
+		}
+		task := store.InspectionTask{
+			RunID: 1, SubscriptionID: subscription.ID, Status: "pending",
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := db.DB.Create(&task).Error; err != nil {
+			t.Fatalf("create inspection task: %v", err)
+		}
+		subscriptions[spec.season] = subscription.ID
+		sources[spec.season] = source.ID
+		tasks[spec.season] = task.ID
+	}
+
+	deleted, err := service.CancelSubscriptions(ctx, Identity{
+		MetadataSource: "test", ExternalID: "series-cancel", MediaType: "tv",
+	}, []int{2}, "admin")
+	if err != nil {
+		t.Fatalf("cancel second season: %v", err)
+	}
+	if !slices.Equal(deleted, []int{2}) {
+		t.Fatalf("single-season deleted = %v, want [2]", deleted)
+	}
+	assertCancellationRows(t, db, subscriptions[2], sources[2], tasks[2], 0)
+	var remaining int64
+	if err := db.DB.Model(&store.Subscription{}).
+		Where("external_id = ?", "series-cancel").Count(&remaining).Error; err != nil {
+		t.Fatalf("count remaining subscriptions: %v", err)
+	}
+	if remaining != 2 {
+		t.Fatalf("remaining subscriptions = %d, want 2", remaining)
+	}
+
+	deleted, err = service.CancelSubscriptions(ctx, Identity{
+		MetadataSource: "test", ExternalID: "series-cancel", MediaType: "tv",
+	}, nil, "admin")
+	if err != nil {
+		t.Fatalf("cancel all seasons: %v", err)
+	}
+	slices.Sort(deleted)
+	if !slices.Equal(deleted, []int{1, 3}) {
+		t.Fatalf("all-season deleted = %v, want [1 3]", deleted)
+	}
+	for _, season := range []int{1, 3} {
+		assertCancellationRows(t, db, subscriptions[season], sources[season], tasks[season], 0)
+	}
+	var auditCount int64
+	if err := db.DB.Model(&store.AuditLog{}).
+		Where("entity_id = ? AND action = ?", "series-cancel", "cancel").
+		Count(&auditCount).Error; err != nil {
+		t.Fatalf("count cancellation audits: %v", err)
+	}
+	if auditCount != 2 {
+		t.Fatalf("cancellation audits = %d, want 2", auditCount)
+	}
+}
+
+func assertCancellationRows(t *testing.T, db *store.Store, subscriptionID, sourceID, taskID, want int64) {
+	t.Helper()
+	var subscriptionCount int64
+	if err := db.DB.Model(&store.Subscription{}).Where("id = ?", subscriptionID).Count(&subscriptionCount).Error; err != nil {
+		t.Fatalf("count subscriptions: %v", err)
+	}
+	var sourceCount int64
+	if err := db.DB.Model(&store.SubscriptionSource{}).Where("id = ?", sourceID).Count(&sourceCount).Error; err != nil {
+		t.Fatalf("count subscription sources: %v", err)
+	}
+	var taskCount int64
+	if err := db.DB.Model(&store.InspectionTask{}).Where("id = ?", taskID).Count(&taskCount).Error; err != nil {
+		t.Fatalf("count inspection tasks: %v", err)
+	}
+	if subscriptionCount != want || sourceCount != want || taskCount != want {
+		t.Fatalf("related rows = subscription:%d source:%d task:%d, want all %d",
+			subscriptionCount, sourceCount, taskCount, want)
 	}
 }
 
