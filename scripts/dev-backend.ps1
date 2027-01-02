@@ -18,7 +18,7 @@ if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
 
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 $env:DATA_DIR = $DataDir
-$env:ADDR = ":$Port"
+$env:ADDR = "127.0.0.1:$Port"
 
 Write-Host "DriveVision backend"
 Write-Host "  URL:      http://localhost:$Port"
